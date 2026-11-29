@@ -432,7 +432,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElLoading, ElMessage } from 'element-plus'
 import {
   smcEventsService,
   type SmcEventDateStat,
@@ -665,6 +665,12 @@ async function submitRecompute() {
   }
 
   recomputing.value = true
+  const loadingIns = ElLoading.service({
+    lock: true,
+    text: 'SMC 手动重算执行中（全市场可能需要 30~90 秒）...',
+    background: 'rgba(0, 0, 0, 0.2)',
+  })
+  ElMessage.info('已提交重算请求，正在执行，请稍候...')
   try {
     const res = await smcEventsService.recompute(payload)
     const d = res?.data || {}
@@ -678,8 +684,15 @@ async function submitRecompute() {
     }
     await refreshAll()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || e?.message || '补算失败')
+    const detail = e?.response?.data?.detail
+    const msg = typeof detail === 'string' ? detail : e?.message || '补算失败'
+    if (String(msg).toLowerCase().includes('timeout') || e?.response?.status === 504) {
+      ElMessage.error('重算超时（网关或请求超时）。请缩小日期范围或按股票代码分批重算。')
+    } else {
+      ElMessage.error(msg)
+    }
   } finally {
+    loadingIns.close()
     recomputing.value = false
   }
 }
