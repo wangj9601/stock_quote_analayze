@@ -569,7 +569,7 @@ const ScreeningPage = {
             void this.loadGmsObservedCodeSets();
         }
         if (strategy === 'urt') {
-            void this.initUrtStrategyConfig();
+            await this.initUrtStrategyConfig();
             void this.loadUrtObservedCodeSets();
         }
         if (strategy === 'rpe') {
@@ -5680,6 +5680,31 @@ const ScreeningPage = {
                 if (strategy === 'urt') {
                     await this.loadUrtObservedCodeSets();
                     this._updateUrtTraceStaleHint(result);
+                    const nonBuyAvail = Number(
+                        result.non_buy_available_count
+                        ?? (result.parameters && result.parameters.non_buy_available_count)
+                        ?? 0
+                    );
+                    const includeNonBuyChecked = !!this._byId('urtIncludeNonBuy')?.checked;
+                    if (
+                        (!result.data || !result.data.length)
+                        && nonBuyAvail > 0
+                        && !includeNonBuyChecked
+                    ) {
+                        const tip = `当日无正式买点，另有 ${nonBuyAvail} 条非买点观察行：勾选「允许非买点信号」后再点「刷新筛选」。`;
+                        if (window.CommonUtils && typeof CommonUtils.showToast === 'function') {
+                            CommonUtils.showToast(tip, 'info');
+                        }
+                        const wrap = document.getElementById('urtIncludeNonBuyWrap');
+                        if (wrap) {
+                            wrap.style.outline = '2px solid #f59e0b';
+                            wrap.style.outlineOffset = '2px';
+                            setTimeout(() => {
+                                wrap.style.outline = '';
+                                wrap.style.outlineOffset = '';
+                            }, 4000);
+                        }
+                    }
                 }
                 this.renderResults(result.data, result.search_date, strategy, emptyMsg, gmsPaging);
                 if (strategy === 'canslim') {

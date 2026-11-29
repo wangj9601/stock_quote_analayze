@@ -197,6 +197,7 @@ class URTFrontendInterface:
         data: List[Dict[str, Any]] = []
         data_source = "realtime"
         cache_served = False
+        non_buy_available_count = 0
         require_pass = not skip_screening_filters
         scope_norm = str(scope or "all").strip().lower()
         # scope=watchlist 时必须显式传入股票池；空列表=无标的，禁止回落到全市场
@@ -324,12 +325,41 @@ class URTFrontendInterface:
                         data = []
                     data_source = "urt_signal_trace"
                     cache_served = True
-                    if not data and not hint:
-                        empty_label = "采集信号" if include_non_buy else "买点"
-                        if stock_codes is not None or board_keys:
-                            hint = f"基准日 {effective} 的已采集信号中，当前范围没有{empty_label}。"
-                        elif date_trace_ready:
-                            hint = f"基准日 {effective} 已有预计算，当日无符合条件的{empty_label}。"
+                    if not data:
+                        empty_label = "采集信号" if include_non_buy else "正式买点"
+                        empty_tip: Optional[str] = None
+                        # 默认仅买点时：若当日其实有非买点观察行，明确提示勾选后刷新，
+                        # 避免只看到「改用最新交易日」却不知道为何是 0 条。
+                        if not include_non_buy and (stock_codes is None) and not board_keys:
+                            try:
+                                probe = query_buy_signals_for_date(
+                                    db,
+                                    trade_date=effective,
+                                    config_id=resolved_id,
+                                    min_score=float(cfg.get("min_score") or 70),
+                                    limit=None,
+                                    buy_only=False,
+                                ) or []
+                                n_obs = sum(1 for r in probe if not r.get("buy_signal"))
+                                if n_obs > 0:
+                                    non_buy_available_count = n_obs
+                                    empty_tip = (
+                                        f"基准日 {effective} 无正式买点，另有 {n_obs} 条非买点观察行；"
+                                        "请勾选「允许非买点信号」后再次点「刷新筛选」。"
+                                    )
+                            except Exception as e:
+                                logger.debug("URT non-buy probe failed: %s", e)
+                        if empty_tip is None:
+                            if stock_codes is not None or board_keys:
+                                empty_tip = (
+                                    f"基准日 {effective} 的已采集信号中，当前范围没有{empty_label}。"
+                                )
+                            elif date_trace_ready:
+                                empty_tip = (
+                                    f"基准日 {effective} 已有预计算，当日无符合条件的{empty_label}。"
+                                )
+                        if empty_tip:
+                            hint = f"{hint} {empty_tip}" if hint else empty_tip
             except Exception as e:
                 logger.debug("URT cache read failed: %s", e)
 
@@ -477,6 +507,7 @@ class URTFrontendInterface:
             "prefer_cache": bool(prefer_cache) and not force_realtime,
             "trace_only": bool(trace_only),
             "include_non_buy": bool(include_non_buy),
+            "non_buy_available_count": int(non_buy_available_count),
             "skip_screening_filters": bool(skip_screening_filters),
             "signal_quality_mode": quality_mode,
             "signal_quality_mode_label": signal_quality_mode_label(quality_mode),
@@ -493,6 +524,7 @@ class URTFrontendInterface:
             "prefer_cache": bool(prefer_cache) and not force_realtime,
             "trace_only": bool(trace_only),
             "include_non_buy": bool(include_non_buy),
+            "non_buy_available_count": int(non_buy_available_count),
             "skip_screening_filters": bool(skip_screening_filters),
             "signal_quality_mode": quality_mode,
             "signal_quality_mode_label": signal_quality_mode_label(quality_mode),

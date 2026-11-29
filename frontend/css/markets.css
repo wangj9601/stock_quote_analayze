@@ -2313,6 +2313,81 @@ body.ops-map .bgate-deg { color: var(--ops-gold, #c9a227); }
     font-size: 12px;
 }
 
+/* 三图解读：常驻摘要 + 「怎么看」折叠 */
+.chart-guide {
+    margin: 10px 0 0;
+    padding: 10px 12px;
+    border: 1px solid rgba(217, 226, 236, 0.14);
+    border-radius: 8px;
+    background: rgba(16, 22, 28, 0.72);
+}
+
+.chart-guide-summary-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.chart-guide-summary {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    color: var(--ops-ink, #d9e2ec);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.chart-guide-toggle {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 12px;
+    padding: 4px 10px;
+}
+
+.chart-guide-body {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(217, 226, 236, 0.12);
+}
+
+.chart-guide-title {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ops-ink, #d9e2ec);
+}
+
+.chart-guide-list {
+    margin: 0;
+    padding-left: 1.15em;
+    color: var(--ops-ink-muted, #8b9aab);
+    font-size: 12.5px;
+    line-height: 1.55;
+}
+
+.chart-guide-list li + li {
+    margin-top: 6px;
+}
+
+.chart-guide-tip {
+    margin: 10px 0 0;
+    color: var(--ops-ink, #d9e2ec);
+    font-size: 12.5px;
+    line-height: 1.55;
+}
+
+.chart-guide-tip strong {
+    color: var(--ops-gold, #c9a227);
+    font-weight: 600;
+}
+
+body.ops-map #heatmap:fullscreen .chart-guide,
+body.ops-map #heatmap:-webkit-full-screen .chart-guide,
+body.ops-map #heatmap.heatmap--fs .chart-guide {
+    background: rgba(14, 20, 27, 0.92);
+}
+
 body.heatmap-fs-lock {
     overflow: hidden;
 }

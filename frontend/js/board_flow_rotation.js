@@ -154,6 +154,17 @@
                     ? this._bubbleQuadrantMeta(payload)
                     : '';
             }
+            if (window.MarketsChartGuides) {
+                MarketsChartGuides.mountGuide('fund-bubbles', 'fundBubbles');
+                MarketsChartGuides.setSummary(
+                    'fundBubbles',
+                    MarketsChartGuides.summarizeFundBubbles({
+                        payload,
+                        overlay,
+                    })
+                );
+            }
+
             if (!items.length) {
                 if (this.fundBubbleChart) this.fundBubbleChart.clear();
                 if (status) status.textContent = payload.note || '暂无行业资金流。';
@@ -330,6 +341,16 @@
                 lines.push(`红为净流入，绿为净流出，白边是上涨但资金流出。同一天多数${label}的涨跌和资金流接近，会挤在一起；滚轮放大，拖动平移。点击气泡看详情。`);
                 status.textContent = lines.join('');
             }
+            if (window.MarketsChartGuides) {
+                MarketsChartGuides.mountGuide('fund-bubbles', 'fundBubbles');
+                MarketsChartGuides.setSummary(
+                    'fundBubbles',
+                    MarketsChartGuides.summarizeFundBubbles({
+                        payload,
+                        overlay,
+                    })
+                );
+            }
         },
 
         async loadRotation() {
@@ -429,6 +450,18 @@
                 }
                 if (meta) meta.textContent = '';
                 if (status) status.textContent = payload.note || '暂无相对轮动数据。';
+                if (window.MarketsChartGuides) {
+                    MarketsChartGuides.mountGuide('rotation', 'rotation');
+                    MarketsChartGuides.setSummary(
+                        'rotation',
+                        MarketsChartGuides.summarizeRotation({
+                            payload,
+                            dates,
+                            index: 0,
+                            visible: [],
+                        })
+                    );
+                }
                 this._syncRotationPlayButton();
                 return;
             }
@@ -589,6 +622,18 @@
             this.rotationChart.resize();
             if (status) {
                 status.textContent = '拖尾是最近几个交易日的路径。回放从这段行情的起点走到最新收盘。点击线条看板块详情。';
+            }
+            if (window.MarketsChartGuides) {
+                MarketsChartGuides.mountGuide('rotation', 'rotation');
+                MarketsChartGuides.setSummary(
+                    'rotation',
+                    MarketsChartGuides.summarizeRotation({
+                        payload,
+                        dates,
+                        index,
+                        visible,
+                    })
+                );
             }
             this._syncRotationPlayButton();
         },

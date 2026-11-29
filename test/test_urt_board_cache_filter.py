@@ -161,6 +161,49 @@ def test_empty_buy_signals_but_date_ready_uses_cache():
     Eng.assert_not_called()
 
 
+def test_empty_buys_hints_available_non_buy_rows():
+    """仅买点为空但有非买点观察行时，文案应提示勾选「允许非买点信号」。"""
+    obs = [
+        {"code": "600939", "name": "a", "buy_signal": False, "score": 74.0, "volume_multiple": 2.0},
+        {"code": "601216", "name": "b", "buy_signal": False, "score": 73.0, "volume_multiple": 2.0},
+    ]
+
+    def _query(*_a, **kwargs):
+        return [] if kwargs.get("buy_only", True) else list(obs)
+
+    db = MagicMock()
+    with patch.object(URTFrontendInterface, "_resolve_config_id", return_value=1), patch(
+        "backend_core.strategies.urt.frontend_interface.URTConfigManager"
+    ) as CM, patch(
+        "backend_core.strategies.urt.frontend_interface.URTDataLoader"
+    ) as Loader, patch(
+        "backend_core.strategies.urt.frontend_interface.query_buy_signals_for_date",
+        side_effect=_query,
+    ), patch(
+        "backend_core.strategies.urt.frontend_interface.dates_ready_for_universe_backtest",
+        return_value={"2026-11-27"},
+    ), patch(
+        "backend_core.strategies.urt.frontend_interface.get_trace_freshness",
+        return_value={"stale": False, "need_recompute": False, "config_updated_at": None, "trace_computed_at": None},
+    ), patch(
+        "backend_core.strategies.urt.frontend_interface.URTStrategyEngine"
+    ) as Eng:
+        cm = CM.return_value
+        cm.get_config.return_value = CFG
+        cm.merge_overrides.return_value = CFG
+        Loader.resolve_effective_history_end_date.return_value = "2026-11-27"
+        Loader.return_value = MagicMock()
+        out = URTFrontendInterface.screen(
+            db, scope="all", config_id=1, prefer_cache=True, trace_only=True, market="CN"
+        )
+    assert out["success"] is True
+    assert out["data"] == []
+    assert out.get("non_buy_available_count") == 2
+    assert "非买点观察行" in (out.get("message") or "")
+    assert "允许非买点信号" in (out.get("message") or "")
+    Eng.assert_not_called()
+
+
 def test_full_market_no_precompute_failfast():
     """无预计算时默认快速失败，避免拖成网关 502。"""
     db = MagicMock()

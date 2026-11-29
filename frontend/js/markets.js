@@ -60,7 +60,10 @@ const MarketsPage = {
             this.startDataUpdate();
             this.initialized = true;
         }
-        
+        if (window.MarketsChartGuides && typeof MarketsChartGuides.ensureAll === 'function') {
+            MarketsChartGuides.ensureAll();
+        }
+
         this.loadMarketIndices(); // 加载真实指数数据
         this.loadIndexCharts();
         this.loadRankingData();
@@ -3551,6 +3554,18 @@ const MarketsPage = {
                 itemStyle: { color: '#161c24' },
                 children: (item.stocks || []).map((stock) => this._heatmapStockNode(stock)),
             }));
+
+        if (window.MarketsChartGuides) {
+            MarketsChartGuides.mountGuide('heatmap', 'heatmap');
+            MarketsChartGuides.setSummary(
+                'heatmap',
+                MarketsChartGuides.summarizeHeatmap({
+                    payload,
+                    board,
+                    boardKind: payload.board_kind,
+                })
+            );
+        }
 
         if (!nodes.length) {
             if (this.heatmapChart) {
