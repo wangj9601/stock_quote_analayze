@@ -59,6 +59,17 @@ function Test-IsDeployExcludedArchiveFile([string]$FileName) {
     )
 }
 
+function Convert-FileLineEndingToLf([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+    $raw = [System.IO.File]::ReadAllText($Path)
+    $lf = $raw -replace "`r`n", "`n" -replace "`r", "`n"
+    if ($lf -ne $raw) {
+        [System.IO.File]::WriteAllText($Path, $lf, [System.Text.UTF8Encoding]::new($false))
+    }
+}
+
 $script:DeployZipExcludeFilePatterns = @(
     '.env',
     '*.log',
@@ -173,6 +184,11 @@ try {
         else {
             Copy-Item -LiteralPath $entry.FullName -Destination $targetPath -Force
         }
+    }
+
+    # Ensure Linux shell scripts are LF in the release package, even if Windows worktree is CRLF.
+    Get-ChildItem -LiteralPath $stagingRoot -Recurse -File -Filter *.sh -ErrorAction SilentlyContinue | ForEach-Object {
+        Convert-FileLineEndingToLf -Path $_.FullName
     }
 
     $itemsToZip = @(Get-ChildItem -LiteralPath $stagingRoot -Force)
