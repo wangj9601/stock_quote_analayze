@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from urllib.parse import quote
 
@@ -138,16 +139,49 @@ async def api_compute_review(
 @router.get("/daily")
 async def api_get_daily(
     trade_date: Optional[str] = Query(None),
+    fallback_latest: bool = Query(
+        True, description="当指定日期无快照时，是否回退到不晚于该日的最近快照"
+    ),
     db: Session = Depends(get_db),
 ):
     d = _norm_date(trade_date)
     snap = get_review_snapshot(db, d)
+    if not snap and fallback_latest:
+        row = db.execute(
+            text(
+                """
+            SELECT trade_date
+            FROM market_daily_review
+            WHERE trade_date <= :d
+            ORDER BY trade_date DESC
+            LIMIT 1
+            """
+            ),
+            {"d": d},
+        ).first()
+        if row and row[0]:
+            resolved = str(row[0])[:10]
+            snap = get_review_snapshot(db, resolved)
+            if snap:
+                return {
+                    "success": True,
+                    "data": snap,
+                    "requested_trade_date": d,
+                    "resolved_trade_date": resolved,
+                    "fallback_used": resolved != d,
+                }
     if not snap:
         return JSONResponse(
             {"success": False, "message": f"无 {d} 的复盘快照，请先 compute"},
             status_code=404,
         )
-    return {"success": True, "data": snap}
+    return {
+        "success": True,
+        "data": snap,
+        "requested_trade_date": d,
+        "resolved_trade_date": d,
+        "fallback_used": False,
+    }
 
 
 @router.put("/daily")

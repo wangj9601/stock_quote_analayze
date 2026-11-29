@@ -32,7 +32,14 @@ async function parseJson<T extends { success?: boolean; message?: string }>(
 export async function getDailyReview(tradeDate: string) {
   const q = new URLSearchParams({ trade_date: tradeDate })
   const res = await fetch(`/api/market_review/daily?${q}`, { headers: authHeaders() })
-  return parseJson<{ success: boolean; data?: any; message?: string }>(res)
+  return parseJson<{
+    success: boolean
+    data?: any
+    message?: string
+    requested_trade_date?: string
+    resolved_trade_date?: string
+    fallback_used?: boolean
+  }>(res)
 }
 
 export async function computeDailyReview(tradeDate: string, collectZt = true) {

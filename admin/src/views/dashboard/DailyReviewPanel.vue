@@ -657,7 +657,10 @@ async function load() {
       return
     }
     applyData(res.data)
-    status.value = `已加载 ${tradeDate.value}`
+    const resolved = res.resolved_trade_date || tradeDate.value
+    status.value = res.fallback_used
+      ? `已加载 ${resolved}（你选择的是 ${tradeDate.value}，自动回退到最近交易日）`
+      : `已加载 ${resolved}`
   } catch (e: any) {
     status.value = e?.message || '加载失败'
   } finally {
