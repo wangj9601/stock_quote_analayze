@@ -280,10 +280,16 @@ async def api_cancel_run(run_id: str, db: Session = Depends(get_db)):
 
 
 class RestartNodeRequest(BaseModel):
-    """重启正在运行的环节；不传 order_index 则重启当前节点。"""
+    """重启/单独重跑节点请求；不传 order_index 则取当前/首个失败节点。"""
 
     order_index: Optional[int] = Field(
         None, description="节点序号（与 node_runs.order_index 一致）；默认当前节点"
+    )
+    override_params: Optional[Dict[str, Any]] = Field(
+        None, description="单独重跑时的参数覆盖（如 trade_date / start_date / end_date）"
+    )
+    allow_any_status: bool = Field(
+        False, description="为 true 时允许对已结束流程中的任意节点（含 completed/skipped）单独重跑"
     )
 
 
@@ -333,16 +339,23 @@ async def api_rerun_failed_node(
     body: Optional[RestartNodeRequest] = None,
     db: Session = Depends(get_db),
 ):
-    """流程结束后只重跑一个失败节点，不继续执行其他节点。"""
+    """流程结束后只重跑一个目标节点（支持可选覆盖日期参数），不继续执行其他节点。"""
     run = db.query(CollectionWorkflowRun).filter(CollectionWorkflowRun.run_id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="运行记录不存在")
     order_index = body.order_index if body else None
-    ok = workflow_engine.rerun_failed_node(run_id, order_index=order_index)
+    override_params = body.override_params if body else None
+    allow_any_status = bool(body.allow_any_status) if body else False
+    ok = workflow_engine.rerun_failed_node(
+        run_id,
+        order_index=order_index,
+        override_params=override_params,
+        allow_any_status=allow_any_status,
+    )
     if not ok:
         raise HTTPException(
             status_code=409,
-            detail="无法重跑：仅支持已结束流程中的失败节点，或互斥占用中",
+            detail="无法重跑：仅支持已结束流程中的目标节点，或互斥占用中",
         )
     db.refresh(run)
     return {
@@ -352,6 +365,7 @@ async def api_rerun_failed_node(
             "isolated": True,
             "run_id": run_id,
             "order_index": order_index if order_index is not None else run.current_node_index,
+            "override_params": override_params or {},
             "status": run.status,
         },
     }

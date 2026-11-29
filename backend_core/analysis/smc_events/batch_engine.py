@@ -1,0 +1,807 @@
+# -*- coding: utf-8 -*-
+"""SMC 结构事件批量计算引擎（单日 + 历史区间内存切片回填）。
+
+设计要点（详见 docs/features/SMC结构事件每日采集与查询_业务规则与设计.md）：
+1. 按日期窗口一次 SQL 预加载 OHLC，避免 ROW_NUMBER() 窗函数全表扫描；
+2. 一次性只读加载本地 stock_adj_factor，严禁触发外部网络拉取；无因子自动降级为 none；
+3. 两阶段计算：Stage 1 仅判当日结构事件触发；Stage 2 仅对当日触发股票调用完整
+   analyze_market_structure 生成 OB/FVG 与上下文明细，保证与个股分析页 100% 金标一致；
+4. 支持多进程并行（ProcessPoolExecutor）及区间内存滑窗切片回填。
+"""
+
+from __future__ import annotations
+
+import bisect
+import logging
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from sqlalchemy import bindparam, text
+from sqlalchemy.orm import Session
+
+from backend_api.utils.adj_quotes import apply_qfq_to_bars
+from backend_core.analysis.market_structure import (
+    _label_hhhl,
+    _trend_from_labels,
+    analyze_market_structure,
+)
+from backend_core.analysis.smc_engine import (
+    _snapshot_last_event,
+    detect_structure_events,
+    parse_ohlc_bars,
+    trend_to_structure_bias,
+)
+from backend_core.analysis.smc_events.storage import (
+    delete_stale_smc_events,
+    upsert_smc_events,
+)
+from backend_core.analysis.swing_zigzag import (
+    DEFAULT_FRACTAL,
+    DEFAULT_MAX_BARS,
+    DEFAULT_MIN_SWING_BARS,
+    _augment_with_window_extremes,
+    _depth_threshold,
+    _parse_bars,
+    find_fractal_pivots,
+    wilder_atr,
+    zigzag_from_fractals,
+)
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_LOOKBACK_BARS = DEFAULT_MAX_BARS  # 180
+LOOKBACK_CALENDAR_BUFFER_DAYS = 300
+MIN_REQUIRED_BARS = DEFAULT_FRACTAL + DEFAULT_FRACTAL + 5  # 9
+
+
+def _default_workers() -> int:
+    raw = (os.getenv("SMC_EVENTS_WORKERS") or "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return min(4, max(1, (os.cpu_count() or 2)))
+
+
+def _norm_date_str(v: Any) -> str:
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    s = str(v or "").strip()
+    if len(s) >= 10 and s[4] == "-":
+        return s[:10]
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    return s[:10]
+
+
+def _quotes_table_for_market(market_type: str) -> str:
+    mt = str(market_type or "CN").strip().upper()
+    return "historical_quotes_hk" if mt == "HK" else "historical_quotes"
+
+
+def _resolve_latest_trade_date(db: Session, market_type: str = "CN") -> Optional[str]:
+    table = _quotes_table_for_market(market_type)
+    val = db.execute(text(f"SELECT MAX(date) FROM {table}")).scalar()
+    return _norm_date_str(val) if val is not None else None
+
+
+def _load_trading_dates_in_range(
+    db: Session,
+    start_date: str,
+    end_date: str,
+    *,
+    market_type: str = "CN",
+) -> List[str]:
+    table = _quotes_table_for_market(market_type)
+    rows = db.execute(
+        text(
+            f"""
+            SELECT DISTINCT date
+            FROM {table}
+            WHERE date >= :d0 AND date <= :d1
+            ORDER BY date ASC
+            """
+        ),
+        {"d0": start_date, "d1": end_date},
+    ).fetchall()
+    return [_norm_date_str(r[0]) for r in rows if r and r[0] is not None]
+
+
+def _preload_daily_bars_range(
+    db: Session,
+    *,
+    min_date: str,
+    max_date: str,
+    market_type: str = "CN",
+    stock_codes: Optional[Sequence[str]] = None,
+) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, str]]:
+    """按日期窗口一次性加载 OHLC 序列，返回 (by_code_bars, code_to_name)。"""
+    table = _quotes_table_for_market(market_type)
+    codes_filter = [str(c).strip() for c in (stock_codes or []) if str(c).strip()]
+
+    t0 = time.perf_counter()
+    if codes_filter:
+        stmt = text(
+            f"""
+            SELECT code, date, open, high, low, close, volume, name
+            FROM {table}
+            WHERE code IN :codes
+              AND date >= :min_date
+              AND date <= :max_date
+              AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+            ORDER BY code ASC, date ASC
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        rows = db.execute(
+            stmt,
+            {"codes": codes_filter, "min_date": min_date, "max_date": max_date},
+        ).fetchall()
+    else:
+        stmt = text(
+            f"""
+            SELECT code, date, open, high, low, close, volume, name
+            FROM {table}
+            WHERE date >= :min_date
+              AND date <= :max_date
+              AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+            ORDER BY code ASC, date ASC
+            """
+        )
+        rows = db.execute(stmt, {"min_date": min_date, "max_date": max_date}).fetchall()
+
+    by_code: Dict[str, List[Dict[str, Any]]] = {}
+    names: Dict[str, str] = {}
+    for code, dt, o, h, lo, c, vol, nm in rows:
+        code_s = str(code)
+        ds = _norm_date_str(dt)
+        bucket = by_code.setdefault(code_s, [])
+        bar = {
+            "date": ds,
+            "open": float(o) if o is not None else None,
+            "high": float(h),
+            "low": float(lo),
+            "close": float(c),
+            "volume": float(vol) if vol is not None else None,
+        }
+        if bucket and bucket[-1]["date"] == ds:
+            bucket[-1] = bar
+        else:
+            bucket.append(bar)
+        if nm:
+            names[code_s] = str(nm)
+
+    # 补充缺失名称（部分行情行可能 name 为空）
+    missing_name_codes = [c for c in by_code.keys() if not names.get(c)]
+    if missing_name_codes:
+        basic_tbl = "stock_basic_info_hk" if str(market_type).upper() == "HK" else "stock_basic_info"
+        try:
+            b_stmt = text(
+                f"SELECT code, name FROM {basic_tbl} WHERE code IN :codes"
+            ).bindparams(bindparam("codes", expanding=True))
+            for i in range(0, len(missing_name_codes), 1000):
+                for c, nm in db.execute(
+                    b_stmt, {"codes": missing_name_codes[i : i + 1000]}
+                ).fetchall():
+                    if nm:
+                        names[str(c)] = str(nm)
+        except Exception as e:
+            logger.debug("补充基础名称跳过: %s", e)
+
+    logger.info(
+        "SMC 预加载行情完成 table=%s window=%s~%s codes=%s rows=%s elapsed=%.2fs",
+        table,
+        min_date,
+        max_date,
+        len(by_code),
+        len(rows),
+        time.perf_counter() - t0,
+    )
+    return by_code, names
+
+
+def _preload_local_adj_factors(
+    db: Session,
+    *,
+    stock_codes: Optional[Sequence[str]] = None,
+) -> Dict[str, List[Tuple[date, float]]]:
+    """一次性只读加载本地 stock_adj_factor，绝不触发外部网络拉取。"""
+    t0 = time.perf_counter()
+    codes_filter = [str(c).strip() for c in (stock_codes or []) if str(c).strip()]
+    try:
+        if codes_filter:
+            stmt = text(
+                """
+                SELECT code, trade_date, adj_factor
+                FROM stock_adj_factor
+                WHERE code IN :codes
+                  AND adj_factor IS NOT NULL
+                  AND adj_factor > 0
+                ORDER BY code ASC, trade_date ASC
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            rows = db.execute(stmt, {"codes": codes_filter}).fetchall()
+        else:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT code, trade_date, adj_factor
+                    FROM stock_adj_factor
+                    WHERE adj_factor IS NOT NULL
+                      AND adj_factor > 0
+                    ORDER BY code ASC, trade_date ASC
+                    """
+                )
+            ).fetchall()
+    except Exception as e:
+        logger.warning("读取 stock_adj_factor 失败，将全部降级为不复权: %s", e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {}
+
+    factors_map: Dict[str, List[Tuple[date, float]]] = {}
+    for code, td, f in rows:
+        if td is None or f is None:
+            continue
+        if isinstance(td, datetime):
+            d_obj = td.date()
+        elif isinstance(td, date):
+            d_obj = td
+        else:
+            try:
+                d_obj = date.fromisoformat(str(td)[:10])
+            except ValueError:
+                continue
+        fv = float(f)
+        if fv <= 0:
+            continue
+        factors_map.setdefault(str(code), []).append((d_obj, fv))
+
+    logger.info(
+        "SMC 预加载本地复权因子完成 codes=%s rows=%s elapsed=%.3fs",
+        len(factors_map),
+        len(rows),
+        time.perf_counter() - t0,
+    )
+    return factors_map
+
+
+def apply_local_qfq_point_in_time(
+    bars: Sequence[Dict[str, Any]],
+    factors: Optional[Sequence[Tuple[date, float]]],
+    asof_date: date,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """基于本地复权因子做点时前复权（仅取 trade_date <= asof_date 因子）；缺失则降级 none。"""
+    if not bars or not factors:
+        return list(bars), "none"
+    # factors 已按日期升序
+    eligible: List[Tuple[date, float]] = [
+        (fd, fv) for fd, fv in factors if fd <= asof_date and fv > 0
+    ]
+    if not eligible:
+        return list(bars), "none"
+    try:
+        qfq_bars = apply_qfq_to_bars(bars, eligible)
+        return qfq_bars, "qfq"
+    except Exception:
+        return list(bars), "none"
+
+
+def _stage1_has_today_event(
+    bars: Sequence[Dict[str, Any]],
+    target_date_s: str,
+) -> bool:
+    """Stage 1 快速事件判定：仅检查 target_date 当日是否触发 SMC 结构事件。"""
+    parsed = _parse_bars(bars)
+    if len(parsed) > DEFAULT_LOOKBACK_BARS:
+        parsed = parsed[-DEFAULT_LOOKBACK_BARS:]
+    if len(parsed) < MIN_REQUIRED_BARS:
+        return False
+
+    atr = wilder_atr(parsed)
+    last_close = float(parsed[-1][3])
+    depth = _depth_threshold(last_close, atr)
+    pivots = find_fractal_pivots(parsed, left=DEFAULT_FRACTAL, right=DEFAULT_FRACTAL)
+    pivots = _augment_with_window_extremes(parsed, pivots)
+    zz = zigzag_from_fractals(pivots, depth=depth)
+    if len(zz) < 2:
+        return False
+
+    labeled = _label_hhhl(zz)
+    ohlc = parse_ohlc_bars(bars)
+    if len(ohlc) > DEFAULT_LOOKBACK_BARS:
+        ohlc = ohlc[-DEFAULT_LOOKBACK_BARS:]
+        for i, row in enumerate(ohlc):
+            row["index"] = i
+    if len(ohlc) < 3:
+        return False
+
+    events = detect_structure_events(
+        ohlc, labeled, confirm_right=DEFAULT_FRACTAL, atr=atr
+    )
+    last_event = events[-1] if events else None
+    if last_event is None and ohlc:
+        trend, _ = _trend_from_labels(labeled)
+        bias = trend_to_structure_bias(trend)
+        last_event = _snapshot_last_event(ohlc[-1], labeled, bias, atr=atr)
+
+    if not last_event:
+        return False
+    return str(last_event.get("bar_date") or "")[:10] == target_date_s
+
+
+def _build_event_record(
+    *,
+    code: str,
+    name: str,
+    market_type: str,
+    period: str,
+    target_date_s: str,
+    price_adjust: str,
+    ms: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    smc = ms.get("smc") or {}
+    if not ms.get("ok") or not smc.get("ok"):
+        return None
+    le = smc.get("last_event")
+    if not le or str(le.get("bar_date") or "")[:10] != target_date_s:
+        return None
+
+    obs: List[Dict[str, Any]] = list(smc.get("order_blocks") or [])
+    fvgs: List[Dict[str, Any]] = list(smc.get("fvgs") or [])
+    active_obs = [b for b in obs if b.get("status") == "active"]
+    open_fvgs = [f for f in fvgs if f.get("status") in ("open", "partial")]
+
+    nearest_ob = active_obs[0] if active_obs else None
+    nearest_fvg = open_fvgs[0] if open_fvgs else None
+
+    detail = {
+        "last_event": le,
+        "order_blocks": obs,
+        "fvgs": fvgs,
+        "points": ms.get("points") or [],
+        "trend_meta": ms.get("trend_meta") or {},
+        "params": smc.get("params") or {},
+        "structure_bias_note": smc.get("structure_bias_note"),
+    }
+
+    return {
+        "code": code,
+        "name": name,
+        "market_type": market_type,
+        "period": period,
+        "trade_date": target_date_s,
+        "event_type": le.get("type") or "",
+        "direction": le.get("direction") or "",
+        "event_key": le.get("event_key") or "",
+        "event_key_label": le.get("event_key_label") or "",
+        "level": le.get("level"),
+        "level_date": le.get("level_date"),
+        "close": le.get("close"),
+        "excess_pct": le.get("excess_pct"),
+        "buffer_mult": le.get("buffer_mult"),
+        "atr": ms.get("atr"),
+        "trend": ms.get("trend"),
+        "trend_label": ms.get("trend_label"),
+        "structure_bias": smc.get("structure_bias"),
+        "structure_bias_label": smc.get("structure_bias_label"),
+        "price_adjust": price_adjust,
+        "active_ob_count": len(active_obs),
+        "open_fvg_count": len(open_fvgs),
+        "nearest_ob_direction": nearest_ob.get("direction") if nearest_ob else None,
+        "nearest_ob_low": nearest_ob.get("low") if nearest_ob else None,
+        "nearest_ob_high": nearest_ob.get("high") if nearest_ob else None,
+        "nearest_fvg_direction": nearest_fvg.get("direction") if nearest_fvg else None,
+        "nearest_fvg_low": nearest_fvg.get("low") if nearest_fvg else None,
+        "nearest_fvg_high": nearest_fvg.get("high") if nearest_fvg else None,
+        "smc_summary": smc.get("summary") or "",
+        "detail": detail,
+    }
+
+
+def evaluate_single_stock_smc_event(
+    code: str,
+    name: str,
+    bars_window: Sequence[Dict[str, Any]],
+    factors: Optional[Sequence[Tuple[date, float]]],
+    target_date_s: str,
+    *,
+    market_type: str = "CN",
+    period: str = "daily",
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """评估单只股票在 target_date 是否触发 SMC 结构事件。
+
+    返回 (record_or_None, status)，status ∈ {'hit', 'none', 'skip'}。
+    """
+    if not bars_window or len(bars_window) < MIN_REQUIRED_BARS:
+        return None, "skip"
+    if str(bars_window[-1].get("date") or "")[:10] != target_date_s:
+        return None, "skip"
+
+    asof_d = date.fromisoformat(target_date_s)
+    window = (
+        bars_window[-DEFAULT_LOOKBACK_BARS:]
+        if len(bars_window) > DEFAULT_LOOKBACK_BARS
+        else bars_window
+    )
+    adj_bars, price_adjust = apply_local_qfq_point_in_time(window, factors, asof_d)
+
+    # Stage 1：轻量快速筛选，未在当日触发直接返回
+    if not _stage1_has_today_event(adj_bars, target_date_s):
+        return None, "none"
+
+    # Stage 2：仅对当日触发股票调用完整 analyze_market_structure（100% 与个股页口径一致）
+    ms = analyze_market_structure(
+        adj_bars,
+        max_bars=DEFAULT_LOOKBACK_BARS,
+        fractal_left=DEFAULT_FRACTAL,
+        fractal_right=DEFAULT_FRACTAL,
+        min_swing_bars=DEFAULT_MIN_SWING_BARS,
+        max_points=12,
+        period=period,
+    )
+    rec = _build_event_record(
+        code=code,
+        name=name,
+        market_type=market_type,
+        period=period,
+        target_date_s=target_date_s,
+        price_adjust=price_adjust,
+        ms=ms,
+    )
+    if rec is None:
+        return None, "none"
+    return rec, "hit"
+
+
+def _worker_eval_chunk(
+    payload: Tuple[
+        List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]],
+        str,
+        str,
+        str,
+    ]
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    chunk, target_date_s, market_type, period = payload
+    hits: List[Dict[str, Any]] = []
+    screened = 0
+    skipped = 0
+    for code, name, bars, factors in chunk:
+        rec, status = evaluate_single_stock_smc_event(
+            code,
+            name,
+            bars,
+            factors,
+            target_date_s,
+            market_type=market_type,
+            period=period,
+        )
+        if status == "skip":
+            skipped += 1
+        else:
+            screened += 1
+            if rec is not None:
+                hits.append(rec)
+    return hits, screened, skipped
+
+
+def _run_tasks_for_date(
+    tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]],
+    target_date_s: str,
+    *,
+    market_type: str,
+    period: str,
+    workers: int,
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    if not tasks:
+        return [], 0, 0
+    use_pool = workers > 1 and len(tasks) >= 300
+    if not use_pool:
+        return _worker_eval_chunk((tasks, target_date_s, market_type, period))
+
+    chunk_size = max(100, (len(tasks) + workers * 2 - 1) // (workers * 2))
+    chunks = [
+        (tasks[i : i + chunk_size], target_date_s, market_type, period)
+        for i in range(0, len(tasks), chunk_size)
+    ]
+    all_hits: List[Dict[str, Any]] = []
+    screened = 0
+    skipped = 0
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for hits, sc, sk in pool.map(_worker_eval_chunk, chunks):
+            all_hits.extend(hits)
+            screened += sc
+            skipped += sk
+    return all_hits, screened, skipped
+
+
+def compute_smc_events_for_date(
+    db: Session,
+    *,
+    trade_date: Optional[str] = None,
+    market_type: str = "CN",
+    period: str = "daily",
+    stock_codes: Optional[Sequence[str]] = None,
+    workers: Optional[int] = None,
+    persist: bool = True,
+) -> Dict[str, Any]:
+    """计算（并可选入库）单个交易日的全市场或指定股票池 SMC 结构事件。"""
+    t_start = time.perf_counter()
+    mkt = str(market_type or "CN").strip().upper()
+    prd = str(period or "daily").strip().lower()
+    target_date_s = _norm_date_str(trade_date) if trade_date else _resolve_latest_trade_date(db, mkt)
+    if not target_date_s:
+        return {
+            "ok": False,
+            "error": f"行情表无可用交易日 ({mkt})",
+            "trade_date": None,
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+        }
+
+    d_end = date.fromisoformat(target_date_s)
+    min_date_s = (d_end - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)).isoformat()
+
+    by_code, names = _preload_daily_bars_range(
+        db,
+        min_date=min_date_s,
+        max_date=target_date_s,
+        market_type=mkt,
+        stock_codes=stock_codes,
+    )
+    factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
+
+    tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
+    for code, bars in by_code.items():
+        if not bars or bars[-1]["date"] != target_date_s:
+            continue
+        tasks.append(
+            (
+                code,
+                names.get(code) or "",
+                bars[-DEFAULT_LOOKBACK_BARS:],
+                factors_map.get(code),
+            )
+        )
+
+    w = max(1, int(workers)) if workers is not None else _default_workers()
+    t_comp = time.perf_counter()
+    hits, screened, skipped = _run_tasks_for_date(
+        tasks, target_date_s, market_type=mkt, period=prd, workers=w
+    )
+    compute_sec = time.perf_counter() - t_comp
+
+    saved = 0
+    deleted_stale = 0
+    if persist:
+        scope_list = (
+            [str(c).strip() for c in stock_codes if str(c).strip()]
+            if stock_codes is not None
+            else None
+        )
+        saved = upsert_smc_events(db, hits)
+        deleted_stale = delete_stale_smc_events(
+            db,
+            trade_date=target_date_s,
+            market_type=mkt,
+            period=prd,
+            keep_codes=[h["code"] for h in hits],
+            scope_codes=scope_list,
+        )
+        db.commit()
+
+    elapsed = round(time.perf_counter() - t_start, 2)
+    qfq_cnt = sum(1 for h in hits if h.get("price_adjust") == "qfq")
+    logger.info(
+        "SMC 结构事件日算完成 date=%s mkt=%s screened=%s skipped=%s hits=%s (qfq=%s) saved=%s deleted=%s compute=%.2fs total=%.2fs workers=%s",
+        target_date_s,
+        mkt,
+        screened,
+        skipped,
+        len(hits),
+        qfq_cnt,
+        saved,
+        deleted_stale,
+        compute_sec,
+        elapsed,
+        w,
+    )
+    return {
+        "ok": True,
+        "trade_date": target_date_s,
+        "market_type": mkt,
+        "period": prd,
+        "screened": screened,
+        "skipped": skipped,
+        "hit_count": len(hits),
+        "saved": saved,
+        "deleted_stale": deleted_stale,
+        "qfq_hits": qfq_cnt,
+        "none_hits": len(hits) - qfq_cnt,
+        "compute_sec": round(compute_sec, 2),
+        "elapsed_sec": elapsed,
+        "workers": w,
+        "items": hits if not persist else None,
+    }
+
+
+def compute_smc_events_for_range(
+    db: Session,
+    *,
+    start_date: str,
+    end_date: str,
+    market_type: str = "CN",
+    period: str = "daily",
+    stock_codes: Optional[Sequence[str]] = None,
+    workers: Optional[int] = None,
+    persist: bool = True,
+) -> Dict[str, Any]:
+    """历史区间内存切片批量补算：仅查一次库，在内存中沿每个交易日滑窗重放。"""
+    t_start = time.perf_counter()
+    mkt = str(market_type or "CN").strip().upper()
+    prd = str(period or "daily").strip().lower()
+    s_date = _norm_date_str(start_date)
+    e_date = _norm_date_str(end_date)
+    if s_date > e_date:
+        s_date, e_date = e_date, s_date
+
+    trading_dates = _load_trading_dates_in_range(db, s_date, e_date, market_type=mkt)
+    if not trading_dates:
+        return {
+            "ok": True,
+            "start_date": s_date,
+            "end_date": e_date,
+            "market_type": mkt,
+            "period": prd,
+            "dates": [],
+            "results": [],
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+            "elapsed_sec": round(time.perf_counter() - t_start, 2),
+        }
+
+    # 若只有 1 天，直接复用单日路径
+    if len(trading_dates) == 1:
+        one = compute_smc_events_for_date(
+            db,
+            trade_date=trading_dates[0],
+            market_type=mkt,
+            period=prd,
+            stock_codes=stock_codes,
+            workers=workers,
+            persist=persist,
+        )
+        return {
+            "ok": bool(one.get("ok")),
+            "start_date": s_date,
+            "end_date": e_date,
+            "market_type": mkt,
+            "period": prd,
+            "dates": [trading_dates[0]],
+            "results": [one],
+            "screened": one.get("screened", 0),
+            "hit_count": one.get("hit_count", 0),
+            "saved": one.get("saved", 0),
+            "deleted_stale": one.get("deleted_stale", 0),
+            "elapsed_sec": one.get("elapsed_sec", 0.0),
+        }
+
+    min_date_s = (
+        date.fromisoformat(trading_dates[0]) - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)
+    ).isoformat()
+    by_code, names = _preload_daily_bars_range(
+        db,
+        min_date=min_date_s,
+        max_date=trading_dates[-1],
+        market_type=mkt,
+        stock_codes=stock_codes,
+    )
+    factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
+
+    # 预先抽取每只股票的日期数组，用于 O(log N) bisect 切片
+    code_dates: Dict[str, List[str]] = {
+        code: [b["date"] for b in bars] for code, bars in by_code.items()
+    }
+    scope_list = (
+        [str(c).strip() for c in stock_codes if str(c).strip()]
+        if stock_codes is not None
+        else None
+    )
+    w = max(1, int(workers)) if workers is not None else _default_workers()
+
+    day_results: List[Dict[str, Any]] = []
+    total_saved = 0
+    total_hits = 0
+    total_screened = 0
+    total_deleted = 0
+
+    for td in trading_dates:
+        t_day = time.perf_counter()
+        tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
+        for code, bars in by_code.items():
+            dts = code_dates[code]
+            pos = bisect.bisect_right(dts, td)
+            if pos < MIN_REQUIRED_BARS:
+                continue
+            if dts[pos - 1] != td:
+                continue
+            start_i = max(0, pos - DEFAULT_LOOKBACK_BARS)
+            tasks.append(
+                (
+                    code,
+                    names.get(code) or "",
+                    bars[start_i:pos],
+                    factors_map.get(code),
+                )
+            )
+
+        hits, screened, skipped = _run_tasks_for_date(
+            tasks, td, market_type=mkt, period=prd, workers=w
+        )
+        saved = 0
+        deleted_stale = 0
+        if persist:
+            saved = upsert_smc_events(db, hits)
+            deleted_stale = delete_stale_smc_events(
+                db,
+                trade_date=td,
+                market_type=mkt,
+                period=prd,
+                keep_codes=[h["code"] for h in hits],
+                scope_codes=scope_list,
+            )
+            db.commit()
+
+        day_sec = round(time.perf_counter() - t_day, 2)
+        total_saved += saved
+        total_hits += len(hits)
+        total_screened += screened
+        total_deleted += deleted_stale
+        day_results.append(
+            {
+                "ok": True,
+                "trade_date": td,
+                "screened": screened,
+                "skipped": skipped,
+                "hit_count": len(hits),
+                "saved": saved,
+                "deleted_stale": deleted_stale,
+                "elapsed_sec": day_sec,
+            }
+        )
+        logger.info(
+            "SMC 区间回填进度 date=%s screened=%s hits=%s saved=%s elapsed=%.2fs",
+            td,
+            screened,
+            len(hits),
+            saved,
+            day_sec,
+        )
+
+    elapsed = round(time.perf_counter() - t_start, 2)
+    return {
+        "ok": True,
+        "start_date": s_date,
+        "end_date": e_date,
+        "market_type": mkt,
+        "period": prd,
+        "dates": trading_dates,
+        "results": day_results,
+        "screened": total_screened,
+        "hit_count": total_hits,
+        "saved": total_saved,
+        "deleted_stale": total_deleted,
+        "elapsed_sec": elapsed,
+        "workers": w,
+    }

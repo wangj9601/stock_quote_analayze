@@ -1188,3 +1188,85 @@ def exec_board_gates_daily(ctx: WorkflowContext) -> NodeResult:
     except Exception as e:
         logger.exception("板块入场闸门异常")
         return NodeResult.fail(str(e), message="板块入场闸门失败")
+
+
+def _parse_optional_codes(raw: Any) -> Optional[list]:
+    if not raw:
+        return None
+    if isinstance(raw, (list, tuple, set)):
+        codes = [str(x).strip() for x in raw if str(x).strip()]
+        return codes or None
+    text_s = str(raw).replace("，", ",").replace("\r", "\n")
+    codes = []
+    for line in text_s.split("\n"):
+        for part in line.split(","):
+            p = part.strip()
+            if p:
+                codes.append(p)
+    return codes or None
+
+
+def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件日算(A股)。支持单日 trade_date 或区间 start_date/end_date 重跑。"""
+    from backend_core.data_collectors.workflow.signal_count import classify_signal_payload
+
+    trade_date: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    stock_codes: Optional[list] = None
+    force = False
+
+    for src in (ctx.node_params, ctx.params):
+        if not src or not isinstance(src, dict):
+            continue
+        if not trade_date and src.get("trade_date"):
+            trade_date = str(src.get("trade_date")).strip()[:10]
+        if not start_date and src.get("start_date"):
+            start_date = str(src.get("start_date")).strip()[:10]
+        if not end_date and src.get("end_date"):
+            end_date = str(src.get("end_date")).strip()[:10]
+        if stock_codes is None and src.get("stock_codes"):
+            stock_codes = _parse_optional_codes(src.get("stock_codes"))
+        if str(src.get("force") or "").strip().lower() in ("1", "true", "yes", "y", "on") or src.get("force") is True:
+            force = True
+
+    explicit_date = bool(trade_date or start_date or end_date)
+    if not explicit_date and not force and cn_session_closed_today():
+        return NodeResult.skip("A股休市，跳过SMC结构事件日算(A股)")
+
+    if not explicit_date and not force and not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        return NodeResult.skip("SMC结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
+
+    try:
+        from backend_core.analysis.smc_events.scheduled_precompute import (
+            run_smc_events_precompute,
+        )
+
+        result = run_smc_events_precompute(
+            trade_date=trade_date,
+            start_date=start_date,
+            end_date=end_date,
+            stock_codes=stock_codes,
+            market_type="CN",
+            period="daily",
+        )
+        decision = classify_signal_payload("SMC结构事件日算(A股)", result)
+        data = _signal_result_data(result, decision)
+        if trade_date:
+            data["trade_date"] = trade_date
+        if start_date:
+            data["start_date"] = start_date
+        if end_date:
+            data["end_date"] = end_date
+        if decision["skipped"]:
+            return NodeResult.skip(decision["message"], data=data)
+        if decision["failed"]:
+            return NodeResult.fail(
+                decision["error"] or "SMC结构事件日算失败",
+                message=decision["message"],
+                data=data,
+            )
+        return NodeResult.ok(decision["message"], data=data)
+    except Exception as e:
+        logger.exception("SMC结构事件日算(A股) 异常")
+        return NodeResult.fail(str(e), message="SMC结构事件日算(A股)失败")

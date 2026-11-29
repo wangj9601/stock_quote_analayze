@@ -21,6 +21,7 @@ const byPath: Record<string, ArchiveRecord> = {
   '/rpe-management': { code: '策-RPE', group: 'strategy' },
   '/urt-management': { code: '策-URT', group: 'strategy' },
   '/csb-management': { code: '策-CSB', group: 'strategy' },
+  '/smc-events': { code: '策-SMC', group: 'strategy' },
   '/pvfrs-strategy': { code: '策-PVFRS', group: 'strategy' },
   '/pvfrs-management': { code: '策-PVFRS管', group: 'strategy' },
   '/quotes': { code: '采-01', group: 'collect' },

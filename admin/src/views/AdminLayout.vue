@@ -204,6 +204,7 @@ const menuItems: MenuItem[] = [
       leaf('/rpe-management', '比价 RPE'),
       leaf('/urt-management', '上升趋势 URT'),
       leaf('/csb-management', '通道突破 CSB'),
+      leaf('/smc-events', 'SMC 结构事件'),
     ],
   },
   {

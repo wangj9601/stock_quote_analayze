@@ -1,0 +1,93 @@
+# -*- coding: utf-8 -*-
+"""SMC 结构事件定时与工作流入口封装。"""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import datetime
+from typing import Any, Dict, Optional, Sequence
+
+from backend_core.analysis.smc_events.batch_engine import (
+    compute_smc_events_for_date,
+    compute_smc_events_for_range,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _env_bool(key: str, default: bool = True) -> bool:
+    raw = (os.getenv(key) or "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "y", "on")
+
+
+def run_smc_events_precompute(
+    *,
+    trade_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    stock_codes: Optional[Sequence[str]] = None,
+    market_type: str = "CN",
+    period: str = "daily",
+    workers: Optional[int] = None,
+) -> Dict[str, Any]:
+    """执行单日或区间 SMC 结构事件批算并落库。"""
+    from backend_core.database.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        s = (start_date or "").strip()[:10] or None
+        e = (end_date or "").strip()[:10] or None
+        td = (trade_date or "").strip()[:10] or None
+
+        if s and e:
+            return compute_smc_events_for_range(
+                db,
+                start_date=s,
+                end_date=e,
+                market_type=market_type,
+                period=period,
+                stock_codes=stock_codes,
+                workers=workers,
+                persist=True,
+            )
+        if s and not e:
+            return compute_smc_events_for_range(
+                db,
+                start_date=s,
+                end_date=td or s,
+                market_type=market_type,
+                period=period,
+                stock_codes=stock_codes,
+                workers=workers,
+                persist=True,
+            )
+        return compute_smc_events_for_date(
+            db,
+            trade_date=td or e,
+            market_type=market_type,
+            period=period,
+            stock_codes=stock_codes,
+            workers=workers,
+            persist=True,
+        )
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        db.close()
+
+
+def scheduled_smc_events_cn() -> Dict[str, Any]:
+    """A 股日常定时入口（周末跳过，受 ENABLE_SMC_EVENTS_PRECOMPUTE 控制）。"""
+    if datetime.now().weekday() >= 5:
+        return {"skipped": True, "reason": "周末跳过"}
+    if not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        logger.info("SMC 结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
+        return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
+    return run_smc_events_precompute(market_type="CN", period="daily")

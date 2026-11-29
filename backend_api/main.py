@@ -1253,6 +1253,19 @@ if csb_admin_router is not None:
 else:
     print("CSB admin 路由未注册")
 
+try:
+    from backend_api.admin.smc_events_admin_routes import router as smc_events_admin_router
+    print("smc_events_admin_router 导入成功")
+except Exception as e:
+    print(f"smc_events_admin_router 导入失败: {e}")
+    smc_events_admin_router = None
+
+if smc_events_admin_router is not None:
+    app.include_router(smc_events_admin_router)
+    print("SMC 结构事件 admin 路由注册成功 (/api/admin/smc-events)")
+else:
+    print("SMC 结构事件 admin 路由未注册")
+
 # 环境数据同步（生产网关 + 管理端包装）
 try:
     from backend_api.env_sync.gateway_routes import router as env_sync_gateway_router

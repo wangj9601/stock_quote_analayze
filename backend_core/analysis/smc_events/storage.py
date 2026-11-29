@@ -1,0 +1,667 @@
+# -*- coding: utf-8 -*-
+"""SMC 结构事件 PostgreSQL 存储与查询层。"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from sqlalchemy import bindparam, text
+from sqlalchemy.orm import Session
+
+ALL_EVENT_KEYS = (
+    "choch_bullish",
+    "choch_bearish",
+    "bos_bullish",
+    "bos_bearish",
+    "structure_shift_unconfirmed",
+)
+
+_SORT_COLUMNS = {
+    "trade_date": "trade_date",
+    "excess_pct": "ABS(COALESCE(excess_pct, 0))",
+    "excess_pct_raw": "COALESCE(excess_pct, 0)",
+    "code": "code",
+    "active_ob_count": "active_ob_count",
+    "open_fvg_count": "open_fvg_count",
+}
+
+
+def _is_postgres(db: Session) -> bool:
+    try:
+        bind = db.get_bind()
+        return bind is not None and bind.dialect.name == "postgresql"
+    except Exception:
+        return True
+
+
+def _as_iso_date(v: Any) -> Optional[str]:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    s = str(v).strip()[:10]
+    return s or None
+
+
+def _as_date_obj(v: Any) -> Optional[date]:
+    s = _as_iso_date(v)
+    if not s:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _serialize_detail(detail: Any) -> str:
+    if detail is None:
+        return "{}"
+    if isinstance(detail, str):
+        return detail
+    return json.dumps(detail, ensure_ascii=False, default=str)
+
+
+def _deserialize_detail(raw: Any) -> Dict[str, Any]:
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def upsert_smc_events(
+    db: Session,
+    rows: Sequence[Dict[str, Any]],
+    *,
+    batch_size: int = 500,
+) -> int:
+    """批量 upsert SMC 结构事件到 smc_structure_events。"""
+    if not rows:
+        return 0
+
+    is_pg = _is_postgres(db)
+    detail_expr = "CAST(:detail AS jsonb)" if is_pg else ":detail"
+    now = datetime.now()
+
+    sql = text(
+        f"""
+        INSERT INTO smc_structure_events (
+            code, name, market_type, period, trade_date,
+            event_type, direction, event_key, event_key_label,
+            level, level_date, close, excess_pct, buffer_mult, atr,
+            trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+            active_ob_count, open_fvg_count,
+            nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+            nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            smc_summary, detail, created_at, updated_at
+        ) VALUES (
+            :code, :name, :market_type, :period, :trade_date,
+            :event_type, :direction, :event_key, :event_key_label,
+            :level, :level_date, :close, :excess_pct, :buffer_mult, :atr,
+            :trend, :trend_label, :structure_bias, :structure_bias_label, :price_adjust,
+            :active_ob_count, :open_fvg_count,
+            :nearest_ob_direction, :nearest_ob_low, :nearest_ob_high,
+            :nearest_fvg_direction, :nearest_fvg_low, :nearest_fvg_high,
+            :smc_summary, {detail_expr}, :created_at, :updated_at
+        )
+        ON CONFLICT (code, trade_date, market_type, period) DO UPDATE SET
+            name = EXCLUDED.name,
+            event_type = EXCLUDED.event_type,
+            direction = EXCLUDED.direction,
+            event_key = EXCLUDED.event_key,
+            event_key_label = EXCLUDED.event_key_label,
+            level = EXCLUDED.level,
+            level_date = EXCLUDED.level_date,
+            close = EXCLUDED.close,
+            excess_pct = EXCLUDED.excess_pct,
+            buffer_mult = EXCLUDED.buffer_mult,
+            atr = EXCLUDED.atr,
+            trend = EXCLUDED.trend,
+            trend_label = EXCLUDED.trend_label,
+            structure_bias = EXCLUDED.structure_bias,
+            structure_bias_label = EXCLUDED.structure_bias_label,
+            price_adjust = EXCLUDED.price_adjust,
+            active_ob_count = EXCLUDED.active_ob_count,
+            open_fvg_count = EXCLUDED.open_fvg_count,
+            nearest_ob_direction = EXCLUDED.nearest_ob_direction,
+            nearest_ob_low = EXCLUDED.nearest_ob_low,
+            nearest_ob_high = EXCLUDED.nearest_ob_high,
+            nearest_fvg_direction = EXCLUDED.nearest_fvg_direction,
+            nearest_fvg_low = EXCLUDED.nearest_fvg_low,
+            nearest_fvg_high = EXCLUDED.nearest_fvg_high,
+            smc_summary = EXCLUDED.smc_summary,
+            detail = EXCLUDED.detail,
+            updated_at = EXCLUDED.updated_at
+        """
+    )
+
+    payloads: List[Dict[str, Any]] = []
+    for r in rows:
+        td = _as_date_obj(r.get("trade_date")) if is_pg else _as_iso_date(r.get("trade_date"))
+        ld = _as_date_obj(r.get("level_date")) if is_pg else _as_iso_date(r.get("level_date"))
+        payloads.append(
+            {
+                "code": str(r.get("code") or ""),
+                "name": str(r.get("name") or "")[:200],
+                "market_type": str(r.get("market_type") or "CN"),
+                "period": str(r.get("period") or "daily"),
+                "trade_date": td,
+                "event_type": str(r.get("event_type") or ""),
+                "direction": str(r.get("direction") or ""),
+                "event_key": str(r.get("event_key") or ""),
+                "event_key_label": r.get("event_key_label"),
+                "level": r.get("level"),
+                "level_date": ld,
+                "close": r.get("close"),
+                "excess_pct": r.get("excess_pct"),
+                "buffer_mult": r.get("buffer_mult"),
+                "atr": r.get("atr"),
+                "trend": r.get("trend"),
+                "trend_label": r.get("trend_label"),
+                "structure_bias": r.get("structure_bias"),
+                "structure_bias_label": r.get("structure_bias_label"),
+                "price_adjust": str(r.get("price_adjust") or "none"),
+                "active_ob_count": int(r.get("active_ob_count") or 0),
+                "open_fvg_count": int(r.get("open_fvg_count") or 0),
+                "nearest_ob_direction": r.get("nearest_ob_direction"),
+                "nearest_ob_low": r.get("nearest_ob_low"),
+                "nearest_ob_high": r.get("nearest_ob_high"),
+                "nearest_fvg_direction": r.get("nearest_fvg_direction"),
+                "nearest_fvg_low": r.get("nearest_fvg_low"),
+                "nearest_fvg_high": r.get("nearest_fvg_high"),
+                "smc_summary": r.get("smc_summary"),
+                "detail": _serialize_detail(r.get("detail")),
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+
+    for i in range(0, len(payloads), max(1, int(batch_size))):
+        db.execute(sql, payloads[i : i + batch_size])
+    return len(payloads)
+
+
+def delete_stale_smc_events(
+    db: Session,
+    *,
+    trade_date: str,
+    market_type: str = "CN",
+    period: str = "daily",
+    keep_codes: Sequence[str] = (),
+    scope_codes: Optional[Sequence[str]] = None,
+) -> int:
+    """删除同一交易日作用域内本次未再命中的旧记录，确保重跑严格幂等。"""
+    is_pg = _is_postgres(db)
+    td_val: Any = _as_date_obj(trade_date) if is_pg else _as_iso_date(trade_date)
+    keep_set = {str(c) for c in (keep_codes or []) if c}
+
+    if scope_codes is not None:
+        scope_list = [str(c) for c in scope_codes if c]
+        if not scope_list:
+            return 0
+        to_delete = [c for c in scope_list if c not in keep_set]
+        if not to_delete:
+            return 0
+        deleted = 0
+        stmt = text(
+            """
+            DELETE FROM smc_structure_events
+            WHERE trade_date = :td
+              AND market_type = :mkt
+              AND period = :prd
+              AND code IN :codes
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        for i in range(0, len(to_delete), 1000):
+            res = db.execute(
+                stmt,
+                {
+                    "td": td_val,
+                    "mkt": market_type,
+                    "prd": period,
+                    "codes": to_delete[i : i + 1000],
+                },
+            )
+            deleted += int(res.rowcount or 0)
+        return deleted
+
+    # 全市场作用域
+    if not keep_set:
+        res = db.execute(
+            text(
+                """
+                DELETE FROM smc_structure_events
+                WHERE trade_date = :td
+                  AND market_type = :mkt
+                  AND period = :prd
+                """
+            ),
+            {"td": td_val, "mkt": market_type, "prd": period},
+        )
+        return int(res.rowcount or 0)
+
+    keep_list = sorted(keep_set)
+    stmt = text(
+        """
+        DELETE FROM smc_structure_events
+        WHERE trade_date = :td
+          AND market_type = :mkt
+          AND period = :prd
+          AND code NOT IN :keep_codes
+        """
+    ).bindparams(bindparam("keep_codes", expanding=True))
+    res = db.execute(
+        stmt,
+        {"td": td_val, "mkt": market_type, "prd": period, "keep_codes": keep_list},
+    )
+    return int(res.rowcount or 0)
+
+
+def _latest_event_date(
+    db: Session,
+    *,
+    market_type: str = "CN",
+    period: str = "daily",
+) -> Optional[str]:
+    val = db.execute(
+        text(
+            """
+            SELECT MAX(trade_date)
+            FROM smc_structure_events
+            WHERE market_type = :mkt AND period = :prd
+            """
+        ),
+        {"mkt": market_type, "prd": period},
+    ).scalar()
+    return _as_iso_date(val)
+
+
+def _build_where_clause(
+    *,
+    is_pg: bool,
+    market_type: str,
+    period: str,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    code_or_name: Optional[str],
+    event_type: Optional[str],
+    direction: Optional[str],
+    event_keys: Optional[Sequence[str]],
+    trend: Optional[str],
+    price_adjust: Optional[str],
+    exclude_st: bool,
+) -> Tuple[str, Dict[str, Any], List[Any]]:
+    clauses: List[str] = ["market_type = :mkt", "period = :prd"]
+    params: Dict[str, Any] = {"mkt": market_type, "prd": period}
+    expanding_binds: List[Any] = []
+
+    if start_date:
+        clauses.append("trade_date >= :start_date")
+        params["start_date"] = _as_date_obj(start_date) if is_pg else start_date
+    if end_date:
+        clauses.append("trade_date <= :end_date")
+        params["end_date"] = _as_date_obj(end_date) if is_pg else end_date
+
+    kw = (code_or_name or "").strip()
+    if kw:
+        if is_pg:
+            clauses.append("(code ILIKE :kw OR COALESCE(name, '') ILIKE :kw)")
+        else:
+            clauses.append("(LOWER(code) LIKE LOWER(:kw) OR LOWER(COALESCE(name, '')) LIKE LOWER(:kw))")
+        params["kw"] = f"%{kw}%"
+
+    et = (event_type or "").strip().lower()
+    if et in ("choch", "bos"):
+        clauses.append("event_type = :event_type")
+        params["event_type"] = et
+
+    d = (direction or "").strip().lower()
+    if d in ("bullish", "bearish"):
+        clauses.append("direction = :direction")
+        params["direction"] = d
+
+    ek_list = [str(k).strip() for k in (event_keys or []) if str(k).strip()]
+    if ek_list:
+        clauses.append("event_key IN :event_keys")
+        params["event_keys"] = ek_list
+        expanding_binds.append(bindparam("event_keys", expanding=True))
+
+    tr = (trend or "").strip().lower()
+    if tr:
+        clauses.append("trend = :trend")
+        params["trend"] = tr
+
+    pa = (price_adjust or "").strip().lower()
+    if pa in ("qfq", "none"):
+        clauses.append("price_adjust = :price_adjust")
+        params["price_adjust"] = pa
+
+    if exclude_st:
+        clauses.append(
+            "(name IS NULL OR (UPPER(name) NOT LIKE '%ST%' AND name NOT LIKE '%退%'))"
+        )
+
+    return " AND ".join(clauses), params, expanding_binds
+
+
+def _row_to_item(r: Any, *, include_detail: bool = False) -> Dict[str, Any]:
+    m = r._mapping if hasattr(r, "_mapping") else r
+    item: Dict[str, Any] = {
+        "id": int(m["id"]),
+        "code": str(m["code"]),
+        "name": m["name"] or "",
+        "market_type": m["market_type"],
+        "period": m["period"],
+        "trade_date": _as_iso_date(m["trade_date"]),
+        "event_type": m["event_type"],
+        "direction": m["direction"],
+        "event_key": m["event_key"],
+        "event_key_label": m["event_key_label"] or "",
+        "level": m["level"],
+        "level_date": _as_iso_date(m["level_date"]),
+        "close": m["close"],
+        "excess_pct": m["excess_pct"],
+        "buffer_mult": m["buffer_mult"],
+        "atr": m["atr"],
+        "trend": m["trend"],
+        "trend_label": m["trend_label"] or "",
+        "structure_bias": m["structure_bias"],
+        "structure_bias_label": m["structure_bias_label"] or "",
+        "price_adjust": m["price_adjust"],
+        "active_ob_count": int(m["active_ob_count"] or 0),
+        "open_fvg_count": int(m["open_fvg_count"] or 0),
+        "nearest_ob_direction": m["nearest_ob_direction"],
+        "nearest_ob_low": m["nearest_ob_low"],
+        "nearest_ob_high": m["nearest_ob_high"],
+        "nearest_fvg_direction": m["nearest_fvg_direction"],
+        "nearest_fvg_low": m["nearest_fvg_low"],
+        "nearest_fvg_high": m["nearest_fvg_high"],
+        "smc_summary": m["smc_summary"] or "",
+        "updated_at": m["updated_at"].isoformat(timespec="seconds")
+        if hasattr(m["updated_at"], "isoformat")
+        else (str(m["updated_at"]) if m["updated_at"] is not None else None),
+    }
+    if include_detail:
+        item["detail"] = _deserialize_detail(m["detail"])
+    return item
+
+
+def query_smc_events(
+    db: Session,
+    *,
+    trade_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    code_or_name: Optional[str] = None,
+    event_type: Optional[str] = None,
+    direction: Optional[str] = None,
+    event_keys: Optional[Sequence[str]] = None,
+    trend: Optional[str] = None,
+    price_adjust: Optional[str] = None,
+    exclude_st: bool = False,
+    market_type: str = "CN",
+    period: str = "daily",
+    sort_by: str = "trade_date",
+    sort_order: str = "desc",
+    page: int = 1,
+    page_size: int = 50,
+) -> Dict[str, Any]:
+    """分页查询事件列表，并返回同口径（不含 event_key 单项切换）的分布统计。"""
+    is_pg = _is_postgres(db)
+    latest_date = _latest_event_date(db, market_type=market_type, period=period)
+
+    eff_start = _as_iso_date(start_date)
+    eff_end = _as_iso_date(end_date)
+    td = _as_iso_date(trade_date)
+    if td:
+        eff_start = td
+        eff_end = td
+    elif not eff_start and not eff_end and latest_date:
+        eff_start = latest_date
+        eff_end = latest_date
+
+    where_sql, params, binds = _build_where_clause(
+        is_pg=is_pg,
+        market_type=market_type,
+        period=period,
+        start_date=eff_start,
+        end_date=eff_end,
+        code_or_name=code_or_name,
+        event_type=event_type,
+        direction=direction,
+        event_keys=event_keys,
+        trend=trend,
+        price_adjust=price_adjust,
+        exclude_st=exclude_st,
+    )
+
+    # 概览统计：忽略 event_keys 本身过滤，以便用户在管理端点击胶囊切换时仍能看到 5 类总数
+    summary_where, summary_params, summary_binds = _build_where_clause(
+        is_pg=is_pg,
+        market_type=market_type,
+        period=period,
+        start_date=eff_start,
+        end_date=eff_end,
+        code_or_name=code_or_name,
+        event_type=event_type,
+        direction=direction,
+        event_keys=None,
+        trend=trend,
+        price_adjust=price_adjust,
+        exclude_st=exclude_st,
+    )
+
+    count_stmt = text(f"SELECT COUNT(*) FROM smc_structure_events WHERE {where_sql}")
+    if binds:
+        count_stmt = count_stmt.bindparams(*binds)
+    total = int(db.execute(count_stmt, params).scalar() or 0)
+
+    summary_stmt = text(
+        f"""
+        SELECT event_key, direction, COUNT(*) AS cnt
+        FROM smc_structure_events
+        WHERE {summary_where}
+        GROUP BY event_key, direction
+        """
+    )
+    if summary_binds:
+        summary_stmt = summary_stmt.bindparams(*summary_binds)
+    summary_rows = db.execute(summary_stmt, summary_params).fetchall()
+
+    by_event_key: Dict[str, int] = {k: 0 for k in ALL_EVENT_KEYS}
+    bullish_count = 0
+    bearish_count = 0
+    summary_total = 0
+    for ek, dr, cnt in summary_rows:
+        c = int(cnt or 0)
+        summary_total += c
+        if ek in by_event_key:
+            by_event_key[ek] += c
+        else:
+            by_event_key[str(ek)] = by_event_key.get(str(ek), 0) + c
+        if dr == "bullish":
+            bullish_count += c
+        elif dr == "bearish":
+            bearish_count += c
+
+    sort_col = _SORT_COLUMNS.get(str(sort_by or "").strip(), "trade_date")
+    sort_dir = "ASC" if str(sort_order or "").strip().lower() == "asc" else "DESC"
+    order_clause = f"{sort_col} {sort_dir}, trade_date DESC, code ASC"
+
+    pg = max(1, int(page))
+    ps = max(1, min(200, int(page_size)))
+    offset = (pg - 1) * ps
+
+    list_stmt = text(
+        f"""
+        SELECT
+            id, code, name, market_type, period, trade_date,
+            event_type, direction, event_key, event_key_label,
+            level, level_date, close, excess_pct, buffer_mult, atr,
+            trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+            active_ob_count, open_fvg_count,
+            nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+            nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            smc_summary, updated_at
+        FROM smc_structure_events
+        WHERE {where_sql}
+        ORDER BY {order_clause}
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    if binds:
+        list_stmt = list_stmt.bindparams(*binds)
+    rows = db.execute(list_stmt, {**params, "limit": ps, "offset": offset}).fetchall()
+
+    return {
+        "items": [_row_to_item(r, include_detail=False) for r in rows],
+        "total": total,
+        "page": pg,
+        "page_size": ps,
+        "latest_trade_date": latest_date,
+        "effective_start_date": eff_start,
+        "effective_end_date": eff_end,
+        "summary": {
+            "total": summary_total,
+            "bullish": bullish_count,
+            "bearish": bearish_count,
+            "by_event_key": by_event_key,
+        },
+    }
+
+
+def get_smc_event_detail(db: Session, event_id: int) -> Optional[Dict[str, Any]]:
+    row = db.execute(
+        text(
+            """
+            SELECT
+                id, code, name, market_type, period, trade_date,
+                event_type, direction, event_key, event_key_label,
+                level, level_date, close, excess_pct, buffer_mult, atr,
+                trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+                active_ob_count, open_fvg_count,
+                nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+                nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+                smc_summary, detail, updated_at
+            FROM smc_structure_events
+            WHERE id = :eid
+            LIMIT 1
+            """
+        ),
+        {"eid": int(event_id)},
+    ).fetchone()
+    if not row:
+        return None
+    return _row_to_item(row, include_detail=True)
+
+
+def list_available_event_dates(
+    db: Session,
+    *,
+    market_type: str = "CN",
+    period: str = "daily",
+    limit: int = 60,
+) -> List[Dict[str, Any]]:
+    rows = db.execute(
+        text(
+            """
+            SELECT trade_date,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN direction = 'bullish' THEN 1 ELSE 0 END) AS bullish,
+                   SUM(CASE WHEN direction = 'bearish' THEN 1 ELSE 0 END) AS bearish,
+                   SUM(CASE WHEN event_type = 'choch' THEN 1 ELSE 0 END) AS choch
+            FROM smc_structure_events
+            WHERE market_type = :mkt AND period = :prd
+            GROUP BY trade_date
+            ORDER BY trade_date DESC
+            LIMIT :lim
+            """
+        ),
+        {"mkt": market_type, "prd": period, "lim": max(1, min(365, int(limit)))},
+    ).fetchall()
+    return [
+        {
+            "trade_date": _as_iso_date(r[0]),
+            "total": int(r[1] or 0),
+            "bullish": int(r[2] or 0),
+            "bearish": int(r[3] or 0),
+            "choch": int(r[4] or 0),
+        }
+        for r in rows
+    ]
+
+
+def export_smc_events_rows(
+    db: Session,
+    *,
+    trade_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    code_or_name: Optional[str] = None,
+    event_type: Optional[str] = None,
+    direction: Optional[str] = None,
+    event_keys: Optional[Sequence[str]] = None,
+    trend: Optional[str] = None,
+    price_adjust: Optional[str] = None,
+    exclude_st: bool = False,
+    market_type: str = "CN",
+    period: str = "daily",
+    limit: int = 10000,
+) -> List[Dict[str, Any]]:
+    is_pg = _is_postgres(db)
+    latest_date = _latest_event_date(db, market_type=market_type, period=period)
+    eff_start = _as_iso_date(start_date)
+    eff_end = _as_iso_date(end_date)
+    td = _as_iso_date(trade_date)
+    if td:
+        eff_start = td
+        eff_end = td
+    elif not eff_start and not eff_end and latest_date:
+        eff_start = latest_date
+        eff_end = latest_date
+
+    where_sql, params, binds = _build_where_clause(
+        is_pg=is_pg,
+        market_type=market_type,
+        period=period,
+        start_date=eff_start,
+        end_date=eff_end,
+        code_or_name=code_or_name,
+        event_type=event_type,
+        direction=direction,
+        event_keys=event_keys,
+        trend=trend,
+        price_adjust=price_adjust,
+        exclude_st=exclude_st,
+    )
+    stmt = text(
+        f"""
+        SELECT
+            id, code, name, market_type, period, trade_date,
+            event_type, direction, event_key, event_key_label,
+            level, level_date, close, excess_pct, buffer_mult, atr,
+            trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+            active_ob_count, open_fvg_count,
+            nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+            nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            smc_summary, updated_at
+        FROM smc_structure_events
+        WHERE {where_sql}
+        ORDER BY trade_date DESC, ABS(COALESCE(excess_pct, 0)) DESC, code ASC
+        LIMIT :lim
+        """
+    )
+    if binds:
+        stmt = stmt.bindparams(*binds)
+    rows = db.execute(stmt, {**params, "lim": max(1, min(10000, int(limit)))}).fetchall()
+    return [_row_to_item(r, include_detail=False) for r in rows]

@@ -91,6 +91,11 @@ def _as_date(v: Any) -> Optional[date]:
     if isinstance(v, date):
         return v
     s = str(v).strip()[:10]
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        try:
+            return date.fromisoformat(s)
+        except ValueError:
+            pass
     try:
         return datetime.strptime(s, "%Y-%m-%d").date()
     except ValueError:
@@ -291,20 +296,48 @@ def detect_structure_events(
     broken_low_keys: set = set()
     cr = max(0, int(confirm_right))
 
+    indexed_labeled: List[Tuple[int, Dict[str, Any]]] = [
+        (int(p["index"]), p) for p in labeled if p.get("index") is not None
+    ]
+    is_monotonic = all(
+        indexed_labeled[k][0] <= indexed_labeled[k + 1][0]
+        for k in range(len(indexed_labeled) - 1)
+    ) and all(
+        int(ohlc[k]["index"]) <= int(ohlc[k + 1]["index"])
+        for k in range(len(ohlc) - 1)
+    )
+
+    ptr = 0
+    active_cache: List[Dict[str, Any]] = []
+    bias = "neutral"
+    last_high: Optional[Dict[str, Any]] = None
+    last_low: Optional[Dict[str, Any]] = None
+
     for bar in ohlc:
         i = int(bar["index"])
         close = float(bar["close"])
-        active = [
-            p
-            for p in labeled
-            if p.get("index") is not None and int(p["index"]) + cr < i
-        ]
-        if len(active) < 2:
-            continue
-        trend, _ = _trend_from_labels(active)
-        bias = trend_to_structure_bias(trend)
-        last_high = _last_swing(active, "high")
-        last_low = _last_swing(active, "low")
+        if is_monotonic:
+            changed = False
+            while ptr < len(indexed_labeled) and indexed_labeled[ptr][0] + cr < i:
+                active_cache.append(indexed_labeled[ptr][1])
+                ptr += 1
+                changed = True
+            active = active_cache
+            if len(active) < 2:
+                continue
+            if changed:
+                trend, _ = _trend_from_labels(active)
+                bias = trend_to_structure_bias(trend)
+                last_high = _last_swing(active, "high")
+                last_low = _last_swing(active, "low")
+        else:
+            active = [p for idx_p, p in indexed_labeled if idx_p + cr < i]
+            if len(active) < 2:
+                continue
+            trend, _ = _trend_from_labels(active)
+            bias = trend_to_structure_bias(trend)
+            last_high = _last_swing(active, "high")
+            last_low = _last_swing(active, "low")
 
         candidates: List[Dict[str, Any]] = []
         if last_high is not None:

@@ -1,0 +1,882 @@
+<template>
+  <div class="smc-events-page">
+    <div class="page-head">
+      <div>
+        <h2 class="page-title">SMC 结构事件查询</h2>
+        <p class="page-sub">
+          日线 CHOCH / BOS / 结构位移未确认 · Point-in-Time 每日收盘入库 · 本地复权因子前复权
+        </p>
+      </div>
+      <div class="head-actions">
+        <el-button type="primary" @click="openRecomputeDialog">手动补算 / 重跑</el-button>
+        <el-button :loading="exporting" @click="handleExportCsv">导出 CSV</el-button>
+        <el-button @click="refreshAll">刷新</el-button>
+      </div>
+    </div>
+
+    <!-- 筛选栏 -->
+    <el-card shadow="never" class="filter-card">
+      <el-form :inline="true" :model="filters" size="small" class="filter-form">
+        <el-form-item label="日期模式">
+          <el-radio-group v-model="dateMode" @change="onDateModeChange">
+            <el-radio-button value="single">单日</el-radio-button>
+            <el-radio-button value="range">区间</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item v-if="dateMode === 'single'" label="交易日">
+          <el-date-picker
+            v-model="filters.trade_date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="默认最新事件日"
+            clearable
+            style="width: 145px"
+            @change="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item v-if="dateMode === 'single' && availableDates.length" label="快捷切换">
+          <el-select
+            v-model="filters.trade_date"
+            placeholder="最近已入库日期"
+            clearable
+            style="width: 195px"
+            @change="handleSearch"
+          >
+            <el-option
+              v-for="d in availableDates"
+              :key="d.trade_date"
+              :label="`${d.trade_date}（${d.total}条 / 多${d.bullish} 空${d.bearish}）`"
+              :value="d.trade_date"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item v-if="dateMode === 'range'" label="日期区间">
+          <el-date-picker
+            v-model="dateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日"
+            end-placeholder="结束日"
+            style="width: 240px"
+            @change="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item label="代码/名称">
+          <el-input
+            v-model="filters.code_or_name"
+            placeholder="如 600519 或 茅台"
+            clearable
+            style="width: 150px"
+            @keyup.enter="handleSearch"
+            @clear="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item label="事件类型">
+          <el-select v-model="filters.event_type" clearable placeholder="全部" style="width: 105px" @change="handleSearch">
+            <el-option label="CHOCH" value="choch" />
+            <el-option label="BOS" value="bos" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="方向">
+          <el-select v-model="filters.direction" clearable placeholder="全部" style="width: 100px" @change="handleSearch">
+            <el-option label="看涨" value="bullish" />
+            <el-option label="看跌" value="bearish" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="日线趋势">
+          <el-select v-model="filters.trend" clearable placeholder="全部" style="width: 120px" @change="handleSearch">
+            <el-option label="上升趋势" value="uptrend" />
+            <el-option label="下降趋势" value="downtrend" />
+            <el-option label="趋势转换" value="transition" />
+            <el-option label="震荡整理" value="range" />
+            <el-option label="信息不足" value="insufficient" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="价格口径">
+          <el-select v-model="filters.price_adjust" clearable placeholder="全部" style="width: 105px" @change="handleSearch">
+            <el-option label="前复权" value="qfq" />
+            <el-option label="不复权" value="none" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="排序">
+          <el-select v-model="filters.sort_by" style="width: 130px" @change="handleSearch">
+            <el-option label="交易日" value="trade_date" />
+            <el-option label="破位超幅|%|" value="excess_pct" />
+            <el-option label="活跃OB数" value="active_ob_count" />
+            <el-option label="未补FVG数" value="open_fvg_count" />
+            <el-option label="股票代码" value="code" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item>
+          <el-checkbox v-model="filters.exclude_st" @change="handleSearch">排除 ST/退</el-checkbox>
+        </el-form-item>
+
+        <el-form-item>
+          <el-button type="primary" @click="handleSearch">查询</el-button>
+          <el-button @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <!-- 统计概览条（可点击 event_key 卡片快捷切换过滤） -->
+    <div class="summary-strip">
+      <div
+        class="stat-pill stat-pill--total"
+        :class="{ active: !filters.event_key }"
+        @click="selectEventKey('')"
+      >
+        <span class="stat-label">
+          总触发
+          <small v-if="effectiveDateLabel" class="stat-date">({{ effectiveDateLabel }})</small>
+        </span>
+        <span class="stat-val">{{ summary.total }}</span>
+        <span class="stat-sub">多 {{ summary.bullish }} / 空 {{ summary.bearish }}</span>
+      </div>
+
+      <div
+        v-for="cfg in eventKeyCards"
+        :key="cfg.key"
+        class="stat-pill"
+        :class="[`stat-pill--${cfg.tone}`, { active: filters.event_key === cfg.key }]"
+        @click="toggleEventKey(cfg.key)"
+      >
+        <span class="stat-label">{{ cfg.label }}</span>
+        <span class="stat-val">{{ summary.by_event_key[cfg.key] || 0 }}</span>
+        <span class="stat-sub">{{ cfg.sub }}</span>
+      </div>
+    </div>
+
+    <!-- 结果表格 -->
+    <el-card shadow="never" class="table-card">
+      <el-table
+        :data="items"
+        v-loading="loading"
+        stripe
+        size="small"
+        style="width: 100%"
+        @row-click="openDetail"
+      >
+        <el-table-column prop="trade_date" label="交易日" width="102" fixed="left" />
+        <el-table-column label="股票" width="150" fixed="left">
+          <template #default="{ row }">
+            <div class="stock-cell">
+              <strong class="mono">{{ row.code }}</strong>
+              <span class="stock-name">{{ row.name || '--' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="结构事件" width="195">
+          <template #default="{ row }">
+            <div class="event-cell">
+              <el-tag
+                size="small"
+                :type="eventTagType(row)"
+                effect="dark"
+              >
+                {{ (row.event_type || '').toUpperCase() }} · {{ row.direction === 'bullish' ? '看涨' : '看跌' }}
+              </el-tag>
+              <span class="event-zh">{{ row.event_key_label || row.event_key }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="趋势 / 偏向" width="135">
+          <template #default="{ row }">
+            <div class="trend-cell">
+              <el-tag size="small" :type="trendTagType(row.trend)" effect="plain">
+                {{ row.trend_label || row.trend || '--' }}
+              </el-tag>
+              <span class="muted">偏向：{{ row.structure_bias_label || row.structure_bias || '--' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="破位关键价" width="140">
+          <template #default="{ row }">
+            <div class="mono">
+              <div>{{ fmtNum(row.level) }}</div>
+              <div class="muted small-txt">{{ row.level_date || '--' }}</div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="收盘 / 超幅" width="130">
+          <template #default="{ row }">
+            <div class="mono">
+              <div>{{ fmtNum(row.close) }}</div>
+              <div :class="excessClass(row.excess_pct)">
+                {{ row.excess_pct != null ? `${row.excess_pct > 0 ? '+' : ''}${Number(row.excess_pct).toFixed(2)}%` : '--' }}
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="活跃 OB" min-width="160">
+          <template #default="{ row }">
+            <div v-if="row.active_ob_count > 0">
+              <el-tag size="small" type="info">{{ row.active_ob_count }} 个</el-tag>
+              <span v-if="row.nearest_ob_low != null" class="mono ml-1 small-txt">
+                {{ dirZh(row.nearest_ob_direction) }} [{{ fmtNum(row.nearest_ob_low) }}–{{ fmtNum(row.nearest_ob_high) }}]
+              </span>
+            </div>
+            <span v-else class="muted">--</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="未补 FVG" min-width="160">
+          <template #default="{ row }">
+            <div v-if="row.open_fvg_count > 0">
+              <el-tag size="small" type="warning">{{ row.open_fvg_count }} 个</el-tag>
+              <span v-if="row.nearest_fvg_low != null" class="mono ml-1 small-txt">
+                {{ dirZh(row.nearest_fvg_direction) }} [{{ fmtNum(row.nearest_fvg_low) }}–{{ fmtNum(row.nearest_fvg_high) }}]
+              </span>
+            </div>
+            <span v-else class="muted">--</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="口径" width="75">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.price_adjust === 'qfq' ? 'success' : 'info'" effect="plain">
+              {{ row.price_adjust === 'qfq' ? '前复权' : '不复权' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="76" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pager-bar">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[20, 50, 100, 200]"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="loadList"
+          @current-change="loadList"
+        />
+      </div>
+    </el-card>
+
+    <!-- 详情抽屉 -->
+    <el-drawer
+      v-model="drawerVisible"
+      :title="detailItem ? `${detailItem.code} ${detailItem.name} · ${detailItem.trade_date} SMC 明细` : 'SMC 明细'"
+      size="560px"
+    >
+      <div v-loading="loadingDetail" class="detail-body">
+        <template v-if="detailItem">
+          <el-descriptions :column="2" border size="small" class="mb-3">
+            <el-descriptions-item label="结构事件">
+              <el-tag size="small" :type="eventTagType(detailItem)" effect="dark">
+                {{ (detailItem.event_type || '').toUpperCase() }} · {{ detailItem.event_key_label }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="方向 / 口径">
+              {{ dirZh(detailItem.direction) }} / {{ detailItem.price_adjust === 'qfq' ? '前复权' : '不复权' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="日线趋势">
+              {{ detailItem.trend_label || detailItem.trend || '--' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="结构偏向">
+              {{ detailItem.structure_bias_label || detailItem.structure_bias || '--' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="破位价位">
+              {{ fmtNum(detailItem.level) }}（{{ detailItem.level_date || '--' }}）
+            </el-descriptions-item>
+            <el-descriptions-item label="当日收盘 / 超幅">
+              {{ fmtNum(detailItem.close) }} / {{ detailItem.excess_pct != null ? `${detailItem.excess_pct}%` : '--' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="ATR(14)">
+              {{ fmtNum(detailItem.atr) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="破位缓冲倍数">
+              {{ detailItem.buffer_mult ?? '--' }}
+            </el-descriptions-item>
+          </el-descriptions>
+
+          <el-alert
+            v-if="detailItem.smc_summary"
+            type="info"
+            :closable="false"
+            class="mb-3"
+            :title="detailItem.smc_summary"
+          />
+
+          <h4 class="sec-title">订单块 OB（{{ (detailItem.detail?.order_blocks || []).length }}）</h4>
+          <el-table :data="detailItem.detail?.order_blocks || []" size="small" border class="mb-3">
+            <el-table-column label="方向" width="70">
+              <template #default="{ row }">{{ dirZh(row.direction) }}</template>
+            </el-table-column>
+            <el-table-column label="区间" width="145">
+              <template #default="{ row }">
+                <span class="mono">{{ fmtNum(row.low) }} – {{ fmtNum(row.high) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'active' ? 'success' : 'info'">
+                  {{ row.status }}{{ row.relevance === 'remote' ? '·远' : '' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="source_event" label="来源" min-width="110" />
+            <el-table-column prop="bar_date" label="日期" width="98" />
+          </el-table>
+
+          <h4 class="sec-title">公允价值缺口 FVG（{{ (detailItem.detail?.fvgs || []).length }}）</h4>
+          <el-table :data="detailItem.detail?.fvgs || []" size="small" border class="mb-3">
+            <el-table-column label="方向" width="70">
+              <template #default="{ row }">{{ dirZh(row.direction) }}</template>
+            </el-table-column>
+            <el-table-column label="区间" width="145">
+              <template #default="{ row }">
+                <span class="mono">{{ fmtNum(row.low) }} – {{ fmtNum(row.high) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="95">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'open' ? 'warning' : row.status === 'partial' ? 'primary' : 'info'">
+                  {{ row.status }}{{ row.relevance === 'remote' ? '·远' : '' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="start_date" label="起始日" width="98" />
+            <el-table-column prop="end_date" label="形成日" width="98" />
+          </el-table>
+
+          <h4 class="sec-title">近端摆动点 HH/HL/LH/LL（{{ (detailItem.detail?.points || []).length }}）</h4>
+          <el-table :data="detailItem.detail?.points || []" size="small" border>
+            <el-table-column prop="date" label="日期" width="105" />
+            <el-table-column label="类型" width="75">
+              <template #default="{ row }">{{ row.kind === 'high' ? '高点' : '低点' }}</template>
+            </el-table-column>
+            <el-table-column label="价格" width="95">
+              <template #default="{ row }"><span class="mono">{{ fmtNum(row.price) }}</span></template>
+            </el-table-column>
+            <el-table-column prop="structure" label="标注" />
+          </el-table>
+        </template>
+      </div>
+    </el-drawer>
+
+    <!-- 手动补算 / 重跑对话框 -->
+    <el-dialog v-model="recomputeVisible" title="手动补算 / 重跑 SMC 结构事件" width="480px">
+      <el-form label-width="95px" size="small">
+        <el-form-item label="重算模式">
+          <el-radio-group v-model="recomputeForm.mode">
+            <el-radio value="single">单交易日</el-radio>
+            <el-radio value="range">历史区间（内存切片）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item v-if="recomputeForm.mode === 'single'" label="交易日">
+          <el-date-picker
+            v-model="recomputeForm.trade_date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="留空=最新行情交易日"
+            clearable
+            style="width: 100%"
+          />
+        </el-form-item>
+
+        <el-form-item v-else label="日期区间" required>
+          <el-date-picker
+            v-model="recomputeForm.range"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日"
+            end-placeholder="结束日"
+            style="width: 100%"
+          />
+        </el-form-item>
+
+        <el-form-item label="股票代码">
+          <el-input
+            v-model="recomputeForm.stock_codes_text"
+            type="textarea"
+            :rows="2"
+            placeholder="可选，留空=全市场 A 股；多只用逗号或换行分隔"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="dialog-hint">
+        全市场单日耗时约 30～45 秒，重跑会幂等覆盖该日命中记录并清理未再命中的旧记录。
+      </p>
+      <template #footer>
+        <el-button @click="recomputeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="recomputing" @click="submitRecompute">开始重算</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import {
+  smcEventsService,
+  type SmcEventDateStat,
+  type SmcEventItem,
+  type SmcEventQueryParams,
+  type SmcEventSummary,
+} from '@/services/smcEvents.service'
+
+const loading = ref(false)
+const exporting = ref(false)
+const recomputing = ref(false)
+const loadingDetail = ref(false)
+
+const dateMode = ref<'single' | 'range'>('single')
+const dateRange = ref<[string, string] | null>(null)
+
+const filters = reactive({
+  trade_date: '',
+  code_or_name: '',
+  event_type: '',
+  direction: '',
+  event_key: '',
+  trend: '',
+  price_adjust: '',
+  exclude_st: false,
+  sort_by: 'trade_date',
+  sort_order: 'desc',
+})
+
+const page = ref(1)
+const pageSize = ref(50)
+const total = ref(0)
+const items = ref<SmcEventItem[]>([])
+const availableDates = ref<SmcEventDateStat[]>([])
+const effectiveStart = ref<string | null>(null)
+const effectiveEnd = ref<string | null>(null)
+
+const summary = reactive<SmcEventSummary>({
+  total: 0,
+  bullish: 0,
+  bearish: 0,
+  by_event_key: {
+    choch_bullish: 0,
+    choch_bearish: 0,
+    bos_bullish: 0,
+    bos_bearish: 0,
+    structure_shift_unconfirmed: 0,
+  },
+})
+
+const eventKeyCards = [
+  { key: 'choch_bullish', label: '看涨性质转换', sub: 'CHOCH ↑', tone: 'bull' },
+  { key: 'bos_bullish', label: '看涨结构延续', sub: 'BOS ↑', tone: 'bull-soft' },
+  { key: 'choch_bearish', label: '看跌性质转换', sub: 'CHOCH ↓', tone: 'bear' },
+  { key: 'bos_bearish', label: '看跌结构延续', sub: 'BOS ↓', tone: 'bear-soft' },
+  { key: 'structure_shift_unconfirmed', label: '结构位移未确认', sub: '中性破位', tone: 'neu' },
+]
+
+const drawerVisible = ref(false)
+const detailItem = ref<SmcEventItem | null>(null)
+
+const recomputeVisible = ref(false)
+const recomputeForm = reactive({
+  mode: 'single' as 'single' | 'range',
+  trade_date: '',
+  range: null as [string, string] | null,
+  stock_codes_text: '',
+})
+
+const effectiveDateLabel = computed(() => {
+  if (!effectiveStart.value && !effectiveEnd.value) return ''
+  if (effectiveStart.value === effectiveEnd.value) return effectiveStart.value || ''
+  return `${effectiveStart.value || ''} ~ ${effectiveEnd.value || ''}`
+})
+
+function buildQueryParams(includePaging = true): SmcEventQueryParams {
+  const p: SmcEventQueryParams = {
+    code_or_name: filters.code_or_name.trim() || undefined,
+    event_type: filters.event_type || undefined,
+    direction: filters.direction || undefined,
+    event_key: filters.event_key || undefined,
+    trend: filters.trend || undefined,
+    price_adjust: filters.price_adjust || undefined,
+    exclude_st: filters.exclude_st,
+    sort_by: filters.sort_by,
+    sort_order: filters.sort_order,
+    market_type: 'CN',
+    period: 'daily',
+  }
+  if (dateMode.value === 'single') {
+    if (filters.trade_date) p.trade_date = filters.trade_date
+  } else if (dateRange.value && dateRange.value.length === 2) {
+    p.start_date = dateRange.value[0]
+    p.end_date = dateRange.value[1]
+  }
+  if (includePaging) {
+    p.page = page.value
+    p.page_size = pageSize.value
+  }
+  return p
+}
+
+async function loadDates() {
+  try {
+    const res = await smcEventsService.dates('CN', 'daily', 60)
+    availableDates.value = res?.data?.items || []
+  } catch (e) {
+    console.warn('加载 SMC 可用日期失败', e)
+  }
+}
+
+async function loadList() {
+  loading.value = true
+  try {
+    const res = await smcEventsService.list(buildQueryParams(true))
+    const d = res?.data
+    items.value = d?.items || []
+    total.value = d?.total || 0
+    effectiveStart.value = d?.effective_start_date || null
+    effectiveEnd.value = d?.effective_end_date || null
+    if (dateMode.value === 'single' && !filters.trade_date && d?.effective_start_date) {
+      filters.trade_date = d.effective_start_date
+    }
+    const s = d?.summary
+    summary.total = s?.total || 0
+    summary.bullish = s?.bullish || 0
+    summary.bearish = s?.bearish || 0
+    summary.by_event_key = {
+      choch_bullish: s?.by_event_key?.choch_bullish || 0,
+      choch_bearish: s?.by_event_key?.choch_bearish || 0,
+      bos_bullish: s?.by_event_key?.bos_bullish || 0,
+      bos_bearish: s?.by_event_key?.bos_bearish || 0,
+      structure_shift_unconfirmed: s?.by_event_key?.structure_shift_unconfirmed || 0,
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '查询 SMC 结构事件失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSearch() {
+  page.value = 1
+  loadList()
+}
+
+function onDateModeChange() {
+  page.value = 1
+  if (dateMode.value === 'range' && !dateRange.value && effectiveStart.value) {
+    dateRange.value = [effectiveStart.value, effectiveEnd.value || effectiveStart.value]
+  }
+  loadList()
+}
+
+function handleReset() {
+  dateMode.value = 'single'
+  dateRange.value = null
+  filters.trade_date = ''
+  filters.code_or_name = ''
+  filters.event_type = ''
+  filters.direction = ''
+  filters.event_key = ''
+  filters.trend = ''
+  filters.price_adjust = ''
+  filters.exclude_st = false
+  filters.sort_by = 'trade_date'
+  filters.sort_order = 'desc'
+  page.value = 1
+  loadList()
+}
+
+function selectEventKey(key: string) {
+  filters.event_key = key
+  page.value = 1
+  loadList()
+}
+
+function toggleEventKey(key: string) {
+  filters.event_key = filters.event_key === key ? '' : key
+  page.value = 1
+  loadList()
+}
+
+async function openDetail(row: SmcEventItem) {
+  drawerVisible.value = true
+  detailItem.value = row
+  loadingDetail.value = true
+  try {
+    const res = await smcEventsService.detail(row.id)
+    if (res?.data) {
+      detailItem.value = res.data
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '加载明细失败')
+  } finally {
+    loadingDetail.value = false
+  }
+}
+
+function openRecomputeDialog() {
+  recomputeForm.mode = 'single'
+  recomputeForm.trade_date = filters.trade_date || ''
+  recomputeForm.range = null
+  recomputeForm.stock_codes_text = ''
+  recomputeVisible.value = true
+}
+
+async function submitRecompute() {
+  const codes = recomputeForm.stock_codes_text
+    .replace(/，/g, ',')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  const payload: Record<string, any> = {
+    market_type: 'CN',
+    period: 'daily',
+  }
+  if (codes.length) payload.stock_codes = codes
+
+  if (recomputeForm.mode === 'single') {
+    if (recomputeForm.trade_date) payload.trade_date = recomputeForm.trade_date
+  } else {
+    if (!recomputeForm.range || recomputeForm.range.length !== 2) {
+      ElMessage.warning('请选择补算日期区间')
+      return
+    }
+    payload.start_date = recomputeForm.range[0]
+    payload.end_date = recomputeForm.range[1]
+  }
+
+  recomputing.value = true
+  try {
+    const res = await smcEventsService.recompute(payload)
+    const d = res?.data || {}
+    ElMessage.success(
+      `补算完成：扫描 ${d.screened ?? 0} 只，命中 ${d.hit_count ?? 0} 条，写入 ${d.saved ?? 0} 条，耗时 ${d.elapsed_sec ?? 0}s`
+    )
+    recomputeVisible.value = false
+    if (recomputeForm.mode === 'single' && d.trade_date) {
+      dateMode.value = 'single'
+      filters.trade_date = d.trade_date
+    }
+    await refreshAll()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '补算失败')
+  } finally {
+    recomputing.value = false
+  }
+}
+
+async function handleExportCsv() {
+  exporting.value = true
+  try {
+    await smcEventsService.exportCsv(buildQueryParams(false))
+    ElMessage.success('CSV 导出成功')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([loadDates(), loadList()])
+}
+
+function fmtNum(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '--'
+  return Number(v).toFixed(2)
+}
+
+function dirZh(dir: string | null | undefined): string {
+  if (dir === 'bullish') return '看涨'
+  if (dir === 'bearish') return '看跌'
+  return dir || '--'
+}
+
+function eventTagType(row: SmcEventItem): 'danger' | 'success' | 'warning' | 'info' {
+  if (row.event_key === 'structure_shift_unconfirmed') return 'warning'
+  return row.direction === 'bullish' ? 'danger' : 'success'
+}
+
+function trendTagType(trend: string | null | undefined): 'danger' | 'success' | 'warning' | 'info' {
+  if (trend === 'uptrend') return 'danger'
+  if (trend === 'downtrend') return 'success'
+  if (trend === 'transition') return 'warning'
+  return 'info'
+}
+
+function excessClass(pct: number | null | undefined): string {
+  if (pct == null) return 'muted small-txt'
+  return pct >= 0 ? 'num-up small-txt' : 'num-down small-txt'
+}
+
+onMounted(() => {
+  refreshAll()
+})
+</script>
+
+<style scoped>
+.smc-events-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.page-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.head-actions {
+  display: flex;
+  gap: 8px;
+}
+.filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.stat-pill {
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--el-bg-color);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat-pill:hover {
+  border-color: var(--el-color-primary);
+}
+.stat-pill.active {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 2px var(--el-color-primary-light-8);
+}
+.stat-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.stat-date {
+  font-size: 11px;
+}
+.stat-val {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.stat-sub {
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+.stat-pill--bull .stat-val {
+  color: #dc2626;
+}
+.stat-pill--bull-soft .stat-val {
+  color: #ea580c;
+}
+.stat-pill--bear .stat-val {
+  color: #16a34a;
+}
+.stat-pill--bear-soft .stat-val {
+  color: #0d9488;
+}
+.stat-pill--neu .stat-val {
+  color: #d97706;
+}
+.stock-cell {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.stock-name {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.event-cell,
+.trend-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.event-zh {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.small-txt {
+  font-size: 12px;
+}
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.ml-1 {
+  margin-left: 4px;
+}
+.mb-3 {
+  margin-bottom: 12px;
+}
+.num-up {
+  color: #dc2626;
+  font-weight: 600;
+}
+.num-down {
+  color: #16a34a;
+  font-weight: 600;
+}
+.pager-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.sec-title {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+</style>

@@ -39,6 +39,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_csb_cn,
     exec_cupb_cn,
     exec_sepa_cn,
+    exec_smc_events_cn,
     exec_fina_indicator_cn,
     exec_index_daily_cn,
     exec_rs_rating_cn,
@@ -142,6 +143,36 @@ _GMS_WEEKLY_SIGNAL_SCHEMA: Dict[str, Any] = {
             "type": "string",
             "title": "交易日(可选，同基准日)",
             "format": "date",
+        },
+    },
+}
+
+
+_SMC_EVENTS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "trade_date": {
+            "type": "string",
+            "title": "交易日(可选)",
+            "format": "date",
+            "description": "指定单日重跑；留空默认取 historical_quotes 最新交易日；显式指定时自动绕过休市跳过",
+        },
+        "start_date": {
+            "type": "string",
+            "title": "开始日期(区间重跑可选)",
+            "format": "date",
+            "description": "与结束日期配合做内存切片批量补算",
+        },
+        "end_date": {
+            "type": "string",
+            "title": "结束日期(区间重跑可选)",
+            "format": "date",
+            "description": "留空时与开始日期相同",
+        },
+        "force": {
+            "type": "boolean",
+            "title": "强制执行（绕过休市跳过）",
+            "default": False,
         },
     },
 }
@@ -292,6 +323,17 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "全市场 A 股杯底形态扫描（forming+confirmed），写入 cupb_signal_trace；"
             "仅 CN、不复权、默认配置；开关 ENABLE_CUPB_PRECOMPUTE"
+        ),
+    ),
+    _n(
+        "smc_events_cn",
+        "SMC结构事件日算(A股)",
+        "strategy",
+        exec_smc_events_cn,
+        param_schema=_SMC_EVENTS_SCHEMA,
+        description=(
+            "全市场 A 股日线 SMC 结构事件（CHOCH/BOS/结构位移未确认）+ 触发股 OB/FVG 摘要入库"
+            " smc_structure_events；本地只读复权因子算前复权；支持指定单日或区间重跑"
         ),
     ),
     _n(

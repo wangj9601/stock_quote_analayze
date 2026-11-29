@@ -47,6 +47,12 @@ def _bypass_holiday_skip(
     """
     sources: List[Dict[str, Any]] = []
     if override_params:
+        if (
+            override_params.get("trade_date")
+            or override_params.get("start_date")
+            or override_params.get("end_date")
+        ):
+            return True
         sources.append(override_params)
     for n in nodes or []:
         params = getattr(n, "params", None) or {}
@@ -765,11 +771,20 @@ class CollectionWorkflowEngine:
         finally:
             db.close()
 
-    def rerun_failed_node(self, run_id: str, order_index: Optional[int] = None) -> bool:
+    def rerun_failed_node(
+        self,
+        run_id: str,
+        order_index: Optional[int] = None,
+        *,
+        override_params: Optional[Dict[str, Any]] = None,
+        allow_any_status: bool = False,
+    ) -> bool:
         """
-        流程已结束后，只重跑一个失败节点，不执行其他节点。
+        流程已结束后，只重跑一个目标节点，不执行其他节点。
 
         适用于 completed / failed / cancelled。不重置后续节点，引擎按 isolated 标记只跑目标节点。
+        默认仅允许 failed 节点；传 allow_any_status=True 且指定 order_index 时允许单独重跑已结束节点，
+        并可通过 override_params 覆盖本次运行的节点参数（例如指定 trade_date / start_date / end_date）。
         """
         db = SessionLocal()
         try:
@@ -807,13 +822,15 @@ class CollectionWorkflowEngine:
                 )
                 .first()
             )
-            if not node_run or node_run.status != "failed":
+            if not node_run:
+                return False
+            if not allow_any_status and node_run.status != "failed":
                 return False
 
             ok, kind, existing = mutex_try_acquire("workflow", run_id)
             if not ok and existing != run_id:
                 logger.warning(
-                    "单独重跑失败节点被拒绝：互斥占用中 kind=%s existing=%s run_id=%s",
+                    "单独重跑节点被拒绝：互斥占用中 kind=%s existing=%s run_id=%s",
                     kind,
                     existing,
                     run_id,
@@ -824,21 +841,32 @@ class CollectionWorkflowEngine:
             clear_restart(run_id)
             _clear_persisted_restart(run)
 
+            clean_override = {
+                str(k): v
+                for k, v in (override_params or {}).items()
+                if v is not None and str(v).strip() != ""
+            }
+
             node_run.status = "pending"
             node_run.progress = 0
             node_run.error = None
             node_run.result = {}
             node_run.finished_at = None
             node_run.started_at = None
-            node_run.message = "流程结束后单独重跑，不执行其他节点"
+            param_note = f"（参数: {clean_override}）" if clean_override else ""
+            node_run.message = f"流程结束后单独重跑，不执行其他节点{param_note}"
 
             run.status = "running"
             run.current_node_index = target
             run.finished_at = None
-            run.error_message = f"单独重跑环节 #{target + 1}，不执行其他节点"
+            run.error_message = f"单独重跑环节 #{target + 1}，不执行其他节点{param_note}"
             ctx = dict(run.context or {})
             ctx["isolated_rerun_order_index"] = target
             ctx["isolated_rerun_at"] = datetime.now().isoformat(timespec="seconds")
+            if clean_override:
+                ctx["isolated_rerun_params"] = clean_override
+            else:
+                ctx.pop("isolated_rerun_params", None)
             run.context = ctx
             db.commit()
 
@@ -968,6 +996,7 @@ class CollectionWorkflowEngine:
             snapshot: List[Dict[str, Any]] = list(ctx_data.get("node_snapshot") or [])
             isolated_raw = ctx_data.get("isolated_rerun_order_index")
             isolated_order: Optional[int] = int(isolated_raw) if isolated_raw is not None else None
+            isolated_params: Dict[str, Any] = dict(ctx_data.get("isolated_rerun_params") or {})
             ctx = WorkflowContext(
                 run_id=run_id,
                 workflow_id=run.workflow_id,
@@ -1065,8 +1094,18 @@ class CollectionWorkflowEngine:
                             order_index,
                         )
 
+                    node_cfg_exec = node_cfg
+                    if (
+                        isolated_order is not None
+                        and int(order_index) == isolated_order
+                        and isolated_params
+                    ):
+                        merged_p = dict(node_cfg.get("params") or {})
+                        merged_p.update(isolated_params)
+                        node_cfg_exec = {**node_cfg, "params": merged_p}
+
                     result = self._execute_with_retry(
-                        db, node_run, ctx, node_cfg, retry_count
+                        db, node_run, ctx, node_cfg_exec, retry_count
                     )
 
                     db.refresh(run)
@@ -1233,6 +1272,7 @@ class CollectionWorkflowEngine:
         pending = [n for n in nodes if n.status in ("pending", "running")]
         ctx = dict(run.context or {})
         ctx.pop("isolated_rerun_order_index", None)
+        ctx.pop("isolated_rerun_params", None)
         run.context = ctx
         if failed:
             sample = failed[0]
@@ -1260,7 +1300,10 @@ class CollectionWorkflowEngine:
         if error_message:
             run.error_message = error_message
         ctx = dict(run.context or {})
-        if ctx.pop("isolated_rerun_order_index", None) is not None:
+        changed_ctx = ctx.pop("isolated_rerun_order_index", None) is not None
+        if ctx.pop("isolated_rerun_params", None) is not None:
+            changed_ctx = True
+        if changed_ctx:
             run.context = ctx
         run.finished_at = datetime.now()
         db.commit()

@@ -139,6 +139,11 @@ const routes = [
         component: () => import('@/views/CsbManagementView.vue')
       },
       {
+        path: 'smc-events',
+        name: 'SmcEvents',
+        component: () => import('@/views/SmcEventsView.vue')
+      },
+      {
         path: 'recommend-brief',
         name: 'RecommendBrief',
         component: () => import('@/views/RecommendBriefView.vue')

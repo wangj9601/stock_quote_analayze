@@ -352,13 +352,13 @@
                       @click.stop="restartNode(currentRunDetail.run_id, nr.order_index)"
                     >重启</el-button>
                     <el-button
-                      v-if="canRerunFailedNode(currentRunDetail, nr)"
+                      v-if="canRerunNode(currentRunDetail, nr)"
                       link
                       type="warning"
                       size="small"
                       :loading="restartingKey === `${currentRunDetail.run_id}:${nr.order_index}`"
-                      @click.stop="rerunFailedNode(currentRunDetail.run_id, nr.order_index)"
-                    >重跑该节点</el-button>
+                      @click.stop="openIsolatedRerunDialog(currentRunDetail.run_id, nr)"
+                    >单独重跑</el-button>
                   </div>
                   <div class="muted">{{ nr.message }}</div>
                   <div v-if="nr.error" class="error-text">{{ nr.error }}</div>
@@ -378,6 +378,48 @@
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="rerunDialogVisible" title="单独重跑节点" width="460px">
+      <el-form label-width="105px" size="small">
+        <el-form-item label="目标节点">
+          <strong>#{{ (rerunDialogForm.orderIndex ?? 0) + 1 }} {{ rerunDialogForm.nodeKey }}</strong>
+        </el-form-item>
+        <el-form-item v-if="rerunDialogSupportsTradeDate" label="指定交易日">
+          <el-date-picker
+            v-model="rerunDialogForm.tradeDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="留空=按节点原配置/默认最新交易日"
+            clearable
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item v-if="rerunDialogSupportsRange" label="或日期区间">
+          <el-date-picker
+            v-model="rerunDialogForm.dateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日"
+            end-placeholder="结束日"
+            clearable
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item v-if="rerunDialogSupportsForce" label="绕过休市跳过">
+          <el-switch v-model="rerunDialogForm.force" />
+        </el-form-item>
+      </el-form>
+      <p class="muted">仅重新执行该节点，不触发流程中其他节点；指定日期时仅对本次重跑生效。</p>
+      <template #footer>
+        <el-button @click="rerunDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="restartingKey === `${rerunDialogForm.runId}:${rerunDialogForm.orderIndex}`"
+          @click="confirmIsolatedRerun"
+        >开始重跑</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -831,11 +873,84 @@ function canRestartNode(run: WorkflowRun, nr: { status: string; order_index: num
   return false
 }
 
-function canRerunFailedNode(run: WorkflowRun, nr: { status: string }) {
+function canRerunNode(run: WorkflowRun, nr: { status: string; node_key?: string }) {
   if (run.status !== 'completed' && run.status !== 'failed' && run.status !== 'cancelled') {
     return false
   }
-  return nr.status === 'failed'
+  if (nr.status === 'failed') return true
+  const meta = nodeMetas.value.find((m) => m.key === nr.node_key)
+  const props = meta?.param_schema?.properties || {}
+  return Boolean(props.trade_date || props.start_date || props.end_date)
+}
+
+const rerunDialogVisible = ref(false)
+const rerunDialogForm = ref<{
+  runId: string
+  orderIndex: number | null
+  nodeKey: string
+  tradeDate: string
+  dateRange: [string, string] | null
+  force: boolean
+}>({
+  runId: '',
+  orderIndex: null,
+  nodeKey: '',
+  tradeDate: '',
+  dateRange: null,
+  force: false,
+})
+
+const rerunDialogMetaProps = computed<Record<string, any>>(() => {
+  const meta = nodeMetas.value.find((m) => m.key === rerunDialogForm.value.nodeKey)
+  return (meta?.param_schema?.properties || {}) as Record<string, any>
+})
+
+const rerunDialogSupportsTradeDate = computed(() => Boolean(rerunDialogMetaProps.value.trade_date))
+const rerunDialogSupportsRange = computed(() =>
+  Boolean(rerunDialogMetaProps.value.start_date || rerunDialogMetaProps.value.end_date)
+)
+const rerunDialogSupportsForce = computed(() => Boolean(rerunDialogMetaProps.value.force))
+
+function openIsolatedRerunDialog(runId: string, nr: { order_index: number; node_key: string }) {
+  rerunDialogForm.value = {
+    runId,
+    orderIndex: nr.order_index,
+    nodeKey: nr.node_key,
+    tradeDate: '',
+    dateRange: null,
+    force: false,
+  }
+  rerunDialogVisible.value = true
+}
+
+async function confirmIsolatedRerun() {
+  const f = rerunDialogForm.value
+  if (!f.runId || f.orderIndex == null) return
+  const override: Record<string, any> = {}
+  if (f.dateRange && f.dateRange.length === 2) {
+    override.start_date = f.dateRange[0]
+    override.end_date = f.dateRange[1]
+  } else if (f.tradeDate) {
+    override.trade_date = f.tradeDate
+  }
+  if (f.force) {
+    override.force = true
+  }
+  restartingKey.value = `${f.runId}:${f.orderIndex}`
+  try {
+    await collectionWorkflowService.rerunFailedNode(f.runId, f.orderIndex, {
+      override_params: Object.keys(override).length ? override : undefined,
+      allow_any_status: true,
+    })
+    rerunDialogVisible.value = false
+    ElMessage.success('已开始单独重跑该节点')
+    await selectRun({ run_id: f.runId } as WorkflowRun)
+    await loadRuns()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '重跑失败')
+  } finally {
+    restartingKey.value = null
+  }
 }
 
 async function rerunFailedNode(runId: string, orderIndex?: number) {

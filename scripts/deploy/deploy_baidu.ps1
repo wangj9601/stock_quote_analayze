@@ -1,5 +1,6 @@
 ﻿# 百度云 Windows：本地打包 → scp → ssh 执行 current\scripts\deploy\prod_release.ps1
 # → 在新的 current 目录执行 scripts\db_migrate.py upgrade --yes
+# → 强校验数据库版本已到最新且关键表存在（默认启用）
 # 远端发布参数与服务器上双击 prod_release.bat 一致（ManualProcessDeploy，不跑服务器 npm）。
 # 用法（仓库根目录）:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\deploy\deploy_baidu.ps1
@@ -25,7 +26,9 @@ param(
     [switch]$SkipAdminBuild,
     [switch]$WhatIf,
     # 默认发布成功后执行 alembic upgrade；跳过则加 -SkipDbMigrate
-    [switch]$SkipDbMigrate
+    [switch]$SkipDbMigrate,
+    # 升级后强校验：版本到 head 且 smc_structure_events 存在；失败直接终止发布（默认启用）
+    [switch]$SkipDbMigrateVerify
 )
 
 $ErrorActionPreference = "Stop"
@@ -117,6 +120,7 @@ try {
     Write-Host " DeployRoot: $DeployRoot"
     Write-Host " PackOnly  : $PackOnly"
     Write-Host " DbMigrate : $(if ($SkipDbMigrate) { 'skip' } else { 'alembic upgrade (default)' })"
+    Write-Host " VerifyMig : $(if ($SkipDbMigrate) { 'n/a' } elseif ($SkipDbMigrateVerify) { 'skip' } else { 'enabled' })"
     Write-Host "========================================"
     Write-Host ""
 
@@ -145,6 +149,9 @@ try {
             if (-not $SkipDbMigrate) {
                 $currentRoot = Join-Path $DeployRoot "current"
                 Write-Host "[WhatIf] Would ssh: cd /d $currentRoot && $PythonExe scripts\db_migrate.py upgrade --yes" -ForegroundColor Yellow
+                if (-not $SkipDbMigrateVerify) {
+                    Write-Host "[WhatIf] Would ssh verify: db_migrate.py status + check smc_structure_events exists" -ForegroundColor Yellow
+                }
             }
         }
         exit 0
@@ -219,6 +226,48 @@ try {
         Assert-NoSpacePath -Label "current" -Path $currentRoot
         $migrateCmd = "cd /d $currentRoot && $PythonExe scripts\db_migrate.py upgrade --yes"
         Invoke-DeployCommand -Program "ssh" -Arguments ($sshBase + $sshTarget + $migrateCmd)
+
+        if (-not $SkipDbMigrateVerify) {
+            Write-Step "Verify DB migration status and required table"
+            # 1) 打印并校验 status（当前版本应与 head 一致）
+            $statusCmd = "cd /d $currentRoot && $PythonExe scripts\db_migrate.py status"
+            $statusOut = & ssh @sshBase $sshTarget $statusCmd 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw ("DB migration verify failed while reading status: {0}" -f ($statusOut -join "`n"))
+            }
+            $statusText = ($statusOut -join "`n")
+            Write-Host $statusText
+
+            $headMatch = [regex]::Match($statusText, "版本 head\s*:\s*([A-Za-z0-9_]+)")
+            $currMatch = [regex]::Match($statusText, "数据库当前版本:\s*([A-Za-z0-9_]+)")
+            if (-not $headMatch.Success -or -not $currMatch.Success) {
+                throw "DB migration verify failed: unable to parse head/current revision from db_migrate status output."
+            }
+            $headRev = $headMatch.Groups[1].Value
+            $currRev = $currMatch.Groups[1].Value
+            if ($headRev -ne $currRev) {
+                throw ("DB migration verify failed: current revision {0} != head {1}" -f $currRev, $headRev)
+            }
+
+            # 2) 校验关键表存在（防止逻辑到位但 schema 未生效）
+            $verifyTableScript = @'
+from backend_core.database.db import engine
+from sqlalchemy import text
+with engine.begin() as conn:
+    v = conn.execute(text("select to_regclass('public.smc_structure_events')")).scalar()
+    print(v or "")
+'@
+            $verifyTableCmd = "cd /d $currentRoot && $PythonExe -c ""$($verifyTableScript -replace '"','\"')"""
+            $tableOut = & ssh @sshBase $sshTarget $verifyTableCmd 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw ("DB migration verify failed while checking smc_structure_events: {0}" -f ($tableOut -join "`n"))
+            }
+            $tableText = ($tableOut -join "`n").Trim()
+            if ($tableText -notmatch "smc_structure_events") {
+                throw ("DB migration verify failed: smc_structure_events not found (output: {0})" -f $tableText)
+            }
+            Write-Host ("DB migration verified: revision={0}, table={1}" -f $currRev, $tableText) -ForegroundColor Green
+        }
     }
 
     Write-Host ""

@@ -35,6 +35,11 @@ def _as_date(v: Any) -> Optional[date]:
     if isinstance(v, date):
         return v
     s = str(v).strip()[:10]
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        try:
+            return date.fromisoformat(s)
+        except ValueError:
+            pass
     try:
         return datetime.strptime(s, "%Y-%m-%d").date()
     except ValueError:

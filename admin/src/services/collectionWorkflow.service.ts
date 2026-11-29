@@ -151,10 +151,16 @@ class CollectionWorkflowService {
     }>
   }
 
-  /** 流程结束后只重跑一个失败节点，不继续其他节点。orderIndex 省略则取首个失败节点 */
-  rerunFailedNode(runId: string, orderIndex?: number) {
+  /** 流程结束后只重跑一个目标节点，不继续其他节点。支持传入 override_params 指定日期重跑 */
+  rerunFailedNode(
+    runId: string,
+    orderIndex?: number,
+    options?: { override_params?: Record<string, any>; allow_any_status?: boolean }
+  ) {
     return apiService.post(`/collection-workflows/runs/${runId}/rerun-node`, {
       order_index: orderIndex ?? null,
+      override_params: options?.override_params || null,
+      allow_any_status: Boolean(options?.allow_any_status),
     }) as Promise<{
       success: boolean
       data: {
@@ -162,6 +168,7 @@ class CollectionWorkflowService {
         isolated?: boolean
         run_id: string
         order_index?: number | null
+        override_params?: Record<string, any>
         status?: string
       }
     }>
