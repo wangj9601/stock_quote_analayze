@@ -423,6 +423,7 @@ class SBBRStrategyEngine:
         codes: Optional[List[str]] = None,
         *,
         date: Optional[str] = None,
+        resolved_asof: Optional[str] = None,
         config: Optional[Dict] = None,
         require_entry: bool = False,
         require_size: bool = True,
@@ -433,8 +434,18 @@ class SBBRStrategyEngine:
         scan_cfg = cfg.get("scan") or {}
         max_n = max_results if max_results is not None else int(scan_cfg.get("max_results", 200))
 
-        requested = (str(date)[:10] if date else None)
-        trade_date = self.loader.resolve_effective_trade_date(requested)
+        # 个股补算已有基准日时跳过 historical_quotes 全表 MAX(date)（生产可达分钟级）。
+        raw_asof = str(resolved_asof or "").strip()[:10]
+        locked = (
+            raw_asof
+            if len(raw_asof) == 10 and raw_asof[4] == "-" and raw_asof[7] == "-"
+            else ""
+        )
+        if locked:
+            trade_date = locked
+        else:
+            requested = (str(date)[:10] if date else None)
+            trade_date = self.loader.resolve_effective_trade_date(requested)
         market_returns = self.loader.load_market_returns(end_date=trade_date)
 
         if codes:

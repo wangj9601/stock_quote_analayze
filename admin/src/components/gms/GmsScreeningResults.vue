@@ -284,6 +284,7 @@ import {
   type GmsStockRow,
 } from '@/utils/gmsScreeningFormat'
 import { configParamsToFlatForm } from '@/utils/gmsFlatFormParams'
+import { stockDetailUrl, stockGmsTraceUrl } from '@/utils/publicStockLinks'
 
 const PREF_SESSION_KEY = 'adminGmsScreeningPrefs'
 const GMS_PAGE_SIZE = 100
@@ -624,15 +625,11 @@ function changeClass(row: GmsStockRow) {
 }
 
 function stockDetailHref(row: any) {
-  const c = encodeURIComponent(String(row.symbol || row.code || ''))
-  const n = encodeURIComponent(String(row.name || ''))
-  return `/stock.html?code=${c}&name=${n}`
+  return stockDetailUrl(String(row.symbol || row.code || ''), String(row.name || ''))
 }
 
 function gmsTraceHref(row: any) {
-  const c = encodeURIComponent(String(row.symbol || row.code || ''))
-  const n = encodeURIComponent(String(row.name || ''))
-  return `/stock_gms_trace.html?code=${c}&name=${n}`
+  return stockGmsTraceUrl(String(row.symbol || row.code || ''), String(row.name || ''))
 }
 
 async function loadFullForExport() {

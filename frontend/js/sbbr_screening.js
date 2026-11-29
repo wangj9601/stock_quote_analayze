@@ -402,6 +402,8 @@
     const body = document.getElementById('sbbrResultsBody');
     showErr('');
     if (loading) loading.style.display = 'flex';
+    const loadingSpan = loading ? loading.querySelector('span') : null;
+    const prevLoadingText = loadingSpan ? loadingSpan.textContent : '';
     try {
       await loadObserveMap();
       const scope = document.getElementById('sbbrScope').value || 'market';
@@ -422,7 +424,7 @@
         throw new Error('个股范围需要填写股票代码或名称');
       }
 
-      // 选股页只读每日采集信号。个股同样只查该股是否已入库，不现场重算。
+      // 全市场/自选/板块只读每日采集。个股没有已采集记录时，由接口按基准日单独计算一次。
       const isSingle = scope === 'single';
       const q = new URLSearchParams({
         scope,
@@ -450,14 +452,20 @@
         q.set('board_code_source', preferredBoardCodeSource('concept', conceptCodes));
       }
 
+      if (isSingle && loadingSpan) {
+        loadingSpan.textContent = '查询已采集信号，若没有则单独计算一次…';
+      }
+
       const data = await api(`/api/screening/sbbr-strategy?${q}`);
       const rows = data.data || [];
       const asof = data.asof_date || data.search_date || '-';
       const srcLabel =
         data.source === 'trace'
           ? '每日采集'
-          : data.source_label ||
-            (data.source === 'live' ? '实时计算' : data.source || '');
+          : data.source === 'live_once'
+            ? '单独计算'
+            : data.source_label ||
+              (data.source === 'live' ? '实时计算' : data.source || '');
       const metaParts = [
         `回溯基准日 ${asof}`,
         `数据来源 ${srcLabel}`,
@@ -483,16 +491,23 @@
       if (data.concept_board_codes && data.concept_board_codes.length) {
         metaParts.push(`概念 ${data.concept_board_codes.join(',')}`);
       }
-      if (data.message && rows.length) {
+      if (data.source === 'live_once') {
+        showErr('');
+        if (rows.length && data.message) toast(data.message, 'info');
+      } else if (data.message && rows.length) {
         showErr(data.message);
       }
       document.getElementById('sbbrSearchMeta').textContent = metaParts.join(' · ');
       const hint = document.getElementById('sbbrDataDateHint');
       if (hint) {
-        const isLatest = !data.data_max_date || asof === data.data_max_date;
-        hint.textContent = isLatest
-          ? '（当前为最新行情日的已采集信号）'
-          : `（历史回溯：显示 ${asof} 已采集信号）`;
+        if (data.source === 'live_once') {
+          hint.textContent = '（该股无已采集信号，本次为单独计算，未写入每日采集）';
+        } else {
+          const isLatest = !data.data_max_date || asof === data.data_max_date;
+          hint.textContent = isLatest
+            ? '（当前为最新行情日的已采集信号）'
+            : `（历史回溯：显示 ${asof} 已采集信号）`;
+        }
       }
       // 若服务端对齐了交易日，回写到日期框便于用户确认
       const dateEl = document.getElementById('sbbrDate');
@@ -505,6 +520,7 @@
       lastSignalRows = [];
       body.innerHTML = `<tr><td colspan="${SBBR_RESULT_COLSPAN}" class="empty-state">加载失败</td></tr>`;
     } finally {
+      if (loadingSpan) loadingSpan.textContent = prevLoadingText || '筛选中...';
       if (loading) loading.style.display = 'none';
     }
   }

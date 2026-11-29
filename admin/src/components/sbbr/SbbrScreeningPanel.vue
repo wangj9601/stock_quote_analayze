@@ -194,6 +194,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import BoardPickerDialog from '@/components/common/BoardPickerDialog.vue'
 import sbbrApi, { type SbbrScopeUser } from '@/services/sbbrApi'
+import { publicPageUrl, stockSbbrTraceUrl } from '@/utils/publicStockLinks'
 import SbbrScoreDetail from './SbbrScoreDetail.vue'
 
 const BOARD_SEGMENTS = [
@@ -258,14 +259,12 @@ function stockHref(row: any) {
   if (row.code) q.set('code', String(row.code))
   if (row.name) q.set('name', String(row.name))
   q.set('tab', 'analysis')
-  return `/stock.html?${q.toString()}`
+  // 管理端子域无用户站 HTML，须走 www（见 publicStockLinks）
+  return publicPageUrl(`/stock.html?${q.toString()}`)
 }
 
 function historyHref(row: any) {
-  const q = new URLSearchParams()
-  if (row.code) q.set('code', String(row.code))
-  if (row.name) q.set('name', String(row.name))
-  return `/stock_sbbr_trace.html?${q.toString()}`
+  return stockSbbrTraceUrl(row?.code, row?.name)
 }
 
 function onSelectionChange(list: any[]) {

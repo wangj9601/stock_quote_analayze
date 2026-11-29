@@ -132,6 +132,7 @@ def test_sbbr_strategy_scope_doc_mentions_single():
     assert "个股" in doc or "stock_code" in doc
     assert "trace_only" in doc
     assert "不调用策略现算" in doc
+    assert "单独计算一次" in doc
 
 
 def test_sbbr_resolve_trace_asof_dates_uses_trace_max(monkeypatch):
@@ -203,3 +204,60 @@ def test_sbbr_filter_trace_rows_keeps_pool_and_skips_others():
     assert "仅入场" in routes._sbbr_trace_empty_message(
         "single", entry_only=True, narrowed=True
     )
+
+
+def test_sbbr_single_live_once_message():
+    from backend_api.stock import stock_screening_routes as routes
+
+    empty = routes._sbbr_single_live_once_message([], entry_only=False)
+    assert "单独计算一次" in empty
+    assert "未写入" in empty
+    assert "行情不足" in empty
+
+    no_entry = routes._sbbr_single_live_once_message([], entry_only=True)
+    assert "无入场信号" in no_entry
+
+    sized = routes._sbbr_single_live_once_message(
+        [{"code": "000661", "size_ok": False}], entry_only=False
+    )
+    assert "未通过做小过滤" in sized
+    assert routes._sbbr_source_label("live_once") == "单独计算"
+    assert routes._sbbr_source_label("trace") == "预计算"
+
+
+def test_screen_resolved_asof_skips_global_date_scan():
+    """个股补算传入已对齐基准日时，不再扫 historical_quotes 全表 MAX(date)。"""
+    from backend_core.strategies.sbbr.config import get_default_sbbr_config
+    from backend_core.strategies.sbbr.strategy_engine import SBBRStrategyEngine
+
+    eng = SBBRStrategyEngine(config=get_default_sbbr_config())
+
+    def _boom(requested=None):
+        raise AssertionError("should not scan global max date")
+
+    eng.loader.resolve_effective_trade_date = _boom  # type: ignore[method-assign]
+    eng.loader.load_market_returns = lambda **kwargs: []  # type: ignore[method-assign]
+    eng.loader.load_share_map = lambda codes, as_of_date=None: {}  # type: ignore[method-assign]
+    eng.loader.load_bars_batch = lambda codes, **kwargs: {}  # type: ignore[method-assign]
+
+    def _fake_eval(code, **kwargs):
+        assert kwargs.get("date") == "2026-11-27"
+        return {
+            "code": code,
+            "size_ok": True,
+            "bottom_matched": False,
+            "entry_signal": False,
+            "volume_ratio": 1.0,
+        }
+
+    eng.evaluate_code = _fake_eval  # type: ignore[method-assign]
+    rows = eng.screen(
+        codes=["000661"],
+        date="2026-11-27",
+        resolved_asof="2026-11-27",
+        require_size=False,
+        require_bottom=False,
+        require_entry=False,
+    )
+    assert len(rows) == 1
+    assert rows[0]["code"] == "000661"
