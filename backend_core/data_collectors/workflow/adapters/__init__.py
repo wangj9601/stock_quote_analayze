@@ -1206,8 +1206,13 @@ def _parse_optional_codes(raw: Any) -> Optional[list]:
     return codes or None
 
 
-def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
-    """SMC 结构事件日算(A股)。支持单日 trade_date 或区间 start_date/end_date 重跑。"""
+def _exec_smc_events_for_markets(
+    ctx: WorkflowContext,
+    *,
+    market_types: list,
+    display_name: str,
+) -> NodeResult:
+    """SMC 结构事件日算通用执行：支持单日/区间；可一次跑多个 market_type。"""
     from backend_core.data_collectors.workflow.signal_count import classify_signal_payload
 
     trade_date: Optional[str] = None
@@ -1232,7 +1237,7 @@ def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
 
     explicit_date = bool(trade_date or start_date or end_date)
     if not explicit_date and not force and cn_session_closed_today():
-        return NodeResult.skip("A股休市，跳过SMC结构事件日算(A股)")
+        return NodeResult.skip(f"A股休市，跳过{display_name}")
 
     if not explicit_date and not force and not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
         return NodeResult.skip("SMC结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
@@ -1242,16 +1247,42 @@ def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
             run_smc_events_precompute,
         )
 
-        result = run_smc_events_precompute(
-            trade_date=trade_date,
-            start_date=start_date,
-            end_date=end_date,
-            stock_codes=stock_codes,
-            market_type="CN",
-            period="daily",
-        )
-        decision = classify_signal_payload("SMC结构事件日算(A股)", result)
-        data = _signal_result_data(result, decision)
+        parts = []
+        merged: Dict[str, Any] = {
+            "ok": True,
+            "market_types": list(market_types),
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+            "results_by_market": {},
+        }
+        for mkt in market_types:
+            result = run_smc_events_precompute(
+                trade_date=trade_date,
+                start_date=start_date,
+                end_date=end_date,
+                stock_codes=stock_codes,
+                market_type=mkt,
+                period="daily",
+            )
+            parts.append(result)
+            merged["results_by_market"][mkt] = result
+            if not result.get("ok", True) and result.get("error"):
+                merged["ok"] = False
+                merged["error"] = result.get("error")
+            for k in ("screened", "hit_count", "saved", "deleted_stale"):
+                try:
+                    merged[k] = int(merged.get(k) or 0) + int(result.get(k) or 0)
+                except (TypeError, ValueError):
+                    pass
+            if result.get("trade_date") and not merged.get("trade_date"):
+                merged["trade_date"] = result.get("trade_date")
+            if result.get("dates") and not merged.get("dates"):
+                merged["dates"] = result.get("dates")
+
+        decision = classify_signal_payload(display_name, merged if len(parts) > 1 else parts[0])
+        data = _signal_result_data(merged if len(parts) > 1 else parts[0], decision)
         if trade_date:
             data["trade_date"] = trade_date
         if start_date:
@@ -1262,11 +1293,34 @@ def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
             return NodeResult.skip(decision["message"], data=data)
         if decision["failed"]:
             return NodeResult.fail(
-                decision["error"] or "SMC结构事件日算失败",
+                decision["error"] or f"{display_name}失败",
                 message=decision["message"],
                 data=data,
             )
         return NodeResult.ok(decision["message"], data=data)
     except Exception as e:
-        logger.exception("SMC结构事件日算(A股) 异常")
-        return NodeResult.fail(str(e), message="SMC结构事件日算(A股)失败")
+        logger.exception("%s 异常", display_name)
+        return NodeResult.fail(str(e), message=f"{display_name}失败")
+
+
+def exec_smc_events_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件日算(A股个股)。"""
+    return _exec_smc_events_for_markets(
+        ctx, market_types=["CN"], display_name="SMC结构事件日算(A股)"
+    )
+
+
+def exec_smc_events_cn_idx(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件日算(A股宽基指数)。"""
+    return _exec_smc_events_for_markets(
+        ctx, market_types=["CN_IDX"], display_name="SMC结构事件日算(A股指数)"
+    )
+
+
+def exec_smc_events_cn_board(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件日算(A股行业+概念板块)。"""
+    return _exec_smc_events_for_markets(
+        ctx,
+        market_types=["CN_IND", "CN_CON"],
+        display_name="SMC结构事件日算(A股板块)",
+    )

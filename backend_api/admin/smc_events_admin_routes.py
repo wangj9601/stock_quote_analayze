@@ -21,6 +21,7 @@ from backend_core.analysis.smc_events.batch_engine import (
     compute_smc_events_for_date,
     compute_smc_events_for_range,
 )
+from backend_core.analysis.smc_events.context_tags import build_stock_smc_context
 from backend_core.analysis.smc_events.storage import (
     export_smc_events_rows,
     get_smc_event_detail,
@@ -37,6 +38,9 @@ def _require_admin(admin: Admin = Depends(get_current_admin)) -> Admin:
     return admin
 
 
+_ALLOWED_MARKET_TYPES = ("CN", "HK", "CN_IDX", "CN_IND", "CN_CON")
+
+
 class SmcRecomputeRequest(BaseModel):
     trade_date: Optional[str] = Field(
         None, description="单日重算 YYYY-MM-DD（留空默认最新行情日）"
@@ -48,9 +52,14 @@ class SmcRecomputeRequest(BaseModel):
         None, description="区间重算结束日 YYYY-MM-DD"
     )
     stock_codes: Optional[List[str]] = Field(
-        None, description="可选：仅重算指定股票代码列表"
+        None, description="可选：代码列表（个股/ts_code/board_code，随 market_type 解释）"
     )
-    market_type: str = Field("CN", description="CN | HK")
+    market_type: Optional[str] = Field(
+        None, description="单类型：CN | HK | CN_IDX | CN_IND | CN_CON（兼容旧客户端）"
+    )
+    market_types: Optional[List[str]] = Field(
+        None, description="多类型重算；优先于 market_type；默认 ['CN']"
+    )
     period: str = Field("daily", description="daily")
 
 
@@ -100,6 +109,28 @@ async def list_smc_events(
         sort_order=sort_order,
         page=page,
         page_size=page_size,
+    )
+    return {"success": True, "data": data}
+
+
+@router.get("/context")
+async def get_smc_stock_context(
+    trade_date: str = Query(..., description="交易日 YYYY-MM-DD"),
+    stock_codes: str = Query(..., description="逗号分隔个股代码"),
+    include_index: bool = Query(True, description="是否返回默认宽基当日事件"),
+    include_industry: bool = Query(True, description="是否返回所属行业板块事件"),
+    include_concepts: bool = Query(False, description="是否返回所属概念板块事件（默认关）"),
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(_require_admin),
+) -> Dict[str, Any]:
+    codes = [c.strip() for c in str(stock_codes).replace("，", ",").split(",") if c.strip()]
+    data = build_stock_smc_context(
+        db,
+        trade_date=trade_date[:10],
+        stock_codes=codes,
+        include_index=include_index,
+        include_industry=include_industry,
+        include_concepts=include_concepts,
     )
     return {"success": True, "data": data}
 
@@ -254,17 +285,34 @@ def recompute_smc_events(
         if body.stock_codes
         else None
     )
-    mkt = str(body.market_type or "CN").strip().upper()
     prd = str(body.period or "daily").strip().lower()
-    if mkt not in ("CN", "HK"):
-        raise HTTPException(400, f"不支持的 market_type: {mkt}")
     if prd not in ("daily",):
         raise HTTPException(400, f"当前仅支持 period=daily，收到: {prd}")
 
+    raw_types: List[str] = []
+    if body.market_types:
+        raw_types = [str(x).strip().upper() for x in body.market_types if str(x).strip()]
+    elif body.market_type:
+        raw_types = [str(body.market_type).strip().upper()]
+    else:
+        raw_types = ["CN"]
+    # 去重保序
+    seen = set()
+    market_types: List[str] = []
+    for m in raw_types:
+        if m in seen:
+            continue
+        seen.add(m)
+        market_types.append(m)
+    for mkt in market_types:
+        if mkt not in _ALLOWED_MARKET_TYPES:
+            raise HTTPException(400, f"不支持的 market_type: {mkt}")
+
     workers = _api_recompute_workers()
-    try:
+
+    def _run_one(mkt: str) -> Dict[str, Any]:
         if s and e:
-            out = compute_smc_events_for_range(
+            return compute_smc_events_for_range(
                 db,
                 start_date=s,
                 end_date=e,
@@ -274,8 +322,8 @@ def recompute_smc_events(
                 workers=workers,
                 persist=True,
             )
-        elif s and not e:
-            out = compute_smc_events_for_range(
+        if s and not e:
+            return compute_smc_events_for_range(
                 db,
                 start_date=s,
                 end_date=td or s,
@@ -285,23 +333,52 @@ def recompute_smc_events(
                 workers=workers,
                 persist=True,
             )
-        else:
-            out = compute_smc_events_for_date(
-                db,
-                trade_date=td or e,
-                market_type=mkt,
-                period=prd,
-                stock_codes=codes,
-                workers=workers,
-                persist=True,
-            )
+        return compute_smc_events_for_date(
+            db,
+            trade_date=td or e,
+            market_type=mkt,
+            period=prd,
+            stock_codes=codes,
+            workers=workers,
+            persist=True,
+        )
+
+    try:
+        if len(market_types) == 1:
+            out = _run_one(market_types[0])
+            if not out.get("ok"):
+                raise HTTPException(400, out.get("error") or "SMC 重算失败")
+            return {"success": True, "data": out}
+
+        by_mkt: Dict[str, Any] = {}
+        merged: Dict[str, Any] = {
+            "ok": True,
+            "market_types": market_types,
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+            "results_by_market": by_mkt,
+        }
+        for mkt in market_types:
+            one = _run_one(mkt)
+            by_mkt[mkt] = one
+            if not one.get("ok"):
+                merged["ok"] = False
+                merged["error"] = one.get("error") or f"{mkt} 重算失败"
+            for k in ("screened", "hit_count", "saved", "deleted_stale"):
+                try:
+                    merged[k] = int(merged.get(k) or 0) + int(one.get(k) or 0)
+                except (TypeError, ValueError):
+                    pass
+        if not merged.get("ok"):
+            raise HTTPException(400, merged.get("error") or "SMC 重算失败")
+        return {"success": True, "data": merged}
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("手动重算 SMC 结构事件失败")
         raise HTTPException(500, f"重算失败: {exc}") from exc
-
-    if not out.get("ok"):
-        raise HTTPException(400, out.get("error") or "SMC 重算失败")
-    return {"success": True, "data": out}
 
 
 @router.get("/{event_id}")

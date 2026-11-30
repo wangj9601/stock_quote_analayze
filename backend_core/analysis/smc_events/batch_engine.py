@@ -56,6 +56,66 @@ DEFAULT_LOOKBACK_BARS = DEFAULT_MAX_BARS  # 180
 LOOKBACK_CALENDAR_BUFFER_DAYS = 300
 MIN_REQUIRED_BARS = DEFAULT_FRACTAL + DEFAULT_FRACTAL + 5  # 9
 
+# 指数 / 板块：与个股共用事件表，但行情源与复权口径不同（见扩展设计文档）
+INDEX_BOARD_MARKET_TYPES = frozenset({"CN_IDX", "CN_IND", "CN_CON"})
+SUPPORTED_MARKET_TYPES = frozenset({"CN", "HK", "CN_IDX", "CN_IND", "CN_CON"})
+
+
+def _quote_source_for_market(market_type: str) -> Dict[str, Any]:
+    """返回行情表元数据：table / 主键列 / 日期列 / 量能列 / 名称列 / 是否强制不复权。"""
+    mt = str(market_type or "CN").strip().upper()
+    if mt == "HK":
+        return {
+            "table": "historical_quotes_hk",
+            "code_col": "code",
+            "date_col": "date",
+            "volume_col": "volume",
+            "name_col": "name",
+            "force_price_adjust_none": False,
+        }
+    if mt == "CN_IDX":
+        return {
+            "table": "index_historical_quotes",
+            "code_col": "ts_code",
+            "date_col": "trade_date",
+            "volume_col": "vol",
+            "name_col": "name",
+            "force_price_adjust_none": True,
+        }
+    if mt == "CN_IND":
+        return {
+            "table": "industry_board_historical_quotes",
+            "code_col": "board_code",
+            "date_col": "trade_date",
+            "volume_col": "volume",
+            "name_col": "board_name",
+            "force_price_adjust_none": True,
+        }
+    if mt == "CN_CON":
+        return {
+            "table": "concept_board_historical_quotes",
+            "code_col": "board_code",
+            "date_col": "trade_date",
+            "volume_col": "volume",
+            "name_col": "board_name",
+            "force_price_adjust_none": True,
+        }
+    return {
+        "table": "historical_quotes",
+        "code_col": "code",
+        "date_col": "date",
+        "volume_col": "volume",
+        "name_col": "name",
+        "force_price_adjust_none": False,
+    }
+
+
+def _normalize_market_type(market_type: str) -> str:
+    mt = str(market_type or "CN").strip().upper()
+    if mt not in SUPPORTED_MARKET_TYPES:
+        raise ValueError(f"不支持的 market_type: {market_type}")
+    return mt
+
 
 def _default_workers() -> int:
     raw = (os.getenv("SMC_EVENTS_WORKERS") or "").strip()
@@ -81,13 +141,14 @@ def _norm_date_str(v: Any) -> str:
 
 
 def _quotes_table_for_market(market_type: str) -> str:
-    mt = str(market_type or "CN").strip().upper()
-    return "historical_quotes_hk" if mt == "HK" else "historical_quotes"
+    return str(_quote_source_for_market(market_type)["table"])
 
 
 def _resolve_latest_trade_date(db: Session, market_type: str = "CN") -> Optional[str]:
-    table = _quotes_table_for_market(market_type)
-    val = db.execute(text(f"SELECT MAX(date) FROM {table}")).scalar()
+    src = _quote_source_for_market(market_type)
+    table = src["table"]
+    date_col = src["date_col"]
+    val = db.execute(text(f"SELECT MAX({date_col}) FROM {table}")).scalar()
     return _norm_date_str(val) if val is not None else None
 
 
@@ -98,14 +159,16 @@ def _load_trading_dates_in_range(
     *,
     market_type: str = "CN",
 ) -> List[str]:
-    table = _quotes_table_for_market(market_type)
+    src = _quote_source_for_market(market_type)
+    table = src["table"]
+    date_col = src["date_col"]
     rows = db.execute(
         text(
             f"""
-            SELECT DISTINCT date
+            SELECT DISTINCT {date_col}
             FROM {table}
-            WHERE date >= :d0 AND date <= :d1
-            ORDER BY date ASC
+            WHERE {date_col} >= :d0 AND {date_col} <= :d1
+            ORDER BY {date_col} ASC
             """
         ),
         {"d0": start_date, "d1": end_date},
@@ -121,21 +184,29 @@ def _preload_daily_bars_range(
     market_type: str = "CN",
     stock_codes: Optional[Sequence[str]] = None,
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, str]]:
-    """按日期窗口一次性加载 OHLC 序列，返回 (by_code_bars, code_to_name)。"""
-    table = _quotes_table_for_market(market_type)
+    """按日期窗口一次性加载 OHLC 序列，返回 (by_code_bars, code_to_name)。
+
+    个股用 code/date；宽基用 ts_code/trade_date；板块用 board_code/trade_date。
+    """
+    src = _quote_source_for_market(market_type)
+    table = src["table"]
+    code_col = src["code_col"]
+    date_col = src["date_col"]
+    volume_col = src["volume_col"]
+    name_col = src["name_col"]
     codes_filter = [str(c).strip() for c in (stock_codes or []) if str(c).strip()]
 
     t0 = time.perf_counter()
     if codes_filter:
         stmt = text(
             f"""
-            SELECT code, date, open, high, low, close, volume, name
+            SELECT {code_col}, {date_col}, open, high, low, close, {volume_col}, {name_col}
             FROM {table}
-            WHERE code IN :codes
-              AND date >= :min_date
-              AND date <= :max_date
+            WHERE {code_col} IN :codes
+              AND {date_col} >= :min_date
+              AND {date_col} <= :max_date
               AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
-            ORDER BY code ASC, date ASC
+            ORDER BY {code_col} ASC, {date_col} ASC
             """
         ).bindparams(bindparam("codes", expanding=True))
         rows = db.execute(
@@ -145,12 +216,12 @@ def _preload_daily_bars_range(
     else:
         stmt = text(
             f"""
-            SELECT code, date, open, high, low, close, volume, name
+            SELECT {code_col}, {date_col}, open, high, low, close, {volume_col}, {name_col}
             FROM {table}
-            WHERE date >= :min_date
-              AND date <= :max_date
+            WHERE {date_col} >= :min_date
+              AND {date_col} <= :max_date
               AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
-            ORDER BY code ASC, date ASC
+            ORDER BY {code_col} ASC, {date_col} ASC
             """
         )
         rows = db.execute(stmt, {"min_date": min_date, "max_date": max_date}).fetchall()
@@ -176,10 +247,11 @@ def _preload_daily_bars_range(
         if nm:
             names[code_s] = str(nm)
 
-    # 补充缺失名称（部分行情行可能 name 为空）
+    # 个股补充基础信息名称；指数/板块行情行通常自带 name/board_name
+    mt = str(market_type or "CN").strip().upper()
     missing_name_codes = [c for c in by_code.keys() if not names.get(c)]
-    if missing_name_codes:
-        basic_tbl = "stock_basic_info_hk" if str(market_type).upper() == "HK" else "stock_basic_info"
+    if missing_name_codes and mt in ("CN", "HK"):
+        basic_tbl = "stock_basic_info_hk" if mt == "HK" else "stock_basic_info"
         try:
             b_stmt = text(
                 f"SELECT code, name FROM {basic_tbl} WHERE code IN :codes"
@@ -431,7 +503,12 @@ def evaluate_single_stock_smc_event(
         if len(bars_window) > DEFAULT_LOOKBACK_BARS
         else bars_window
     )
-    adj_bars, price_adjust = apply_local_qfq_point_in_time(window, factors, asof_d)
+    mkt = str(market_type or "CN").strip().upper()
+    if mkt in INDEX_BOARD_MARKET_TYPES:
+        # 指数/板块与详情页一致：一律不复权，忽略传入因子
+        adj_bars, price_adjust = list(window), "none"
+    else:
+        adj_bars, price_adjust = apply_local_qfq_point_in_time(window, factors, asof_d)
 
     # Stage 1：轻量快速筛选，未在当日触发直接返回
     if not _stage1_has_today_event(adj_bars, target_date_s):
@@ -534,7 +611,7 @@ def compute_smc_events_for_date(
 ) -> Dict[str, Any]:
     """计算（并可选入库）单个交易日的全市场或指定股票池 SMC 结构事件。"""
     t_start = time.perf_counter()
-    mkt = str(market_type or "CN").strip().upper()
+    mkt = _normalize_market_type(market_type)
     prd = str(period or "daily").strip().lower()
     target_date_s = _norm_date_str(trade_date) if trade_date else _resolve_latest_trade_date(db, mkt)
     if not target_date_s:
@@ -558,7 +635,9 @@ def compute_smc_events_for_date(
         market_type=mkt,
         stock_codes=stock_codes,
     )
-    factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
+    factors_map: Dict[str, List[Tuple[date, float]]] = {}
+    if mkt not in INDEX_BOARD_MARKET_TYPES:
+        factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
 
     tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
     for code, bars in by_code.items():
@@ -647,7 +726,7 @@ def compute_smc_events_for_range(
 ) -> Dict[str, Any]:
     """历史区间内存切片批量补算：仅查一次库，在内存中沿每个交易日滑窗重放。"""
     t_start = time.perf_counter()
-    mkt = str(market_type or "CN").strip().upper()
+    mkt = _normalize_market_type(market_type)
     prd = str(period or "daily").strip().lower()
     s_date = _norm_date_str(start_date)
     e_date = _norm_date_str(end_date)
@@ -707,7 +786,9 @@ def compute_smc_events_for_range(
         market_type=mkt,
         stock_codes=stock_codes,
     )
-    factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
+    factors_map: Dict[str, List[Tuple[date, float]]] = {}
+    if mkt not in INDEX_BOARD_MARKET_TYPES:
+        factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
 
     # 预先抽取每只股票的日期数组，用于 O(log N) bisect 切片
     code_dates: Dict[str, List[str]] = {

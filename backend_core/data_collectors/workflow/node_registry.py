@@ -40,6 +40,8 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_cupb_cn,
     exec_sepa_cn,
     exec_smc_events_cn,
+    exec_smc_events_cn_board,
+    exec_smc_events_cn_idx,
     exec_fina_indicator_cn,
     exec_index_daily_cn,
     exec_rs_rating_cn,
@@ -334,6 +336,28 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "全市场 A 股日线 SMC 结构事件（CHOCH/BOS/结构位移未确认）+ 触发股 OB/FVG 摘要入库"
             " smc_structure_events；本地只读复权因子算前复权；支持指定单日或区间重跑"
+        ),
+    ),
+    _n(
+        "smc_events_cn_idx",
+        "SMC结构事件日算(A股指数)",
+        "strategy",
+        exec_smc_events_cn_idx,
+        param_schema=_SMC_EVENTS_SCHEMA,
+        description=(
+            "index_historical_quotes 全量宽基指数日线 SMC 事件写入 smc_structure_events"
+            "（market_type=CN_IDX，code=ts_code，不复权）；建议挂在指数日 K 之后"
+        ),
+    ),
+    _n(
+        "smc_events_cn_board",
+        "SMC结构事件日算(A股板块)",
+        "strategy",
+        exec_smc_events_cn_board,
+        param_schema=_SMC_EVENTS_SCHEMA,
+        description=(
+            "行业+概念板块日线 SMC 事件写入 smc_structure_events"
+            "（CN_IND/CN_CON，code=board_code，不复权）；建议挂在板块日 K 之后"
         ),
     ),
     _n(

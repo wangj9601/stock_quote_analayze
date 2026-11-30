@@ -66,10 +66,20 @@
           />
         </el-form-item>
 
+        <el-form-item label="标的类型">
+          <el-select v-model="filters.market_type" style="width: 140px" @change="onMarketTypeChange">
+            <el-option label="A股个股" value="CN" />
+            <el-option label="A股指数" value="CN_IDX" />
+            <el-option label="行业板块" value="CN_IND" />
+            <el-option label="概念板块" value="CN_CON" />
+            <el-option label="港股个股" value="HK" />
+          </el-select>
+        </el-form-item>
+
         <el-form-item label="代码/名称">
           <el-input
             v-model="filters.code_or_name"
-            placeholder="如 600519 或 茅台"
+            :placeholder="codePlaceholder"
             clearable
             style="width: 150px"
             @keyup.enter="handleSearch"
@@ -118,7 +128,7 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item>
+        <el-form-item v-if="filters.market_type === 'CN' || filters.market_type === 'HK'">
           <el-checkbox v-model="filters.exclude_st" @change="handleSearch">排除 ST/退</el-checkbox>
         </el-form-item>
 
@@ -410,17 +420,26 @@
           />
         </el-form-item>
 
-        <el-form-item label="股票代码">
+        <el-form-item label="标的类型" required>
+          <el-checkbox-group v-model="recomputeForm.market_types">
+            <el-checkbox value="CN">个股</el-checkbox>
+            <el-checkbox value="CN_IDX">指数</el-checkbox>
+            <el-checkbox value="CN_IND">行业</el-checkbox>
+            <el-checkbox value="CN_CON">概念</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+
+        <el-form-item label="代码">
           <el-input
             v-model="recomputeForm.stock_codes_text"
             type="textarea"
             :rows="2"
-            placeholder="可选，留空=全市场 A 股；多只用逗号或换行分隔"
+            placeholder="可选；个股代码 / 指数 ts_code / 板块 board_code；留空=该类型全量；多只用逗号或换行分隔"
           />
         </el-form-item>
       </el-form>
       <p class="dialog-hint">
-        全市场单日耗时约 30～45 秒，重跑会幂等覆盖该日命中记录并清理未再命中的旧记录。
+        个股全市场单日约 30～90 秒；指数/板块更快。重跑会幂等覆盖该日命中记录并清理未再命中的旧记录。
       </p>
       <template #footer>
         <el-button @click="recomputeVisible = false">取消</el-button>
@@ -460,6 +479,14 @@ const filters = reactive({
   exclude_st: false,
   sort_by: 'trade_date',
   sort_order: 'desc',
+  market_type: 'CN',
+})
+
+const codePlaceholder = computed(() => {
+  if (filters.market_type === 'CN_IDX') return '如 000001.SH'
+  if (filters.market_type === 'CN_IND' || filters.market_type === 'CN_CON') return '板块 board_code'
+  if (filters.market_type === 'HK') return '港股代码'
+  return '如 600519 或 茅台'
 })
 
 const page = ref(1)
@@ -500,6 +527,7 @@ const recomputeForm = reactive({
   trade_date: '',
   range: null as [string, string] | null,
   stock_codes_text: '',
+  market_types: ['CN'] as string[],
 })
 
 const effectiveDateLabel = computed(() => {
@@ -516,10 +544,10 @@ function buildQueryParams(includePaging = true): SmcEventQueryParams {
     event_key: filters.event_key || undefined,
     trend: filters.trend || undefined,
     price_adjust: filters.price_adjust || undefined,
-    exclude_st: filters.exclude_st,
+    exclude_st: filters.market_type === 'CN' || filters.market_type === 'HK' ? filters.exclude_st : false,
     sort_by: filters.sort_by,
     sort_order: filters.sort_order,
-    market_type: 'CN',
+    market_type: filters.market_type || 'CN',
     period: 'daily',
   }
   if (dateMode.value === 'single') {
@@ -537,11 +565,20 @@ function buildQueryParams(includePaging = true): SmcEventQueryParams {
 
 async function loadDates() {
   try {
-    const res = await smcEventsService.dates('CN', 'daily', 60)
+    const res = await smcEventsService.dates(filters.market_type || 'CN', 'daily', 60)
     availableDates.value = res?.data?.items || []
   } catch (e) {
     console.warn('加载 SMC 可用日期失败', e)
   }
+}
+
+async function onMarketTypeChange() {
+  page.value = 1
+  filters.trade_date = ''
+  if (filters.market_type !== 'CN' && filters.market_type !== 'HK') {
+    filters.exclude_st = false
+  }
+  await refreshAll()
 }
 
 async function loadList() {
@@ -600,8 +637,9 @@ function handleReset() {
   filters.exclude_st = false
   filters.sort_by = 'trade_date'
   filters.sort_order = 'desc'
+  filters.market_type = 'CN'
   page.value = 1
-  loadList()
+  refreshAll()
 }
 
 function selectEventKey(key: string) {
@@ -637,6 +675,7 @@ function openRecomputeDialog() {
   recomputeForm.trade_date = filters.trade_date || ''
   recomputeForm.range = null
   recomputeForm.stock_codes_text = ''
+  recomputeForm.market_types = [filters.market_type || 'CN']
   recomputeVisible.value = true
 }
 
@@ -647,8 +686,13 @@ async function submitRecompute() {
     .map((s) => s.trim())
     .filter(Boolean)
 
+  if (!recomputeForm.market_types.length) {
+    ElMessage.warning('请至少选择一种标的类型')
+    return
+  }
+
   const payload: Record<string, any> = {
-    market_type: 'CN',
+    market_types: [...recomputeForm.market_types],
     period: 'daily',
   }
   if (codes.length) payload.stock_codes = codes
@@ -675,12 +719,15 @@ async function submitRecompute() {
     const res = await smcEventsService.recompute(payload)
     const d = res?.data || {}
     ElMessage.success(
-      `补算完成：扫描 ${d.screened ?? 0} 只，命中 ${d.hit_count ?? 0} 条，写入 ${d.saved ?? 0} 条，耗时 ${d.elapsed_sec ?? 0}s`
+      `补算完成：扫描 ${d.screened ?? 0}，命中 ${d.hit_count ?? 0}，写入 ${d.saved ?? 0}`
     )
     recomputeVisible.value = false
     if (recomputeForm.mode === 'single' && d.trade_date) {
       dateMode.value = 'single'
       filters.trade_date = d.trade_date
+    }
+    if (recomputeForm.market_types.length === 1) {
+      filters.market_type = recomputeForm.market_types[0]
     }
     await refreshAll()
   } catch (e: any) {
