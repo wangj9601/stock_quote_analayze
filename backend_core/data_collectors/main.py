@@ -1336,12 +1336,47 @@ def _register_workflow_cron_jobs():
 _register_workflow_cron_jobs()
 
 
+def _resume_workflow_from_env() -> None:
+    """进程启动时按环境变量恢复一条已中断的采集流程。
+
+    WORKFLOW_RESUME_RUN_ID：运行 ID。未设置则什么都不做。
+    WORKFLOW_RESUME_ORDER：从该 order_index 继续；留空则由引擎自选失败节点。
+    仅用于采集进程被杀死后把库里的 running 收口并接着跑，不影响定时任务。
+    """
+    run_id = (os.getenv("WORKFLOW_RESUME_RUN_ID") or "").strip()
+    if not run_id:
+        return
+    raw_order = (os.getenv("WORKFLOW_RESUME_ORDER") or "").strip()
+    order = None
+    if raw_order:
+        try:
+            order = int(raw_order)
+        except ValueError:
+            logging.error("WORKFLOW_RESUME_ORDER 不是整数: %s", raw_order)
+            return
+    try:
+        from backend_core.data_collectors.workflow.engine import workflow_engine
+
+        cancelled = workflow_engine.cancel(run_id)
+        ok = workflow_engine.resume_from(run_id, order_index=order)
+        logging.info(
+            "启动恢复采集流程 run_id=%s order=%s cancelled=%s resumed=%s",
+            run_id,
+            order,
+            cancelled,
+            ok,
+        )
+    except Exception:
+        logging.exception("启动恢复采集流程失败 run_id=%s", run_id)
+
+
 if __name__ == "__main__":
     enable_sched = os.getenv('ENABLE_SCHEDULED_COLLECTION', 'true').lower() in ('true', '1', 'yes')
     if not enable_sched:
         logging.info("定时采集任务已根据 ENABLE_SCHEDULED_COLLECTION 配置禁用。")
         sys.exit(0)
 
+    _resume_workflow_from_env()
     logging.info("启动定时采集任务...")
     try:
         scheduler.start()

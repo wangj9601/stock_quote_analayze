@@ -78,6 +78,31 @@ def test_exec_smc_events_cn_bypasses_holiday_with_explicit_trade_date():
     assert res.data.get("signal_written") == 320
 
 
+def test_exec_smc_events_cn_skip_count_does_not_skip_node():
+    """K 线不足的只数不能让整步被工作流标成跳过。"""
+    ctx = WorkflowContext(run_id="r2b", workflow_id=1, trigger_source="cron", node_params={})
+    fake_out = {
+        "ok": True,
+        "trade_date": "2026-11-30",
+        "screened": 5400,
+        "skipped_count": 120,
+        "hit_count": 800,
+        "saved": 800,
+        "deleted_stale": 0,
+    }
+    with patch(
+        "backend_core.data_collectors.workflow.adapters.cn_session_closed_today",
+        return_value=False,
+    ), patch(
+        "backend_core.analysis.smc_events.scheduled_precompute.run_smc_events_precompute",
+        return_value=fake_out,
+    ):
+        res = exec_smc_events_cn(ctx)
+    assert res.success is True
+    assert res.skipped is False
+    assert "完成" in (res.message or "")
+
+
 def test_exec_smc_events_cn_supports_date_range():
     ctx = WorkflowContext(
         run_id="r3",

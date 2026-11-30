@@ -311,7 +311,7 @@ def test_local_qfq_degrades_to_none_without_factors():
     assert rec["direction"] == "bearish"
 
 
-def test_batch_date_range_and_stale_cleanup_in_sqlite():
+def test_batch_date_range_and_stale_cleanup_in_sqlite(monkeypatch):
     """验证单日入库、重跑幂等清理幽灵事件、以及区间内存切片与逐日计算一致。"""
     db = _make_sqlite_session()
     try:
@@ -411,5 +411,16 @@ def test_batch_date_range_and_stale_cleanup_in_sqlite():
         assert last_day_res["trade_date"] == last_date
         assert last_day_res["hit_count"] == 2
         assert last_day_res["deleted_stale"] == 0
+
+        # 每只股票单独成批，结果应与一次全量加载一致
+        monkeypatch.setenv("SMC_EVENTS_CODE_BATCH", "1")
+        res_batched = compute_smc_events_for_date(
+            db, trade_date=last_date, market_type="CN", period="daily", workers=1, persist=True
+        )
+        assert res_batched["screened"] == 3
+        assert res_batched["hit_count"] == 2
+        assert res_batched["saved"] == 2
+        assert res_batched["deleted_stale"] == 0
+        assert query_smc_events(db, trade_date=last_date)["total"] == 2
     finally:
         db.close()

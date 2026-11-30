@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import multiprocessing as mp
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -125,6 +126,66 @@ def _default_workers() -> int:
         except ValueError:
             pass
     return min(4, max(1, (os.cpu_count() or 2)))
+
+
+def _code_batch_size(span_calendar_days: int = LOOKBACK_CALENDAR_BUFFER_DAYS) -> int:
+    """单批股票数。默认把驻留 K 线压在约 8 万根以内。
+
+    阿里云采集机约 3.5GB 且无 swap。一次把全市场 300 日行情收成 Python dict
+    （约 96 万根）会到 1GB，触发 OOM，节点进程被杀后界面仍停在 running。
+    """
+    raw = (os.getenv("SMC_EVENTS_CODE_BATCH") or "").strip()
+    base = 400
+    if raw:
+        try:
+            base = max(1, int(raw))
+        except ValueError:
+            base = 400
+    est_bars = max(30, min(int(span_calendar_days or LOOKBACK_CALENDAR_BUFFER_DAYS), 2500))
+    return max(1, min(base, 80000 // est_bars))
+
+
+def _chunk_codes(codes: Sequence[str], size: int) -> List[List[str]]:
+    n = max(1, int(size))
+    return [list(codes[i : i + n]) for i in range(0, len(codes), n)]
+
+
+def _explicit_codes(stock_codes: Optional[Sequence[str]]) -> Optional[List[str]]:
+    """None 表示全市场；非空序列表示指定代码。空序列沿用旧行为，视为未限定。"""
+    if stock_codes is None:
+        return None
+    cleaned = [str(c).strip() for c in stock_codes if str(c).strip()]
+    return cleaned or None
+
+
+def _list_codes_in_window(
+    db: Session,
+    *,
+    min_date: str,
+    max_date: str,
+    market_type: str,
+    stock_codes: Optional[Sequence[str]] = None,
+) -> List[str]:
+    explicit = _explicit_codes(stock_codes)
+    if explicit is not None:
+        return explicit
+    src = _quote_source_for_market(market_type)
+    table = src["table"]
+    code_col = src["code_col"]
+    date_col = src["date_col"]
+    rows = db.execute(
+        text(
+            f"""
+            SELECT DISTINCT {code_col}
+            FROM {table}
+            WHERE {date_col} >= :d0 AND {date_col} <= :d1
+              AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+            ORDER BY {code_col} ASC
+            """
+        ),
+        {"d0": min_date, "d1": max_date},
+    ).fetchall()
+    return [str(r[0]) for r in rows if r and r[0] is not None]
 
 
 def _norm_date_str(v: Any) -> str:
@@ -579,7 +640,10 @@ def _run_tasks_for_date(
 ) -> Tuple[List[Dict[str, Any]], int, int]:
     if not tasks:
         return [], 0, 0
-    use_pool = workers > 1 and len(tasks) >= 300
+    # 默认按股票分批后，单批通常不到 800 只，留在当前进程即可。
+    # 工作流节点本身已是 spawn 子进程并持有 Queue 线程，Linux 默认 fork 会卡死，
+    # 因此真正开池时固定用 spawn。
+    use_pool = workers > 1 and len(tasks) >= 800
     if not use_pool:
         return _worker_eval_chunk((tasks, target_date_s, market_type, period))
 
@@ -591,7 +655,7 @@ def _run_tasks_for_date(
     all_hits: List[Dict[str, Any]] = []
     screened = 0
     skipped = 0
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as pool:
         for hits, sc, sk in pool.map(_worker_eval_chunk, chunks):
             all_hits.extend(hits)
             screened += sc
@@ -627,47 +691,78 @@ def compute_smc_events_for_date(
 
     d_end = date.fromisoformat(target_date_s)
     min_date_s = (d_end - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)).isoformat()
-
-    by_code, names = _preload_daily_bars_range(
+    scope_list = (
+        [str(c).strip() for c in stock_codes if str(c).strip()]
+        if stock_codes is not None
+        else None
+    )
+    codes = _list_codes_in_window(
         db,
-        min_date=min_date_s,
+        min_date=target_date_s,
         max_date=target_date_s,
         market_type=mkt,
         stock_codes=stock_codes,
     )
-    factors_map: Dict[str, List[Tuple[date, float]]] = {}
-    if mkt not in INDEX_BOARD_MARKET_TYPES:
-        factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
-
-    tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
-    for code, bars in by_code.items():
-        if not bars or bars[-1]["date"] != target_date_s:
-            continue
-        tasks.append(
-            (
-                code,
-                names.get(code) or "",
-                bars[-DEFAULT_LOOKBACK_BARS:],
-                factors_map.get(code),
-            )
-        )
+    batches = _chunk_codes(codes, _code_batch_size(LOOKBACK_CALENDAR_BUFFER_DAYS)) or [[]]
 
     w = max(1, int(workers)) if workers is not None else _default_workers()
     t_comp = time.perf_counter()
-    hits, screened, skipped = _run_tasks_for_date(
-        tasks, target_date_s, market_type=mkt, period=prd, workers=w
-    )
-    compute_sec = time.perf_counter() - t_comp
-
+    hits: List[Dict[str, Any]] = []
+    screened = 0
+    skipped = 0
     saved = 0
+    for batch_i, batch_codes in enumerate(batches, start=1):
+        if not batch_codes:
+            continue
+        by_code, names = _preload_daily_bars_range(
+            db,
+            min_date=min_date_s,
+            max_date=target_date_s,
+            market_type=mkt,
+            stock_codes=batch_codes,
+        )
+        factors_map: Dict[str, List[Tuple[date, float]]] = {}
+        if mkt not in INDEX_BOARD_MARKET_TYPES:
+            factors_map = _preload_local_adj_factors(db, stock_codes=batch_codes)
+
+        tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
+        for code, bars in by_code.items():
+            if not bars or bars[-1]["date"] != target_date_s:
+                continue
+            tasks.append(
+                (
+                    code,
+                    names.get(code) or "",
+                    bars[-DEFAULT_LOOKBACK_BARS:],
+                    factors_map.get(code),
+                )
+            )
+        batch_hits, batch_screened, batch_skipped = _run_tasks_for_date(
+            tasks, target_date_s, market_type=mkt, period=prd, workers=w
+        )
+        screened += batch_screened
+        skipped += batch_skipped
+        if persist:
+            saved += upsert_smc_events(db, batch_hits)
+            db.commit()
+        else:
+            hits.extend(batch_hits)
+        logger.info(
+            "SMC 日算批次 %s/%s date=%s mkt=%s codes=%s screened=%s hits=%s",
+            batch_i,
+            len(batches),
+            target_date_s,
+            mkt,
+            len(batch_codes),
+            batch_screened,
+            len(batch_hits),
+        )
+        if persist:
+            hits.extend({"code": h["code"], "price_adjust": h.get("price_adjust")} for h in batch_hits)
+
+    compute_sec = time.perf_counter() - t_comp
     deleted_stale = 0
     if persist:
-        scope_list = (
-            [str(c).strip() for c in stock_codes if str(c).strip()]
-            if stock_codes is not None
-            else None
-        )
-        saved = upsert_smc_events(db, hits)
         deleted_stale = delete_stale_smc_events(
             db,
             trade_date=target_date_s,
@@ -700,7 +795,8 @@ def compute_smc_events_for_date(
         "market_type": mkt,
         "period": prd,
         "screened": screened,
-        "skipped": skipped,
+        # 不能用 skipped：工作流把 payload.skipped 当成「整步跳过」。这里只是 K 线不足的只数。
+        "skipped_count": skipped,
         "hit_count": len(hits),
         "saved": saved,
         "deleted_stale": deleted_stale,
@@ -779,84 +875,116 @@ def compute_smc_events_for_range(
     min_date_s = (
         date.fromisoformat(trading_dates[0]) - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)
     ).isoformat()
-    by_code, names = _preload_daily_bars_range(
+    span_days = (
+        date.fromisoformat(trading_dates[-1]) - date.fromisoformat(min_date_s)
+    ).days + 1
+    scope_list = (
+        [str(c).strip() for c in stock_codes if str(c).strip()]
+        if stock_codes is not None
+        else None
+    )
+    codes = _list_codes_in_window(
         db,
         min_date=min_date_s,
         max_date=trading_dates[-1],
         market_type=mkt,
         stock_codes=stock_codes,
     )
-    factors_map: Dict[str, List[Tuple[date, float]]] = {}
-    if mkt not in INDEX_BOARD_MARKET_TYPES:
-        factors_map = _preload_local_adj_factors(db, stock_codes=stock_codes)
-
-    # 预先抽取每只股票的日期数组，用于 O(log N) bisect 切片
-    code_dates: Dict[str, List[str]] = {
-        code: [b["date"] for b in bars] for code, bars in by_code.items()
-    }
-    scope_list = (
-        [str(c).strip() for c in stock_codes if str(c).strip()]
-        if stock_codes is not None
-        else None
-    )
+    batches = _chunk_codes(codes, _code_batch_size(span_days)) or [[]]
     w = max(1, int(workers)) if workers is not None else _default_workers()
+
+    day_acc: Dict[str, Dict[str, Any]] = {
+        td: {"screened": 0, "skipped": 0, "hit_count": 0, "saved": 0, "keep": [], "elapsed": 0.0}
+        for td in trading_dates
+    }
+
+    for batch_i, batch_codes in enumerate(batches, start=1):
+        if not batch_codes:
+            continue
+        by_code, names = _preload_daily_bars_range(
+            db,
+            min_date=min_date_s,
+            max_date=trading_dates[-1],
+            market_type=mkt,
+            stock_codes=batch_codes,
+        )
+        factors_map: Dict[str, List[Tuple[date, float]]] = {}
+        if mkt not in INDEX_BOARD_MARKET_TYPES:
+            factors_map = _preload_local_adj_factors(db, stock_codes=batch_codes)
+        code_dates: Dict[str, List[str]] = {
+            code: [b["date"] for b in bars] for code, bars in by_code.items()
+        }
+        for td in trading_dates:
+            t_day = time.perf_counter()
+            tasks: List[
+                Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]
+            ] = []
+            for code, bars in by_code.items():
+                dts = code_dates[code]
+                pos = bisect.bisect_right(dts, td)
+                if pos < MIN_REQUIRED_BARS:
+                    continue
+                if dts[pos - 1] != td:
+                    continue
+                start_i = max(0, pos - DEFAULT_LOOKBACK_BARS)
+                tasks.append(
+                    (
+                        code,
+                        names.get(code) or "",
+                        bars[start_i:pos],
+                        factors_map.get(code),
+                    )
+                )
+            hits, screened, skipped = _run_tasks_for_date(
+                tasks, td, market_type=mkt, period=prd, workers=w
+            )
+            acc = day_acc[td]
+            acc["screened"] += screened
+            acc["skipped"] += skipped
+            acc["hit_count"] += len(hits)
+            acc["keep"].extend(h["code"] for h in hits)
+            acc["elapsed"] += time.perf_counter() - t_day
+            if persist and hits:
+                acc["saved"] += upsert_smc_events(db, hits)
+                db.commit()
+        logger.info(
+            "SMC 区间回填批次 %s/%s codes=%s",
+            batch_i,
+            len(batches),
+            len(batch_codes),
+        )
 
     day_results: List[Dict[str, Any]] = []
     total_saved = 0
     total_hits = 0
     total_screened = 0
     total_deleted = 0
-
     for td in trading_dates:
-        t_day = time.perf_counter()
-        tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
-        for code, bars in by_code.items():
-            dts = code_dates[code]
-            pos = bisect.bisect_right(dts, td)
-            if pos < MIN_REQUIRED_BARS:
-                continue
-            if dts[pos - 1] != td:
-                continue
-            start_i = max(0, pos - DEFAULT_LOOKBACK_BARS)
-            tasks.append(
-                (
-                    code,
-                    names.get(code) or "",
-                    bars[start_i:pos],
-                    factors_map.get(code),
-                )
-            )
-
-        hits, screened, skipped = _run_tasks_for_date(
-            tasks, td, market_type=mkt, period=prd, workers=w
-        )
-        saved = 0
+        acc = day_acc[td]
         deleted_stale = 0
         if persist:
-            saved = upsert_smc_events(db, hits)
             deleted_stale = delete_stale_smc_events(
                 db,
                 trade_date=td,
                 market_type=mkt,
                 period=prd,
-                keep_codes=[h["code"] for h in hits],
+                keep_codes=acc["keep"],
                 scope_codes=scope_list,
             )
             db.commit()
-
-        day_sec = round(time.perf_counter() - t_day, 2)
-        total_saved += saved
-        total_hits += len(hits)
-        total_screened += screened
+        day_sec = round(float(acc["elapsed"]), 2)
+        total_saved += int(acc["saved"])
+        total_hits += int(acc["hit_count"])
+        total_screened += int(acc["screened"])
         total_deleted += deleted_stale
         day_results.append(
             {
                 "ok": True,
                 "trade_date": td,
-                "screened": screened,
-                "skipped": skipped,
-                "hit_count": len(hits),
-                "saved": saved,
+                "screened": acc["screened"],
+                "skipped_count": acc["skipped"],
+                "hit_count": acc["hit_count"],
+                "saved": acc["saved"],
                 "deleted_stale": deleted_stale,
                 "elapsed_sec": day_sec,
             }
@@ -864,9 +992,9 @@ def compute_smc_events_for_range(
         logger.info(
             "SMC 区间回填进度 date=%s screened=%s hits=%s saved=%s elapsed=%.2fs",
             td,
-            screened,
-            len(hits),
-            saved,
+            acc["screened"],
+            acc["hit_count"],
+            acc["saved"],
             day_sec,
         )
 
