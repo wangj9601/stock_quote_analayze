@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -226,12 +227,25 @@ async def export_smc_events_csv(
     )
 
 
+def _api_recompute_workers() -> int:
+    """HTTP 重算默认单进程，避免 uvicorn worker 内再起 ProcessPool 导致 OOM→Nginx 502。
+
+    定时采集仍可用 ``SMC_EVENTS_WORKERS``；此处仅读 ``SMC_EVENTS_API_WORKERS``（默认 1）。
+    """
+    raw = (os.getenv("SMC_EVENTS_API_WORKERS") or "1").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
 @router.post("/recompute")
-async def recompute_smc_events(
+def recompute_smc_events(
     body: SmcRecomputeRequest,
     db: Session = Depends(get_db),
     _admin: Admin = Depends(_require_admin),
 ) -> Dict[str, Any]:
+    # 使用同步 def：全市场日算会阻塞数十秒；async + ProcessPool 易拖垮事件循环/触发 OOM。
     s = (body.start_date or "").strip()[:10] or None
     e = (body.end_date or "").strip()[:10] or None
     td = (body.trade_date or "").strip()[:10] or None
@@ -247,6 +261,7 @@ async def recompute_smc_events(
     if prd not in ("daily",):
         raise HTTPException(400, f"当前仅支持 period=daily，收到: {prd}")
 
+    workers = _api_recompute_workers()
     try:
         if s and e:
             out = compute_smc_events_for_range(
@@ -256,6 +271,7 @@ async def recompute_smc_events(
                 market_type=mkt,
                 period=prd,
                 stock_codes=codes,
+                workers=workers,
                 persist=True,
             )
         elif s and not e:
@@ -266,6 +282,7 @@ async def recompute_smc_events(
                 market_type=mkt,
                 period=prd,
                 stock_codes=codes,
+                workers=workers,
                 persist=True,
             )
         else:
@@ -275,6 +292,7 @@ async def recompute_smc_events(
                 market_type=mkt,
                 period=prd,
                 stock_codes=codes,
+                workers=workers,
                 persist=True,
             )
     except Exception as exc:

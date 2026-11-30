@@ -1099,7 +1099,7 @@ onUnmounted(() => {
 }
 .editor-grid {
   display: grid;
-  grid-template-columns: 240px 1fr 280px;
+  grid-template-columns: 320px 1fr 280px;
   gap: 12px;
   min-height: 420px;
 }

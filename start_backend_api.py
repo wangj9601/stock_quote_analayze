@@ -41,6 +41,42 @@ def _is_production_env(env: dict) -> bool:
     return v in ("prod", "production", "release")
 
 
+def _truthy(val) -> bool:
+    return (val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _should_auto_db_migrate(env: dict) -> bool:
+    """本地/开发默认自动 Alembic；生产默认跳过（发布脚本已 upgrade）。
+
+    覆盖方式：
+      AUTO_DB_MIGRATE=1 / 0
+      SKIP_DB_INIT=1      （与 backend_api/start.py 同语义，强制跳过）
+    """
+    if _truthy(env.get("SKIP_DB_INIT")):
+        return False
+    explicit = (env.get("AUTO_DB_MIGRATE") or "").strip().lower()
+    if explicit in ("1", "true", "yes", "on"):
+        return True
+    if explicit in ("0", "false", "no", "off"):
+        return False
+    # 未显式配置：仅非生产自动升级（补上 smc_structure_events 等新 revision）
+    return not _is_production_env(env)
+
+
+def _ensure_db_schema() -> bool:
+    """启动前把库升到 Alembic head（委托根部 init_db.py）。"""
+    try:
+        import init_db as init_db_module
+    except ImportError as exc:
+        print(f"[ERROR] 无法导入 init_db: {exc}")
+        return False
+    rc = init_db_module.main(["--yes"])
+    if rc != 0:
+        print(f"[ERROR] 数据库迁移失败（退出码 {rc}），详见 logs/init_db.log")
+        return False
+    return True
+
+
 def _listen_host(env: dict) -> str:
     """未设置 BIND_HOST 时仍听 0.0.0.0，避免改变现有 Windows / CentOS 行为。"""
     host = (env.get("BIND_HOST") or "").strip()
@@ -71,6 +107,16 @@ if __name__ == "__main__":
     listen_host = _listen_host(env)
     print(f"[ENV] 运行环境: {'production(多worker)' if is_prod else 'development(--reload)'}")
     print(f"[ENV] 监听: {listen_host}:{port}")
+
+    if _should_auto_db_migrate(env):
+        print("[DB] 启动前自动执行 Alembic（init_db.py --yes）...")
+        if not _ensure_db_schema():
+            raise SystemExit(1)
+    else:
+        reason = "SKIP_DB_INIT" if _truthy(env.get("SKIP_DB_INIT")) else (
+            "AUTO_DB_MIGRATE=0" if (env.get("AUTO_DB_MIGRATE") or "").strip() else "production"
+        )
+        print(f"[DB] 已跳过启动时数据库迁移（{reason}）")
 
     # Use -m uvicorn to avoid import issues and let uvicorn handle reloading properly
     if sys.platform == "win32":
