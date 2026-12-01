@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """CSB 信号定时预计算。
 
-日终/区间入库与选股门槛分离：默认只写入「买点且 score≥地板分」（默认 50，
+日终/区间入库与版本选股门槛分离：默认只写入「买点且 score≥地板分」（默认 50，
 可用 CSB_PRECOMPUTE_MIN_SCORE 或配置 precompute_min_score 覆盖）；
-选股/回测读侧仍按版本 min_score（默认 80）过滤。扫描占位仍写。
+选股页读侧默认按同一入库地板分展示；回测等可显式传更高 min_score（版本默认 80）。
+扫描占位仍写。
 """
 
 from __future__ import annotations
@@ -297,7 +298,7 @@ def run_csb_trace_refresh_range(
             _set_csb_trace_refresh_status(cid, progress=mapped, message=msg)
 
         loader = CSBDataLoader(db)
-        # 区间补算按入库地板分落库；选股/回测读侧仍用版本 min_score
+        # 区间补算按入库地板分落库；选股页默认同地板分读，回测可显式传更高 min_score
         engine = CSBStrategyEngine(loader, scan_cfg)
         meta = _ensure_trace_for_backtest_range(
             db,

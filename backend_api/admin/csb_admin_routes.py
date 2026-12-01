@@ -898,6 +898,12 @@ async def list_admin_signals(
     code: Optional[str] = Query(None, description="可选股票代码"),
     limit: int = Query(50, ge=1, le=2000),
     offset: int = Query(0, ge=0),
+    apply_selection_min_score: bool = Query(
+        False, description="为 true 时按参数版本选股 min_score 过滤（默认关，仍显示入库全量）"
+    ),
+    min_score: Optional[float] = Query(
+        None, description="可选显式得分门槛；若同时打开 apply_selection_min_score，以本参数为准"
+    ),
     db: Session = Depends(get_db),
 ):
     """管理端只读：按日查询预计算入场信号（与日终口径一致，不改写入）。"""
@@ -909,6 +915,23 @@ async def list_admin_signals(
     cid = _resolve_signals_config_id(db, config_id)
     from backend_core.strategies.csb.trace_store import list_admin_entry_signals
 
+    selection_min: Optional[float] = None
+    filter_min: Optional[float] = None
+    if min_score is not None:
+        try:
+            filter_min = float(min_score)
+        except (TypeError, ValueError):
+            filter_min = None
+    if apply_selection_min_score or filter_min is not None:
+        try:
+            cfg = CSBConfigManager().get_config(cid, db=db) or {}
+            raw_sel = cfg.get("min_score")
+            selection_min = float(raw_sel) if raw_sel is not None else None
+        except (TypeError, ValueError):
+            selection_min = None
+        if filter_min is None and apply_selection_min_score:
+            filter_min = selection_min
+
     return list_admin_entry_signals(
         db,
         trade_date=date_s,
@@ -916,6 +939,8 @@ async def list_admin_signals(
         code=code,
         limit=limit,
         offset=offset,
+        min_score=filter_min,
+        selection_min_score=selection_min,
     )
 
 

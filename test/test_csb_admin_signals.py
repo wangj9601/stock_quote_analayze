@@ -165,6 +165,79 @@ def test_list_admin_entry_signals_no_rows_has_any_false(db):
     assert out["last_written_at"] is None
 
 
+def test_list_admin_entry_signals_optional_min_score_filter(db):
+    from backend_core.strategies.csb.trace_store import list_admin_entry_signals
+
+    _add_trace(db, code="000001", entry_signal=True, score=88.0)
+    _add_trace(db, code="000002", entry_signal=True, score=55.0)
+    _add_trace(db, code="000003", entry_signal=True, score=80.0)
+    db.commit()
+
+    all_rows = list_admin_entry_signals(db, trade_date=TRADE_DATE, config_id=CONFIG_ID)
+    assert all_rows["total"] == 3
+    assert all_rows.get("applied_min_score") is None
+
+    filtered = list_admin_entry_signals(
+        db, trade_date=TRADE_DATE, config_id=CONFIG_ID, min_score=80.0
+    )
+    assert filtered["total"] == 2
+    assert [row["code"] for row in filtered["items"]] == ["000001", "000003"]
+    assert filtered.get("applied_min_score") == 80.0
+
+
+def test_list_admin_signals_route_apply_selection_min_score(db, monkeypatch):
+    from backend_api.admin import csb_admin_routes
+    from backend_api.database import get_db
+
+    _add_trace(db, code="000001", entry_signal=True, score=88.0)
+    _add_trace(db, code="000002", entry_signal=True, score=55.0)
+    db.commit()
+
+    monkeypatch.setattr(
+        csb_admin_routes,
+        "_resolve_signals_config_id",
+        lambda _db, _cid: CONFIG_ID,
+    )
+
+    class _Mgr:
+        def get_config(self, config_id, db=None):
+            assert config_id == CONFIG_ID
+            return {"min_score": 80.0}
+
+    monkeypatch.setattr(csb_admin_routes, "CSBConfigManager", _Mgr)
+
+    app = FastAPI()
+    app.include_router(csb_admin_routes.router)
+
+    def _db():
+        yield db
+
+    app.dependency_overrides[get_db] = _db
+    client = TestClient(app)
+
+    plain = client.get(
+        "/api/admin/csb/signals",
+        params={"trade_date": TRADE_DATE, "config_id": CONFIG_ID},
+    )
+    assert plain.status_code == 200
+    assert plain.json()["total"] == 2
+
+    filtered = client.get(
+        "/api/admin/csb/signals",
+        params={
+            "trade_date": TRADE_DATE,
+            "config_id": CONFIG_ID,
+            "apply_selection_min_score": True,
+        },
+    )
+    assert filtered.status_code == 200
+    body = filtered.json()
+    assert body["total"] == 1
+    assert [row["code"] for row in body["items"]] == ["000001"]
+    assert body.get("applied_min_score") == 80.0
+    assert body.get("selection_min_score") == 80.0
+
+
 def test_list_admin_signals_route_400_when_no_config(monkeypatch):
     from backend_api.admin import csb_admin_routes
     from backend_api.database import get_db

@@ -32,6 +32,13 @@
         <el-radio-button label="HK">港股</el-radio-button>
       </el-radio-group>
       <el-input v-model="code" clearable placeholder="代码" style="width: 140px" @keyup.enter="search" />
+      <el-checkbox
+        v-if="showSelectionMinScoreFilter"
+        v-model="applySelectionMinScore"
+        :disabled="loading"
+      >
+        只看选股门槛以上
+      </el-checkbox>
       <el-button type="primary" :loading="loading" @click="search">查询</el-button>
     </div>
 
@@ -39,6 +46,7 @@
       <span>触发条数 {{ queried ? total : '—' }}</span>
       <span>交易日 {{ tradeDate || '—' }}</span>
       <span>最后写入 {{ formatWrittenAt(lastWrittenAt) }}</span>
+      <span v-if="queried && appliedMinScore != null">已按 ≥{{ appliedMinScore }} 过滤</span>
     </div>
 
     <div class="table-wrap">
@@ -96,6 +104,8 @@ export interface SignalListQuery {
   code?: string
   limit?: number
   offset?: number
+  apply_selection_min_score?: boolean
+  min_score?: number
 }
 
 export interface SignalListResponse {
@@ -105,6 +115,8 @@ export interface SignalListResponse {
   config_id?: number
   last_written_at?: string | null
   has_any_trace?: boolean
+  applied_min_score?: number | null
+  selection_min_score?: number | null
 }
 
 export interface SignalConfigRow {
@@ -131,9 +143,10 @@ const props = withDefaults(
     listSignals: (query: SignalListQuery) => Promise<SignalListResponse>
     listConfigs: () => Promise<SignalConfigRow[]>
     showMarketSwitcher?: boolean
+    showSelectionMinScoreFilter?: boolean
     columns: SignalColumn[]
   }>(),
-  { showMarketSwitcher: false }
+  { showMarketSwitcher: false, showSelectionMinScoreFilter: false }
 )
 
 const configs = ref<SignalConfigRow[]>([])
@@ -141,10 +154,12 @@ const tradeDate = ref<string>('')
 const configId = ref<number | undefined>(undefined)
 const market = ref<'CN' | 'HK'>('CN')
 const code = ref('')
+const applySelectionMinScore = ref(false)
 const items = ref<Record<string, unknown>[]>([])
 const total = ref(0)
 const lastWrittenAt = ref<string | null>(null)
 const hasAnyTrace = ref<boolean | null>(null)
+const appliedMinScore = ref<number | null>(null)
 const queried = ref(false)
 const queryError = ref('')
 const loading = ref(false)
@@ -242,6 +257,9 @@ function buildQuery(): SignalListQuery {
   const codeText = code.value.trim()
   if (codeText) query.code = codeText
   if (props.showMarketSwitcher) query.market = market.value
+  if (props.showSelectionMinScoreFilter && applySelectionMinScore.value) {
+    query.apply_selection_min_score = true
+  }
   return query
 }
 
@@ -272,6 +290,9 @@ async function load() {
     }
     lastWrittenAt.value = data?.last_written_at ?? null
     hasAnyTrace.value = typeof data?.has_any_trace === 'boolean' ? data.has_any_trace : null
+    const applied = data?.applied_min_score
+    appliedMinScore.value =
+      applied != null && Number.isFinite(Number(applied)) ? Number(applied) : null
     queried.value = true
   } catch (err: unknown) {
     if (seq !== reqSeq) return
@@ -281,6 +302,7 @@ async function load() {
     total.value = 0
     lastWrittenAt.value = null
     hasAnyTrace.value = null
+    appliedMinScore.value = null
     queried.value = true
     ElMessage.error(text || '查询失败')
   } finally {

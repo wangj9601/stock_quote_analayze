@@ -311,6 +311,8 @@ class CSBApiService {
     code?: string
     limit?: number
     offset?: number
+    apply_selection_min_score?: boolean
+    min_score?: number
   }): Promise<{
     items: any[]
     total: number
@@ -318,6 +320,8 @@ class CSBApiService {
     config_id: number
     last_written_at: string | null
     has_any_trace: boolean
+    applied_min_score?: number | null
+    selection_min_score?: number | null
   }> {
     const q = new URLSearchParams()
     if (params.trade_date) q.set('trade_date', params.trade_date)
@@ -325,6 +329,10 @@ class CSBApiService {
     if (params.code) q.set('code', params.code)
     q.set('limit', String(params.limit ?? 50))
     q.set('offset', String(params.offset ?? 0))
+    if (params.apply_selection_min_score) q.set('apply_selection_min_score', 'true')
+    if (params.min_score != null && Number.isFinite(params.min_score)) {
+      q.set('min_score', String(params.min_score))
+    }
     const qs = q.toString()
     return this.request(`${PREFIX}/signals?${qs}`)
   }

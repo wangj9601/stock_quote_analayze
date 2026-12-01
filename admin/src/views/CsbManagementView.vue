@@ -17,6 +17,7 @@
         :list-signals="listCsbSignals"
         :list-configs="listCsbConfigs"
         :columns="csbSignalColumns"
+        show-selection-min-score-filter
       />
     </el-tab-pane>
     <el-tab-pane label="回测管理" name="backtest">

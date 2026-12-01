@@ -88,7 +88,7 @@ API：
 - **参数版本**：空 = 全部「预计算启用」版本。
 - **候选上限** `limit`：仅调试用，正式跑留空（全市场）。
 
-**预计算做什么**：全市场硬筛 → 命中买点且 `score≥入库地板分`（默认 **50**，`CSB_PRECOMPUTE_MIN_SCORE` / `precompute_min_score`）写入 `csb_signal_trace` → 写 `__CSB_SCANNED__` 扫描标记。选股读侧仍按版本 `min_score`（默认 80）过滤。
+**预计算做什么**：全市场硬筛 → 命中买点且 `score≥入库地板分`（默认 **50**，`CSB_PRECOMPUTE_MIN_SCORE` / `precompute_min_score`）写入 `csb_signal_trace` → 写 `__CSB_SCANNED__` 扫描标记。选股页读侧默认按同一入库地板分展示；回测等可显式传更高 `min_score`（版本默认 80）。管理端「信号结果」默认也看入库全量，可勾选「只看选股门槛以上」按版本 `min_score` 过滤。
 
 **区间强制刷新 / 清空**
 
@@ -126,7 +126,7 @@ API：
 | `strategy_config_id` | 参数版本 | 空=默认版本 |
 | `target_pct` / `target_pct_max` | 目标涨幅（小数）；给上限则按 `[lo, hi]` 区间带 | 0.10 |
 | `horizon_days` | 观察期（交易日） | 10 |
-| `min_score` | 得分门槛覆盖 | 空=用参数包（当前基线 80） |
+| `min_score` | 得分门槛覆盖 | 空=选股页用入库地板分（默认 50）；显式传入则覆盖（回测常用版本 80） |
 | `preset_id` | 一键套用回测预设 | 空=不套用；60/70/80 分段用 `structure_v7` |
 | `use_trace` | 优先读 trace（缺失日自动补算） | true |
 | `exit_mode` | `hit_rate` / `risk_exit` / `structure_exit` | hit_rate |
@@ -172,7 +172,7 @@ API：
 | 变量 | 默认 | 说明 |
 |------|------|------|
 | `ENABLE_CSB_PRECOMPUTE` | true | 关闭日终 CSB 预计算 |
-| `CSB_PRECOMPUTE_MIN_SCORE` | 50 | 预计算入库地板分（只减库；读侧 `min_score` 不变） |
+| `CSB_PRECOMPUTE_MIN_SCORE` | 50 | 预计算入库地板分；选股页未传 `min_score` 时读侧同此值 |
 | `SCHED_CSB_SIGNALS_CN_DOW/HOUR/MINUTE` | mon-fri / 19 / 50 | cron 时间 |
 | `CSB_SCREEN_WORKERS` | min(4, CPU) | 扫描线程数（上限 16） |
 | `CSB_HIST_BATCH_CODES` | 自动 | 批量拉行情的 codes 分块（上限 120） |

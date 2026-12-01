@@ -378,8 +378,13 @@ def list_admin_entry_signals(
     code: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
+    min_score: Optional[float] = None,
+    selection_min_score: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """管理端只读：按日列出预计算入场信号（分页 + 元数据，无市场参数）。"""
+    """管理端只读：按日列出预计算入场信号（分页 + 元数据，无市场参数）。
+
+    min_score 可选：传入后只保留 score≥该值的入场信号（用于「按选股门槛过滤」）。
+    """
     from backend_api.models import CSBSignalTrace
 
     date_s = str(trade_date or "")[:10]
@@ -394,6 +399,13 @@ def list_admin_entry_signals(
         offset_n = 0
     limit_n = min(max(1, limit_n), 2000)
     offset_n = max(0, offset_n)
+
+    applied_min: Optional[float] = None
+    if min_score is not None:
+        try:
+            applied_min = float(min_score)
+        except (TypeError, ValueError):
+            applied_min = None
 
     code_n: Optional[str] = None
     raw_code = str(code).strip() if code is not None else ""
@@ -420,20 +432,33 @@ def list_admin_entry_signals(
         for row in rows
         if bool(getattr(row, "entry_signal", False)) and not _is_csb_scan_marker(row)
     ]
+    if applied_min is not None:
+        entries = [
+            row
+            for row in entries
+            if row.score is not None and float(row.score) >= applied_min
+        ]
     entries.sort(
         key=lambda r: float(r.score) if r.score is not None else float("-inf"),
         reverse=True,
     )
     total = len(entries)
     page = entries[offset_n : offset_n + limit_n]
-    return {
+    out: Dict[str, Any] = {
         "items": [_admin_item_from_trace_row(row) for row in page],
         "total": total,
         "trade_date": date_s,
         "config_id": cid,
         "last_written_at": last_written.isoformat() if last_written else None,
         "has_any_trace": bool(rows),
+        "applied_min_score": applied_min,
     }
+    if selection_min_score is not None:
+        try:
+            out["selection_min_score"] = float(selection_min_score)
+        except (TypeError, ValueError):
+            out["selection_min_score"] = selection_min_score
+    return out
 
 
 def query_trace_by_code(

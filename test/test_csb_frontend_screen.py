@@ -43,6 +43,49 @@ def test_screen_trace_only_empty_sets_need_precompute():
     assert out.get("source") == "empty_trace"
 
 
+def test_screen_defaults_to_storage_floor_min_score():
+    """选股未传 min_score 时，按入库地板分（默认 50）读预计算，而不是版本选股门槛 80。"""
+    db = MagicMock()
+    with patch.object(CSBFrontendInterface, "_resolve_config_id", return_value=1), patch(
+        "backend_core.strategies.csb.frontend_interface.CSBConfigManager"
+    ) as CM, patch(
+        "backend_core.strategies.csb.frontend_interface.CSBDataLoader"
+    ) as Loader, patch(
+        "backend_core.strategies.csb.frontend_interface.query_buy_signals_for_date",
+        return_value=[
+            {
+                "code": "600519",
+                "signal_type": "CSB_BREAKOUT",
+                "entry_signal": True,
+                "score": 55,
+            }
+        ],
+    ) as qbuy, patch(
+        "backend_core.strategies.csb.frontend_interface.dates_ready_for_universe_backtest",
+        return_value={"2026-07-28"},
+    ), patch.dict(
+        "os.environ", {"CSB_PRECOMPUTE_MIN_SCORE": "50"}, clear=False
+    ):
+        CM.return_value.get_config.return_value = {"min_score": 80}
+        CM.return_value.merge_overrides.side_effect = (
+            lambda base, **kw: {**(base or {}), **kw}
+        )
+        Loader.return_value.resolve_effective_trade_date.return_value = "2026-07-28"
+        Loader.return_value.is_trading_day.return_value = True
+        out = CSBFrontendInterface.screen(
+            db,
+            screening_date="2026-07-28",
+            config_id=1,
+            prefer_cache=True,
+            require_entry=True,
+        )
+    assert out.get("total") == 1
+    assert out.get("data")[0]["score"] == 55
+    assert qbuy.call_args.kwargs.get("min_score") == 50.0
+    assert (out.get("parameters") or {}).get("min_score") == 50.0
+    assert (out.get("parameters") or {}).get("selection_min_score") == 80
+
+
 def test_screen_full_market_realtime_denied_by_default():
     """默认关闭全市场现算：无缓存时快速返回 need_precompute，不启动现算。"""
     db = MagicMock()

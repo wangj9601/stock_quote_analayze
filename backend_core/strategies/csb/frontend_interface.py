@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""CSB 对外选股入口（优先读 csb_signal_trace；全市场现算默认关闭，需显式开启）。"""
+"""CSB 对外选股入口（优先读 csb_signal_trace；全市场现算默认关闭，需显式开启）。
+
+未传 min_score 时默认按预计算入库地板分过滤（默认 50），与日终写入口径一致。
+"""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from .config import CSB_STOCK_DAY_SCANNED, CSBConfigManager
 from .data_loader import CSBDataLoader
+from .scheduled_precompute import resolve_csb_precompute_storage_min_score
 from .strategy_engine import CSBStrategyEngine
 from .trace_store import (
     codes_present_on_date,
@@ -220,7 +224,15 @@ class CSBFrontendInterface:
 
         resolved_id = CSBFrontendInterface._resolve_config_id(db, config_id, cm)
         base = cm.get_config(resolved_id, db=db)
-        cfg = cm.merge_overrides(base, min_score=min_score) if min_score is not None else base
+        # 选股读侧：未显式传 min_score 时用入库地板分（默认 50），以便看到预计算中
+        # 50–79 分信号；版本选股门槛（默认 80）仍放在 parameters.selection_min_score。
+        # 回测等调用方可继续显式传入更高的 min_score。
+        selection_min_score = base.get("min_score")
+        if min_score is not None:
+            cfg = cm.merge_overrides(base, min_score=min_score)
+        else:
+            floor = resolve_csb_precompute_storage_min_score(base)
+            cfg = cm.merge_overrides(base, min_score=floor)
 
         loader = CSBDataLoader(db)
         requested = (screening_date or "").strip()[:10]
@@ -247,6 +259,7 @@ class CSBFrontendInterface:
                 "parameters": {
                     "config_id": resolved_id,
                     "min_score": cfg.get("min_score"),
+                    "selection_min_score": selection_min_score,
                     "screening_date_effective": requested,
                     "data_source": "non_trading_day",
                     "non_trading_day": True,
@@ -357,6 +370,7 @@ class CSBFrontendInterface:
                     "parameters": {
                         "config_id": resolved_id,
                         "min_score": cfg.get("min_score"),
+                        "selection_min_score": selection_min_score,
                         "screening_date_effective": effective,
                         "data_source": data_source,
                         "trace_only": True,
@@ -380,6 +394,7 @@ class CSBFrontendInterface:
                 "parameters": {
                     "config_id": resolved_id,
                     "min_score": cfg.get("min_score"),
+                    "selection_min_score": selection_min_score,
                     "screening_date_effective": effective,
                     "data_source": "empty_trace",
                     "trace_only": True,
@@ -403,6 +418,7 @@ class CSBFrontendInterface:
                 "parameters": {
                     "config_id": resolved_id,
                     "min_score": cfg.get("min_score"),
+                    "selection_min_score": selection_min_score,
                     "screening_date_effective": effective,
                     "data_source": data_source,
                 },
@@ -484,6 +500,7 @@ class CSBFrontendInterface:
             "parameters": {
                 "config_id": resolved_id,
                 "min_score": cfg.get("min_score"),
+                "selection_min_score": selection_min_score,
                 "screening_date_effective": effective,
                 "data_source": data_source,
             },
