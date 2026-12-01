@@ -83,7 +83,7 @@ async function loadHeader(activePage) {
             if (bn) {
                 bn.classList.add('active');
             }
-            if (['home', 'news', 'profile'].includes(activePage)) {
+            if (['home', 'trade', 'news', 'profile'].includes(activePage)) {
                 const moreBtn = document.getElementById('bn-more');
                 if (moreBtn) moreBtn.classList.add('active');
             }
@@ -119,7 +119,7 @@ async function loadHeader(activePage) {
     }
 }
 
-// 手机「更多」底栏抽屉：首页 / 资讯 / 我的
+// 手机「更多」底栏抽屉：首页 / 交易 / 我的（资讯已取消顶栏展示）
 function initOpsMoreSheet() {
     const sheet = document.getElementById('opsMoreSheet');
     const btn = document.getElementById('bn-more');

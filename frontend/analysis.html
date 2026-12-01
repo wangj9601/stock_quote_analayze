@@ -30,12 +30,36 @@
 
 <body data-channel="analyze" class="ops-map">
     <script src="components/header.js"></script>
-    <script>loadHeader('analyze');</script>
+    <script>
+        (function () {
+            try {
+                var q = new URLSearchParams(window.location.search || '');
+                var isTrade = (q.get('channel') || '').toLowerCase() === 'trade'
+                    || (q.get('tab') || '') === 'trade-observe';
+                // 旧链接 analysis.html?tab=trade-observe → 统一落到交易频道
+                if ((q.get('tab') || '') === 'trade-observe' && (q.get('channel') || '').toLowerCase() !== 'trade') {
+                    q.set('channel', 'trade');
+                    window.location.replace('analysis.html?' + q.toString() + (window.location.hash || ''));
+                    return;
+                }
+                window.__ANALYSIS_CHANNEL__ = isTrade ? 'trade' : 'analyze';
+                if (isTrade) {
+                    // 保留 data-channel=analyze 以复用 analysis-ops 样式；顶栏高亮用 trade
+                    document.body.classList.add('trade-channel-page');
+                    document.title = '交易 - 冰枫堂';
+                }
+                loadHeader(window.__ANALYSIS_CHANNEL__ === 'trade' ? 'trade' : 'analyze');
+            } catch (e) {
+                window.__ANALYSIS_CHANNEL__ = 'analyze';
+                loadHeader('analyze');
+            }
+        })();
+    </script>
 
     <!-- 主要内容 -->
     <main class="main-content">
         <div class="container">
-            <h1>智能分析中心</h1>
+            <h1 id="analysisPageTitle">智能分析中心</h1>
 
             <!-- 功能标签 -->
             <section class="analysis-tabs">
@@ -47,7 +71,7 @@
                     <button class="analysis-tab" data-tab="industry-index-ai" data-perm="channel.analyze.tab.industry_index">行业指数分析</button>
                     <button class="analysis-tab" data-tab="concept-index-ai" data-perm="channel.analyze.tab.concept_index">概念指数分析</button>
                     <button class="analysis-tab" data-tab="rs-rating" data-perm="channel.analyze.tab.rs">个股相对强度分析</button>
-                    <button class="analysis-tab" data-tab="trade-observe" data-perm="channel.analyze.tab.trade_observe">交易观察</button>
+                    <button class="analysis-tab" data-tab="trade-observe" data-perm="channel.trade" hidden aria-hidden="true" style="display:none!important">交易观察</button>
                     <button type="button" class="analysis-tab" data-tab="recommend" data-perm="channel.analyze.tab.recommend">策略推荐</button>
                     <button class="analysis-tab" data-tab="market-analysis" data-perm="channel.analyze.tab.market">市场分析</button>
                     <button class="analysis-tab" data-tab="market-review" data-perm="channel.analyze.tab.market">复盘</button>
@@ -733,7 +757,7 @@
 
                 <!-- 统一交易观察 / 正式交易 -->
                 <div class="tab-panel" id="trade-observe">
-                    <div class="uto-workbench" data-perm="channel.analyze.tab.trade_observe">
+                    <div class="uto-workbench" data-perm="channel.trade">
                         <p class="uto-desc">汇总各策略与个股分析加入的交易观察 / 正式交易，可用来源筛选；股票代码点击弹出个股分析。</p>
                         <div class="uto-subtabs" role="tablist" aria-label="交易列表">
                             <button type="button" class="uto-subtab active" data-uto-sub="observe" role="tab" aria-selected="true" aria-controls="utoObserveWrap">观察列表</button>

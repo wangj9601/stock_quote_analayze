@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>交易 - 冰枫堂</title>
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <script>
+        (function () {
+            try {
+                var q = new URLSearchParams(window.location.search || '');
+                q.set('tab', 'trade-observe');
+                q.set('channel', 'trade');
+                var hash = window.location.hash || '';
+                window.location.replace('analysis.html?' + q.toString() + hash);
+            } catch (e) {
+                window.location.replace('analysis.html?tab=trade-observe&channel=trade');
+            }
+        })();
+    </script>
+</head>
+<body>
+    <p style="padding:24px;font-family:sans-serif;color:#64748b;">正在打开交易…</p>
+</body>
+</html>

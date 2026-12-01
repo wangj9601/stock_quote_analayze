@@ -47,7 +47,16 @@ const PermissionEngine = {
 
   has(code) {
     if (!code) return true;
-    return this.permissions.has(code);
+    if (this.permissions.has(code)) return true;
+    // 交易频道由原「分析 · 交易观察」权限兼容（提升频道后未重授角色时仍可进入）
+    if (
+      code === 'channel.trade' &&
+      (this.permissions.has('channel.analyze.tab.trade_observe') ||
+        this.permissions.has('channel.analyze'))
+    ) {
+      return true;
+    }
+    return false;
   },
 
   applyToPage() {

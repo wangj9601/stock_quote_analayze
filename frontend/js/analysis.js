@@ -252,16 +252,43 @@ const AnalysisPage = {
         return false;
     },
 
+    isTradeChannel() {
+        try {
+            if (window.__ANALYSIS_CHANNEL__ === 'trade') return true;
+            const params = new URLSearchParams(window.location.search || '');
+            return (params.get('channel') || '').toLowerCase() === 'trade';
+        } catch (e) {
+            return false;
+        }
+    },
+
+    applyTradeChannelMode() {
+        if (!this.isTradeChannel()) return;
+        const title = document.getElementById('analysisPageTitle');
+        if (title) title.textContent = '交易';
+        const tabNav = document.querySelector('.analysis-tabs .tab-nav');
+        if (tabNav) {
+            tabNav.hidden = true;
+            tabNav.setAttribute('aria-hidden', 'true');
+            tabNav.style.display = 'none';
+        }
+        document.body.classList.add('trade-channel-page');
+    },
+
     // 初始化
     init() {
         if (window.StockTradeLink && StockTradeLink.redirectFromAnalysisDeepLink()) {
             return;
         }
         if (this.redirectIndexDeepLink()) return;
+        this.applyTradeChannelMode();
         this.bindEvents();
         if (window.BoardAnalysis) BoardAnalysis.init();
         this.applyPopupWindowMode();
-        const initialTab = this.resolveInitialTab();
+        let initialTab = this.resolveInitialTab();
+        if (this.isTradeChannel()) {
+            initialTab = 'trade-observe';
+        }
         if (initialTab && initialTab !== this.currentTab) {
             const tabBtn = document.querySelector(`.analysis-tab[data-tab="${initialTab}"]`);
             if (tabBtn) {

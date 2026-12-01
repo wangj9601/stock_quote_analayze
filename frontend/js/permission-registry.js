@@ -7,6 +7,7 @@ window.PERMISSION_REGISTRY = [
   { code: 'channel.quotes', name: '行情', level: 1, parent_code: null, channel_code: 'quotes', sort_order: 30 },
   { code: 'channel.screening', name: '选股', level: 1, parent_code: null, channel_code: 'screening', sort_order: 40 },
   { code: 'channel.analyze', name: '分析', level: 1, parent_code: null, channel_code: 'analyze', sort_order: 50 },
+  { code: 'channel.trade', name: '交易', level: 1, parent_code: null, channel_code: 'trade', sort_order: 55 },
   { code: 'channel.news', name: '资讯', level: 1, parent_code: null, channel_code: 'news', sort_order: 60 },
   { code: 'channel.profile', name: '我的', level: 1, parent_code: null, channel_code: 'profile', sort_order: 70 },
 
@@ -64,7 +65,7 @@ window.PERMISSION_REGISTRY = [
   { code: 'channel.analyze.tab.rs', name: '个股相对强度分析', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 52 },
   { code: 'channel.analyze.tab.rs.btn.query', name: '查询相对强度', level: 3, parent_code: 'channel.analyze.tab.rs', channel_code: 'analyze', sort_order: 10 },
   { code: 'channel.analyze.tab.rs.btn.batch', name: '批量个股分析', level: 3, parent_code: 'channel.analyze.tab.rs', channel_code: 'analyze', sort_order: 20 },
-  { code: 'channel.analyze.tab.trade_observe', name: '交易观察', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 55 },
+  { code: 'channel.analyze.tab.trade_observe', name: '交易观察（兼容）', level: 2, parent_code: 'channel.trade', channel_code: 'trade', sort_order: 10 },
   { code: 'channel.analyze.tab.recommend', name: '策略推荐', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 56 },
   { code: 'channel.analyze.tab.recommend.daily', name: '每日推荐', level: 3, parent_code: 'channel.analyze.tab.recommend', channel_code: 'analyze', sort_order: 10 },
   { code: 'channel.analyze.tab.recommend.weekly', name: '每周推荐', level: 3, parent_code: 'channel.analyze.tab.recommend', channel_code: 'analyze', sort_order: 20 },
