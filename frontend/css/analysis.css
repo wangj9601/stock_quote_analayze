@@ -3188,14 +3188,21 @@ body.ssa-png-capturing .ms-zigzag-svg,
 .ms-smc-badge {
     display: inline-block;
     margin-left: 6px;
-    padding: 1px 8px;
+    padding: 2px 8px;
     border-radius: 4px;
     font-size: 11px;
     font-weight: 700;
     vertical-align: middle;
+    line-height: 1.35;
 }
-.ms-smc-badge--choch { background: #ede9fe; color: #5b21b6; }
-.ms-smc-badge--bos { background: #e0e7ff; color: #3730a3; }
+/* 对齐管理端 SMC 结构事件表：看涨红 / 看跌绿 / 未确认橙 */
+.ms-smc-badge--bull { background: #dc2626; color: #fff; }
+.ms-smc-badge--bear { background: #16a34a; color: #fff; }
+.ms-smc-badge--warn { background: #d97706; color: #fff; }
+.ms-smc-badge--neu { background: #64748b; color: #fff; }
+.ms-smc-badge--choch { background: #dc2626; color: #fff; }
+.ms-smc-badge--bos { background: #16a34a; color: #fff; }
+.ms-bos .ms-smc-badge { margin-left: 0; margin-right: 4px; }
 .ms-smc-table { margin-bottom: 8px; }
 .ms-smc-empty { margin: 4px 0 8px; font-size: 12px; }
 .ms-smc-inactive {

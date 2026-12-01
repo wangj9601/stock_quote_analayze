@@ -250,5 +250,6 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
 
 ## 12. 选股范围「个股」（scope=single）
 
-- 网站选股页传 `trace_only=true`：解析为 6 位 A 股后，只返回该股在基准日 `sbbr_signal_trace` 中的记录；没有记录则列表为空，不现场重算。
-- 管理端不传 `trace_only` 时仍对该股 live 现算，并绕过做小/筑底硬筛，结果含 `size_ok`/`bottom_matched`。`entry_only` 两种路径都生效。
+- 网站选股页传 `trace_only=true`：解析为 6 位 A 股后，优先返回该股在基准日 `sbbr_signal_trace` 中的记录；没有记录则按基准日单独计算一次（不写回采集表）。
+- 个股始终至少返回一行：绕过做小/筑底硬筛，不按 `entry_only` 隐藏；无入场也展示 `size_ok`/`bottom_matched`/`entry_signal`。行情不足（如 K 线 &lt;30）时返回 `calc_ok=false` 占位行。
+- 管理端不传 `trace_only` 时对该股 live 现算，口径同上。

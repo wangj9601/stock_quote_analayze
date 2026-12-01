@@ -17,7 +17,7 @@ const AnalysisPage = {
             'js/margin_ui.js?v=20261031-margin-read',
             'js/kde_levels_tool.js?v=20261015-idxlv',
             'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20260930-smcfold',
+            'js/market_structure_tool.js?v=20261201-smcbadge',
             'js/gann_trend_tool.js?v=20260917c',
             'js/stock_trade_plan.js?v=20260929-rr',
             'js/page_scroll_fab.js',
@@ -28,7 +28,7 @@ const AnalysisPage = {
         'index-ai': [
             'js/kde_levels_tool.js?v=20261015-idxlv',
             'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20260930-smcfold',
+            'js/market_structure_tool.js?v=20261201-smcbadge',
             'js/gann_trend_tool.js?v=20260917c',
             'js/stock_trade_plan.js?v=20260929-rr',
             'js/stock_analysis_png.js',
@@ -39,7 +39,7 @@ const AnalysisPage = {
         'industry-index-ai': [
             'js/kde_levels_tool.js?v=20261116-iia',
             'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20260930-smcfold',
+            'js/market_structure_tool.js?v=20261201-smcbadge',
             'js/gann_trend_tool.js?v=20260917c',
             'js/stock_analysis_png.js',
             'js/index_analysis_pdf.js?v=20261119-flow',
@@ -50,7 +50,7 @@ const AnalysisPage = {
         'concept-index-ai': [
             'js/kde_levels_tool.js?v=20261118-cia',
             'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20260930-smcfold',
+            'js/market_structure_tool.js?v=20261201-smcbadge',
             'js/gann_trend_tool.js?v=20260917c',
             'js/stock_analysis_png.js',
             'js/index_analysis_pdf.js?v=20261119-flow',

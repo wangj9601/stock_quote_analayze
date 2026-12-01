@@ -19,7 +19,8 @@
         <a href="markets.html" class="nav-link" id="nav-quotes" data-perm="channel.quotes">行情</a>
         <a href="screening.html" class="nav-link" id="nav-screening" data-perm="channel.screening">选股</a>
         <a href="analysis.html" class="nav-link" id="nav-analyze" data-perm="channel.analyze">分析</a>
-        <a href="news.html" class="nav-link" id="nav-news" data-perm="channel.news">资讯</a>
+        <a href="trade.html" class="nav-link" id="nav-trade" data-perm="channel.trade">交易</a>
+        <a href="news.html" class="nav-link" id="nav-news" data-perm="channel.news" data-perm-hidden-by-other="1" hidden aria-hidden="true" style="display:none!important">资讯</a>
         <a href="profile.html" class="nav-link" id="nav-profile" data-perm="channel.profile">我的</a>
     </nav>
     <div class="header-actions">
@@ -76,7 +77,8 @@
     <div class="ops-more-panel" role="dialog" aria-label="更多频道">
         <div class="ops-more-handle" aria-hidden="true"></div>
         <a href="index.html" class="ops-more-item" data-nav="home" id="bn-home">首页</a>
-        <a href="news.html" class="ops-more-item" data-nav="news" id="bn-news">资讯</a>
+        <a href="trade.html" class="ops-more-item" data-nav="trade" id="bn-trade" data-perm="channel.trade">交易</a>
+        <a href="news.html" class="ops-more-item" data-nav="news" id="bn-news" data-perm="channel.news" data-perm-hidden-by-other="1" hidden aria-hidden="true" style="display:none!important">资讯</a>
         <a href="profile.html" class="ops-more-item" data-nav="profile" id="bn-profile">我的</a>
         <button type="button" class="ops-more-close" id="opsMoreClose">关闭</button>
     </div>
@@ -215,9 +217,10 @@
 }
 
 .nav-link {
-    color: var(--ops-ink-muted, #8b9aab) !important;
+    color: var(--ops-ink, #d9e2ec) !important;
     text-decoration: none !important;
     font-family: var(--font-mark, "Barlow Condensed", "Noto Sans SC", sans-serif) !important;
+    /* 各频道与「首页」同字号，不再单独放大 */
     font-size: 1.35rem !important;
     font-weight: 600 !important;
     letter-spacing: 0.08em !important;
@@ -227,14 +230,6 @@
     transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease !important;
     white-space: nowrap !important;
     background: transparent !important;
-}
-
-.nav-link#nav-watchlist,
-.nav-link#nav-quotes,
-.nav-link#nav-screening,
-.nav-link#nav-analyze {
-    font-size: 1.55rem !important;
-    color: var(--ops-ink, #d9e2ec) !important;
 }
 
 .nav-link.active {
@@ -701,12 +696,6 @@
     .nav-link {
         font-size: 1.15rem !important;
         padding: 10px 8px !important;
-    }
-    .nav-link#nav-watchlist,
-    .nav-link#nav-quotes,
-    .nav-link#nav-screening,
-    .nav-link#nav-analyze {
-        font-size: 1.28rem !important;
     }
     .ops-overlay-chip {
         min-height: 36px !important;

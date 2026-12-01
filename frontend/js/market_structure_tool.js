@@ -28,16 +28,34 @@ const MarketStructureTool = {
         return 'ms-trend--na';
     },
 
+    /**
+     * 与管理端 SMC 结构事件表一致：看涨红、看跌绿、结构位移未确认橙。
+     */
+    smcEventToneClass(ev) {
+        if (!ev) return 'ms-smc-badge--neu';
+        const key = String(ev.event_key || ev.smc_event_key || '').toLowerCase();
+        if (key === 'structure_shift_unconfirmed') return 'ms-smc-badge--warn';
+        const dir = String(ev.direction || '').toLowerCase();
+        if (dir === 'bullish' || key.includes('bullish')) return 'ms-smc-badge--bull';
+        if (dir === 'bearish' || key.includes('bearish')) return 'ms-smc-badge--bear';
+        const t = String(ev.type || ev.smc_type || '').toLowerCase();
+        if (t === 'choch') return 'ms-smc-badge--choch';
+        if (t === 'bos') return 'ms-smc-badge--bos';
+        return 'ms-smc-badge--neu';
+    },
+
     smcEventBadge(ev) {
         if (!ev) return '';
         const t = String(ev.type || '').toUpperCase();
         const key = String(ev.event_key || '');
-        const dir = ev.direction === 'bullish' ? '多' : ev.direction === 'bearish' ? '空' : '';
-        const cls =
-            ev.type === 'choch'
-                ? 'ms-smc-badge ms-smc-badge--choch'
-                : 'ms-smc-badge ms-smc-badge--bos';
-        const label = key || `${t} ${dir}`;
+        const dirZh =
+            ev.direction === 'bullish' ? '看涨' : ev.direction === 'bearish' ? '看跌' : '';
+        const cls = `ms-smc-badge ${this.smcEventToneClass(ev)}`;
+        // 与管理端「CHOCH · 看涨」标题口径一致；无方向时回退 event_key 中文
+        let label = '';
+        if (t && dirZh) label = `${t} · ${dirZh}`;
+        else if (key) label = this.smcSourceLabel(key) || key;
+        else label = t || 'SMC';
         return `<span class="${cls}">${this.esc(label)}</span>`;
     },
 
@@ -87,19 +105,29 @@ const MarketStructureTool = {
         }
         const smcType = String(bos.smc_type || '').toLowerCase();
         const smcKey = String(bos.smc_event_key || '');
+        const dirZh =
+            bos.direction === 'bullish' ? '看涨' : bos.direction === 'bearish' ? '看跌' : '';
         let title;
         let note = '';
         if (smcType === 'choch') {
-            title = `CHOCH${smcKey ? ' · ' + this.smcSourceLabel(smcKey) : ''}`;
+            title = dirZh ? `CHOCH · ${dirZh}` : `CHOCH${smcKey ? ' · ' + this.smcSourceLabel(smcKey) : ''}`;
         } else if (smcType === 'bos') {
-            title = `BOS${smcKey ? ' · ' + this.smcSourceLabel(smcKey) : ''}`;
+            title = dirZh ? `BOS · ${dirZh}` : `BOS${smcKey ? ' · ' + this.smcSourceLabel(smcKey) : ''}`;
             note = '（趋势延续破位，非 CHOCH）';
         } else {
             title = bos.label || bos.type || '轻量破位';
             note = '（轻量破位 ≠ CHOCH；完整性质转换见上方 SMC 徽章）';
         }
+        const tone = this.smcEventToneClass({
+            type: smcType,
+            event_key: smcKey,
+            direction: bos.direction,
+            smc_type: smcType,
+            smc_event_key: smcKey,
+        });
+        const titleHtml = `<span class="ms-smc-badge ${tone}">${this.esc(title)}</span>`;
         return (
-            `<div class="ms-bos"><strong>关键事件：</strong>${this.esc(title)}${this.esc(note)}` +
+            `<div class="ms-bos"><strong>关键事件：</strong>${titleHtml}${this.esc(note)}` +
             `（位 ${bos.level != null ? Number(bos.level).toFixed(2) : '--'}` +
             `${bos.level_date ? ` @ ${this.esc(bos.level_date)}` : ''}；` +
             `收盘 ${bos.close != null ? Number(bos.close).toFixed(2) : '--'}）</div>`

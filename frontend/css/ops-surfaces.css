@@ -1376,14 +1376,27 @@ body.ops-map .main-content .ssa-pa-section__hint {
     color: var(--ops-ink-muted) !important;
 }
 
+/* 暗色面仍用管理端同口径：看涨红 / 看跌绿 / 未确认橙 */
+body.ops-map .main-content .ms-smc-badge--bull,
 body.ops-map .main-content .ms-smc-badge--choch {
-    background: rgba(124, 58, 237, 0.22) !important;
-    color: #ddd6fe !important;
+    background: #dc2626 !important;
+    color: #fff !important;
 }
 
+body.ops-map .main-content .ms-smc-badge--bear,
 body.ops-map .main-content .ms-smc-badge--bos {
-    background: rgba(99, 102, 241, 0.22) !important;
-    color: #c7d2fe !important;
+    background: #16a34a !important;
+    color: #fff !important;
+}
+
+body.ops-map .main-content .ms-smc-badge--warn {
+    background: #d97706 !important;
+    color: #fff !important;
+}
+
+body.ops-map .main-content .ms-smc-badge--neu {
+    background: #64748b !important;
+    color: #fff !important;
 }
 
 body.ops-map .main-content .ms-muted,

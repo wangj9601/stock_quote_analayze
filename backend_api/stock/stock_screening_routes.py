@@ -3985,9 +3985,10 @@ async def get_sbbr_strategy(
     """做小做底（SBBR）全市场/自选/储备箱/行业·概念板块/个股选股；板型为额外过滤（可多选并集），不改变做小市值口径。
 
     trace_only=true 时全市场/自选/板块/储备箱只读每日采集写入的 sbbr_signal_trace，不调用策略现算。
-    scope=single 且该股在基准日没有任何已采集记录时，允许按该基准日单独计算一次
-    （不扫全表最新交易日，不写回采集表）；已有记录但被「仅入场」滤掉时不再重算。
-    未传 trace_only 时仍可现算（管理端）；scope=single 现算会绕过做小宇宙与筑底硬筛，仍尊重 entry_only。
+    scope=single 且该股在基准日没有任何已采集记录时，按该基准日单独计算一次
+    （不扫全表最新交易日，不写回采集表）；个股始终至少返回一行明细，不按 entry_only 隐藏，
+    行情不足时返回 calc_ok=false 占位行。
+    未传 trace_only 时仍可现算（管理端）；scope=single 现算同样绕过做小/筑底硬筛并始终出明细。
     管理员查询自选股或储备箱时传 watchlist_user_id，指定网站用户。
     """
     try:
@@ -4255,9 +4256,8 @@ async def get_sbbr_strategy(
             require_size=eff_require_size,
             effective_max=effective_max,
         )
+        # 个股：不按「仅入场」隐藏行，始终展示该股明细（入场与否看 entry_signal 列）
         rows = pooled
-        if scope_raw == "single" and entry_only:
-            rows = [r for r in pooled if r.get("entry_signal")][:effective_max]
         if scope_raw == "single" and stock_codes and not pooled:
             once_rows, once_msg = await _sbbr_calc_single_once(
                 db,
@@ -4321,10 +4321,12 @@ async def get_sbbr_strategy(
             codes=codes_arg,
             date=trade_date,
             config=cfg,
-            require_entry=entry_only,
+            # 个股始终出明细行，不因无入场信号而丢弃
+            require_entry=False if scope_raw == "single" else entry_only,
             require_size=eff_require_size,
             require_bottom=eff_require_bottom,
             max_results=effective_max,
+            always_return=scope_raw == "single",
         )
 
     rows = await loop.run_in_executor(None, _run)
@@ -4340,11 +4342,12 @@ async def get_sbbr_strategy(
     live_msg: Optional[str] = None
     if scope_raw == "single":
         if not rows:
-            live_msg = (
-                "该股行情不足或无法计算策略明细"
-                + ("（已勾选仅入场且无入场信号）" if entry_only else "")
-            )
-        elif rows and not rows[0].get("size_ok"):
+            live_msg = "该股行情不足或无法计算策略明细"
+        elif rows[0].get("calc_ok") is False:
+            live_msg = "该股行情不足或无法完整计算，仍展示占位明细"
+        elif entry_only and not rows[0].get("entry_signal"):
+            live_msg = "该股无入场信号，仍展示策略明细"
+        elif not rows[0].get("size_ok"):
             live_msg = "该股未通过做小过滤，仍展示策略明细（可展开「明细」查看市值/流通股）"
     return JSONResponse(
         {
@@ -4458,10 +4461,13 @@ def _sbbr_single_live_once_message(rows: List[Dict[str, Any]], *, entry_only: bo
     """个股无采集记录、补算一次后的说明。结果不写回 sbbr_signal_trace。"""
     base = "该股在该基准日没有已采集信号，已单独计算一次（未写入每日采集）"
     if not rows:
-        if entry_only:
-            return base + "，无入场信号"
         return base + "，行情不足或无法计算"
-    if rows and not rows[0].get("size_ok"):
+    row0 = rows[0] or {}
+    if row0.get("calc_ok") is False:
+        return base + "，行情不足或无法完整计算，仍展示占位明细"
+    if entry_only and not row0.get("entry_signal"):
+        return base + "，无入场信号，仍展示策略明细"
+    if not row0.get("size_ok"):
         return base + "。该股未通过做小过滤，仍展示策略明细"
     return base
 
@@ -4476,8 +4482,14 @@ async def _sbbr_calc_single_once(
     entry_only: bool,
     effective_max: int,
 ) -> tuple:
-    """只算给定代码，基准日用采集对齐结果，避免全表 MAX(date)。"""
-    from backend_core.strategies.sbbr.strategy_engine import SBBRStrategyEngine
+    """只算给定代码，基准日用采集对齐结果，避免全表 MAX(date)。
+
+    个股始终返回明细行：忽略仅入场过滤；算不全时返回占位行。
+    """
+    from backend_core.strategies.sbbr.strategy_engine import (
+        SBBRStrategyEngine,
+        build_sbbr_insufficient_row,
+    )
 
     if engine is None:
         engine = SBBRStrategyEngine(db_session=db, config=cfg)
@@ -4490,13 +4502,29 @@ async def _sbbr_calc_single_once(
             date=trade_date,
             resolved_asof=trade_date,
             config=cfg,
-            require_entry=entry_only,
+            require_entry=False,
             require_size=False,
             require_bottom=False,
             max_results=effective_max,
+            always_return=True,
         )
 
     rows = await loop.run_in_executor(None, _run)
+    if not rows and codes_arg:
+        name = ""
+        try:
+            info = engine.loader.load_share_map(codes_arg, as_of_date=trade_date) or {}
+            name = str((info.get(codes_arg[0]) or {}).get("name") or "")
+        except Exception:
+            name = ""
+        rows = [
+            build_sbbr_insufficient_row(
+                codes_arg[0],
+                name=name,
+                trade_date=trade_date,
+                reason="insufficient_bars",
+            )
+        ]
     return rows, _sbbr_single_live_once_message(rows, entry_only=entry_only)
 
 

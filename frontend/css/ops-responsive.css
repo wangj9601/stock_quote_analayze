@@ -21,18 +21,11 @@
     }
 
     body.ops-map .nav-link {
-        font-size: 1.2rem !important;
+        font-size: 1.15rem !important;
         padding: 10px 12px !important;
         min-height: var(--ops-touch-min);
         display: inline-flex !important;
         align-items: center !important;
-    }
-
-    body.ops-map .nav-link#nav-watchlist,
-    body.ops-map .nav-link#nav-quotes,
-    body.ops-map .nav-link#nav-screening,
-    body.ops-map .nav-link#nav-analyze {
-        font-size: 1.35rem !important;
     }
 
     body.ops-map .ops-overlay-bar {

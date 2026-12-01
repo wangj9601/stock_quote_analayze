@@ -1,5 +1,10 @@
 """SBBR API 结构冒烟：配置默认值与路由模块可导入。"""
 
+import asyncio
+
+import pytest
+
+
 def test_default_config_shape():
     from backend_core.strategies.sbbr.config import get_default_sbbr_config
 
@@ -133,6 +138,7 @@ def test_sbbr_strategy_scope_doc_mentions_single():
     assert "trace_only" in doc
     assert "不调用策略现算" in doc
     assert "单独计算一次" in doc
+    assert "占位" in doc or "始终" in doc
 
 
 def test_sbbr_resolve_trace_asof_dates_uses_trace_max(monkeypatch):
@@ -214,15 +220,98 @@ def test_sbbr_single_live_once_message():
     assert "未写入" in empty
     assert "行情不足" in empty
 
-    no_entry = routes._sbbr_single_live_once_message([], entry_only=True)
+    no_entry = routes._sbbr_single_live_once_message(
+        [{"code": "000661", "entry_signal": False, "calc_ok": True, "size_ok": True}],
+        entry_only=True,
+    )
     assert "无入场信号" in no_entry
+    assert "仍展示" in no_entry
+
+    short = routes._sbbr_single_live_once_message(
+        [{"code": "001244", "calc_ok": False, "calc_reason": "insufficient_bars"}],
+        entry_only=False,
+    )
+    assert "行情不足" in short
+    assert "仍展示" in short
 
     sized = routes._sbbr_single_live_once_message(
-        [{"code": "000661", "size_ok": False}], entry_only=False
+        [{"code": "000661", "size_ok": False, "calc_ok": True}], entry_only=False
     )
     assert "未通过做小过滤" in sized
     assert routes._sbbr_source_label("live_once") == "单独计算"
     assert routes._sbbr_source_label("trace") == "预计算"
+
+
+def test_sbbr_screen_single_returns_row_when_bars_insufficient():
+    """个股 K 线不足时仍返回占位行，而不是空列表。"""
+    from backend_core.strategies.sbbr.config import get_default_sbbr_config
+    from backend_core.strategies.sbbr.strategy_engine import SBBRStrategyEngine
+
+    eng = SBBRStrategyEngine(config=get_default_sbbr_config())
+    eng.loader.resolve_effective_trade_date = lambda d=None: "2026-11-30"  # type: ignore
+    eng.loader.load_market_returns = lambda end_date=None: []  # type: ignore
+    eng.loader.load_share_map = lambda codes, as_of_date=None: {  # type: ignore
+        "001244": {"name": "南京商旅", "total_shares": 1e8, "free_float_shares": 5e7}
+    }
+    short_bars = [
+        {"date": f"2026-11-{i:02d}", "open": 10, "high": 11, "low": 9, "close": 10, "volume": 1e5}
+        for i in range(1, 11)
+    ]
+    eng.loader.load_bars_batch = lambda codes, **kwargs: {"001244": short_bars}  # type: ignore
+
+    empty = eng.screen(
+        codes=["001244"],
+        resolved_asof="2026-11-30",
+        require_size=False,
+        require_bottom=False,
+        require_entry=True,
+    )
+    assert empty == []
+
+    rows = eng.screen(
+        codes=["001244"],
+        resolved_asof="2026-11-30",
+        require_size=False,
+        require_bottom=False,
+        require_entry=False,
+        always_return=True,
+    )
+    assert len(rows) == 1
+    assert rows[0]["code"] == "001244"
+    assert rows[0]["name"] == "南京商旅"
+    assert rows[0].get("calc_ok") is False
+    assert rows[0].get("entry_signal") is False
+    assert "insufficient" in str(rows[0].get("calc_reason") or "")
+
+
+def test_sbbr_calc_single_once_ignores_entry_only_and_always_returns():
+    """个股补算忽略仅入场过滤；算不出完整策略时仍有一行。"""
+    from backend_api.stock import stock_screening_routes as routes
+    from backend_core.strategies.sbbr.config import get_default_sbbr_config
+    from backend_core.strategies.sbbr.strategy_engine import SBBRStrategyEngine
+
+    eng = SBBRStrategyEngine(config=get_default_sbbr_config())
+    eng.loader.load_market_returns = lambda end_date=None: []  # type: ignore
+    eng.loader.load_share_map = lambda codes, as_of_date=None: {  # type: ignore
+        "001244": {"name": "南京商旅"}
+    }
+    eng.loader.load_bars_batch = lambda codes, **kwargs: {"001244": []}  # type: ignore
+
+    rows, msg = asyncio.get_event_loop().run_until_complete(
+        routes._sbbr_calc_single_once(
+            db=None,
+            engine=eng,
+            cfg=get_default_sbbr_config(),
+            codes=["001244"],
+            trade_date="2026-11-30",
+            entry_only=True,
+            effective_max=10,
+        )
+    )
+    assert len(rows) == 1
+    assert rows[0]["code"] == "001244"
+    assert rows[0].get("calc_ok") is False
+    assert "仍展示" in msg or "行情不足" in msg
 
 
 def test_screen_resolved_asof_skips_global_date_scan():

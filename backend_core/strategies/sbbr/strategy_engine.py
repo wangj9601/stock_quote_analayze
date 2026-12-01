@@ -73,6 +73,64 @@ def _bars_for_strategy(bars: List[Dict[str, Any]], history_bars: int) -> List[Di
     return bars[-n:]
 
 
+def build_sbbr_insufficient_row(
+    code: str,
+    *,
+    name: str = "",
+    trade_date: Optional[str] = None,
+    bar_count: int = 0,
+    close: Optional[float] = None,
+    reason: str = "insufficient_bars",
+) -> Dict[str, Any]:
+    """个股模式占位行：行情不足或无法完整计算时仍返回可展示字段。"""
+    code_n = _norm_code(code)
+    date_s = (str(trade_date)[:10] if trade_date else None) or None
+    detail = {
+        "calc_ok": False,
+        "calc_reason": reason,
+        "bar_count": int(bar_count or 0),
+        "asof_date": date_s,
+    }
+    return {
+        "code": code_n,
+        "symbol": code_n,
+        "name": name or "",
+        "date": date_s,
+        "market_type": "CN",
+        "close": close,
+        "total_mv": None,
+        "circ_mv": None,
+        "circ_shares_yi": None,
+        "size_ok": False,
+        "size_reason": reason,
+        "bottom_mode": None,
+        "bottom_matched": False,
+        "entry_signal": False,
+        "entry_low": None,
+        "defense_low": None,
+        "defense_high": None,
+        "defense_buffer_pct": None,
+        "ma20": None,
+        "volume_ratio": None,
+        "box_support": None,
+        "box_resistance": None,
+        "window_high": None,
+        "window_low": None,
+        "box_frozen": None,
+        "box_lock_date": None,
+        "nearest_support": None,
+        "nearest_resistance": None,
+        "kde_ok": False,
+        "kde_reason": reason,
+        "kde_lookback_used": None,
+        "position_advice": {},
+        "exit_flags": {},
+        "calc_ok": False,
+        "calc_reason": reason,
+        "detail": detail,
+    }
+
+
 class SBBRStrategyEngine:
     def __init__(self, db_session=None, config: Optional[Dict] = None):
         self.loader = SBBRDataLoader(db_session)
@@ -212,6 +270,8 @@ class SBBRStrategyEngine:
             "kde_lookback_used": structure.get("kde_lookback_used"),
             "position_advice": pos,
             "exit_flags": {},
+            "calc_ok": True,
+            "calc_reason": None,
             "detail": detail,
         }
 
@@ -429,6 +489,7 @@ class SBBRStrategyEngine:
         require_size: bool = True,
         require_bottom: bool = False,
         max_results: Optional[int] = None,
+        always_return: bool = False,
     ) -> List[Dict[str, Any]]:
         cfg = config or self.config
         scan_cfg = cfg.get("scan") or {}
@@ -485,13 +546,20 @@ class SBBRStrategyEngine:
             for code in batch:
                 done += 1
                 try:
-                    info = universe_infos.get(_norm_code(code))
+                    info = universe_infos.get(_norm_code(code)) or {}
                     bars = None
+                    bar_count = 0
+                    close_hint = None
                     if bars_by is not None:
                         code_n = _norm_code(code)
                         bars = bars_by.get(code_n)
                         if bars is None:
                             bars = []
+                    if bars is not None:
+                        bars_asof = SBBRDataLoader.truncate_bars_asof(list(bars), trade_date)
+                        bar_count = len(bars_asof)
+                        if bars_asof:
+                            close_hint = bars_asof[-1].get("close")
                     row = self.evaluate_code(
                         code,
                         date=trade_date,
@@ -501,6 +569,17 @@ class SBBRStrategyEngine:
                         bars=bars,
                     )
                     if not row:
+                        if always_return:
+                            results.append(
+                                build_sbbr_insufficient_row(
+                                    code,
+                                    name=str(info.get("name") or ""),
+                                    trade_date=trade_date,
+                                    bar_count=bar_count,
+                                    close=close_hint,
+                                    reason="insufficient_bars",
+                                )
+                            )
                         continue
                     if require_size and not row.get("size_ok"):
                         continue
@@ -511,6 +590,16 @@ class SBBRStrategyEngine:
                     results.append(row)
                 except Exception as e:
                     logger.debug("SBBR evaluate %s failed: %s", code, e)
+                    if always_return:
+                        info = universe_infos.get(_norm_code(code)) or {}
+                        results.append(
+                            build_sbbr_insufficient_row(
+                                code,
+                                name=str(info.get("name") or ""),
+                                trade_date=trade_date,
+                                reason="evaluate_failed",
+                            )
+                        )
                     continue
                 finally:
                     maybe_log_precompute_progress(
