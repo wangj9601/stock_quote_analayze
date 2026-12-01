@@ -97,7 +97,10 @@ export interface SmcRecomputePayload {
   end_date?: string
   stock_codes?: string[]
   market_type?: string
+  market_types?: string[]
   period?: string
+  /** 为 true 时忽略日期，按代码对应的全部历史日线逐日补算 */
+  full_history?: boolean
 }
 
 function buildSearchParams(params: SmcEventQueryParams): URLSearchParams {

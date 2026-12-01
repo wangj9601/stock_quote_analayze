@@ -56,6 +56,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_LOOKBACK_BARS = DEFAULT_MAX_BARS  # 180
 LOOKBACK_CALENDAR_BUFFER_DAYS = 300
 MIN_REQUIRED_BARS = DEFAULT_FRACTAL + DEFAULT_FRACTAL + 5  # 9
+# 管理端「全部历史」补算：必须指定代码，避免一次把全市场多年日线拉进内存。
+FULL_HISTORY_MAX_CODES = 10
 
 # 指数 / 板块：与个股共用事件表，但行情源与复权口径不同（见扩展设计文档）
 INDEX_BOARD_MARKET_TYPES = frozenset({"CN_IDX", "CN_IND", "CN_CON"})
@@ -211,6 +213,36 @@ def _resolve_latest_trade_date(db: Session, market_type: str = "CN") -> Optional
     date_col = src["date_col"]
     val = db.execute(text(f"SELECT MAX({date_col}) FROM {table}")).scalar()
     return _norm_date_str(val) if val is not None else None
+
+
+def resolve_quote_history_span(
+    db: Session,
+    *,
+    market_type: str,
+    stock_codes: Sequence[str],
+) -> Optional[Tuple[str, str, int]]:
+    """解析指定代码在对应行情表中的全部有效日线跨度。
+
+    返回 ``(最早交易日, 最晚交易日, 有行情的代码数)``；这些代码都没有有效 OHLC 时返回 None。
+    个股走 ``historical_quotes.code/date``，指数走 ``index_historical_quotes.ts_code/trade_date``。
+    """
+    mkt = _normalize_market_type(market_type)
+    codes = _explicit_codes(stock_codes)
+    if not codes:
+        return None
+    src = _quote_source_for_market(mkt)
+    stmt = text(
+        f"""
+        SELECT MIN({src["date_col"]}), MAX({src["date_col"]}), COUNT(DISTINCT {src["code_col"]})
+        FROM {src["table"]}
+        WHERE {src["code_col"]} IN :codes
+          AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+        """
+    ).bindparams(bindparam("codes", expanding=True))
+    row = db.execute(stmt, {"codes": codes}).fetchone()
+    if not row or row[0] is None or row[1] is None:
+        return None
+    return _norm_date_str(row[0]), _norm_date_str(row[1]), int(row[2] or 0)
 
 
 def _load_trading_dates_in_range(
@@ -1014,3 +1046,83 @@ def compute_smc_events_for_range(
         "elapsed_sec": elapsed,
         "workers": w,
     }
+
+
+def compute_smc_events_for_full_history(
+    db: Session,
+    *,
+    market_type: str = "CN",
+    period: str = "daily",
+    stock_codes: Optional[Sequence[str]] = None,
+    workers: Optional[int] = None,
+    persist: bool = True,
+) -> Dict[str, Any]:
+    """按指定个股或指数的全部历史日线逐日点时补算。
+
+    计算基础是该代码在对应行情表中的全部有效日线（首根到最新一根），
+    不要求调用方再给日期区间。每个交易日仍只使用截至当日可见的最近
+    ``DEFAULT_LOOKBACK_BARS`` 根，与每日采集、个股分析页口径一致。
+    必须显式给出代码，且单次不超过 ``FULL_HISTORY_MAX_CODES``。
+    """
+    mkt = _normalize_market_type(market_type)
+    prd = str(period or "daily").strip().lower()
+    codes = _explicit_codes(stock_codes)
+    if not codes:
+        return {
+            "ok": False,
+            "error": "全部历史补算需要指定个股或指数代码",
+            "basis": "full_history",
+            "market_type": mkt,
+            "period": prd,
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+        }
+    if len(codes) > FULL_HISTORY_MAX_CODES:
+        return {
+            "ok": False,
+            "error": f"全部历史补算单次最多 {FULL_HISTORY_MAX_CODES} 个代码",
+            "basis": "full_history",
+            "market_type": mkt,
+            "period": prd,
+            "stock_codes": codes,
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+        }
+
+    span = resolve_quote_history_span(db, market_type=mkt, stock_codes=codes)
+    if span is None:
+        return {
+            "ok": False,
+            "error": f"{mkt} 下这些代码没有可用日线",
+            "basis": "full_history",
+            "market_type": mkt,
+            "period": prd,
+            "stock_codes": codes,
+            "screened": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "deleted_stale": 0,
+        }
+
+    history_start, history_end, codes_with_bars = span
+    out = compute_smc_events_for_range(
+        db,
+        start_date=history_start,
+        end_date=history_end,
+        market_type=mkt,
+        period=prd,
+        stock_codes=codes,
+        workers=workers,
+        persist=persist,
+    )
+    out["basis"] = "full_history"
+    out["history_start"] = history_start
+    out["history_end"] = history_end
+    out["codes_with_bars"] = codes_with_bars
+    out["stock_codes"] = codes
+    out["lookback_bars"] = DEFAULT_LOOKBACK_BARS
+    return out

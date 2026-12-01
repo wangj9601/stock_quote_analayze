@@ -18,7 +18,9 @@ from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_api.models import Admin
 from backend_core.analysis.smc_events.batch_engine import (
+    FULL_HISTORY_MAX_CODES,
     compute_smc_events_for_date,
+    compute_smc_events_for_full_history,
     compute_smc_events_for_range,
 )
 from backend_core.analysis.smc_events.context_tags import build_stock_smc_context
@@ -61,6 +63,10 @@ class SmcRecomputeRequest(BaseModel):
         None, description="多类型重算；优先于 market_type；默认 ['CN']"
     )
     period: str = Field("daily", description="daily")
+    full_history: bool = Field(
+        False,
+        description="为 true 时忽略日期，以指定个股或指数的全部历史日线为计算基础",
+    )
 
 
 def _parse_event_keys(raw: Optional[str]) -> Optional[List[str]]:
@@ -309,8 +315,26 @@ def recompute_smc_events(
             raise HTTPException(400, f"不支持的 market_type: {mkt}")
 
     workers = _api_recompute_workers()
+    full_history = bool(body.full_history)
+
+    if full_history:
+        if not codes:
+            raise HTTPException(400, "全部历史补算需要指定个股或指数代码")
+        if len(codes) > FULL_HISTORY_MAX_CODES:
+            raise HTTPException(
+                400, f"全部历史补算单次最多 {FULL_HISTORY_MAX_CODES} 个代码"
+            )
 
     def _run_one(mkt: str) -> Dict[str, Any]:
+        if full_history:
+            return compute_smc_events_for_full_history(
+                db,
+                market_type=mkt,
+                period=prd,
+                stock_codes=codes,
+                workers=workers,
+                persist=True,
+            )
         if s and e:
             return compute_smc_events_for_range(
                 db,
@@ -360,18 +384,41 @@ def recompute_smc_events(
             "deleted_stale": 0,
             "results_by_market": by_mkt,
         }
+        if full_history:
+            merged["basis"] = "full_history"
+        failures: List[str] = []
         for mkt in market_types:
             one = _run_one(mkt)
             by_mkt[mkt] = one
             if not one.get("ok"):
-                merged["ok"] = False
-                merged["error"] = one.get("error") or f"{mkt} 重算失败"
-            for k in ("screened", "hit_count", "saved", "deleted_stale"):
-                try:
-                    merged[k] = int(merged.get(k) or 0) + int(one.get(k) or 0)
-                except (TypeError, ValueError):
-                    pass
-        if not merged.get("ok"):
+                failures.append(str(one.get("error") or f"{mkt} 重算失败"))
+                # 全部历史多类型时，某个类型没有这些代码的行情不算整单失败
+                if not full_history:
+                    merged["ok"] = False
+                    merged["error"] = failures[-1]
+            else:
+                for k in ("screened", "hit_count", "saved", "deleted_stale"):
+                    try:
+                        merged[k] = int(merged.get(k) or 0) + int(one.get(k) or 0)
+                    except (TypeError, ValueError):
+                        pass
+                if one.get("history_start"):
+                    prev = merged.get("history_start")
+                    merged["history_start"] = (
+                        one["history_start"] if not prev else min(prev, one["history_start"])
+                    )
+                if one.get("history_end"):
+                    prev_e = merged.get("history_end")
+                    merged["history_end"] = (
+                        one["history_end"] if not prev_e else max(prev_e, one["history_end"])
+                    )
+        if full_history:
+            succeeded = [m for m, one in by_mkt.items() if one.get("ok")]
+            if not succeeded:
+                raise HTTPException(400, failures[0] if failures else "SMC 重算失败")
+            if failures:
+                merged["skipped_markets"] = failures
+        elif not merged.get("ok"):
             raise HTTPException(400, merged.get("error") or "SMC 重算失败")
         return {"success": True, "data": merged}
     except HTTPException:

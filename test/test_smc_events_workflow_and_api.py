@@ -222,5 +222,26 @@ def test_smc_events_admin_routes_end_to_end():
         assert r_csv.status_code == 200
         assert "600519" in r_csv.text
         assert "000002" not in r_csv.text
+
+        r_need_code = client.post("/api/admin/smc-events/recompute", json={"full_history": True})
+        assert r_need_code.status_code == 400
+        assert "代码" in r_need_code.json()["detail"]
+
+        r_too_many = client.post(
+            "/api/admin/smc-events/recompute",
+            json={
+                "full_history": True,
+                "market_types": ["CN"],
+                "stock_codes": [f"{i:06d}" for i in range(11)],
+            },
+        )
+        assert r_too_many.status_code == 400
+
+        r_missing = client.post(
+            "/api/admin/smc-events/recompute",
+            json={"full_history": True, "market_type": "CN", "stock_codes": ["600519"]},
+        )
+        assert r_missing.status_code == 400
+        assert "没有可用日线" in r_missing.json()["detail"]
     finally:
         db.close()

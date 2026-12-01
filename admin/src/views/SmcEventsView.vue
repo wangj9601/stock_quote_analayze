@@ -265,8 +265,16 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="76" fixed="right">
+        <el-table-column label="操作" width="118" fixed="right">
           <template #default="{ row }">
+            <el-button
+              link
+              type="warning"
+              size="small"
+              :loading="backfillKey === rowBackfillKey(row)"
+              :disabled="recomputing && backfillKey !== rowBackfillKey(row)"
+              @click.stop="backfillRow(row)"
+            >补算</el-button>
             <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
           </template>
         </el-table-column>
@@ -388,12 +396,13 @@
     </el-drawer>
 
     <!-- 手动补算 / 重跑对话框 -->
-    <el-dialog v-model="recomputeVisible" title="手动补算 / 重跑 SMC 结构事件" width="480px">
+    <el-dialog v-model="recomputeVisible" title="手动补算 / 重跑 SMC 结构事件" width="520px">
       <el-form label-width="95px" size="small">
         <el-form-item label="重算模式">
           <el-radio-group v-model="recomputeForm.mode">
+            <el-radio value="full">全部历史</el-radio>
             <el-radio value="single">单交易日</el-radio>
-            <el-radio value="range">历史区间（内存切片）</el-radio>
+            <el-radio value="range">指定区间</el-radio>
           </el-radio-group>
         </el-form-item>
 
@@ -408,7 +417,7 @@
           />
         </el-form-item>
 
-        <el-form-item v-else label="日期区间" required>
+        <el-form-item v-else-if="recomputeForm.mode === 'range'" label="日期区间" required>
           <el-date-picker
             v-model="recomputeForm.range"
             type="daterange"
@@ -429,17 +438,24 @@
           </el-checkbox-group>
         </el-form-item>
 
-        <el-form-item label="代码">
+        <el-form-item label="代码" :required="recomputeForm.mode === 'full'">
           <el-input
             v-model="recomputeForm.stock_codes_text"
             type="textarea"
             :rows="2"
-            placeholder="可选；个股代码 / 指数 ts_code / 板块 board_code；留空=该类型全量；多只用逗号或换行分隔"
+            :placeholder="recomputeForm.mode === 'full'
+              ? '必填。个股代码或指数 ts_code，如 600519、000001.SH；最多 10 个'
+              : '可选；个股代码 / 指数 ts_code / 板块 board_code；留空=该类型全量；多只用逗号或换行分隔'"
           />
         </el-form-item>
       </el-form>
       <p class="dialog-hint">
-        个股全市场单日约 30～90 秒；指数/板块更快。重跑会幂等覆盖该日命中记录并清理未再命中的旧记录。
+        <template v-if="recomputeForm.mode === 'full'">
+          缺省以所填个股或指数在库内的全部日线为计算基础，从首根 K 线逐日补到最新交易日。每个交易日仍只用截至当日可见的最近 180 根，与每日采集口径一致。单次最多 10 个代码，不会扫描全市场。
+        </template>
+        <template v-else>
+          个股全市场单日约 30～90 秒；指数/板块更快。重跑会幂等覆盖命中记录并清理未再命中的旧记录。
+        </template>
       </p>
       <template #footer>
         <el-button @click="recomputeVisible = false">取消</el-button>
@@ -451,7 +467,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElLoading, ElMessage } from 'element-plus'
+import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import {
   smcEventsService,
   type SmcEventDateStat,
@@ -523,12 +539,13 @@ const detailItem = ref<SmcEventItem | null>(null)
 
 const recomputeVisible = ref(false)
 const recomputeForm = reactive({
-  mode: 'single' as 'single' | 'range',
+  mode: 'full' as 'full' | 'single' | 'range',
   trade_date: '',
   range: null as [string, string] | null,
   stock_codes_text: '',
   market_types: ['CN'] as string[],
 })
+const backfillKey = ref('')
 
 const effectiveDateLabel = computed(() => {
   if (!effectiveStart.value && !effectiveEnd.value) return ''
@@ -670,21 +687,82 @@ async function openDetail(row: SmcEventItem) {
   }
 }
 
-function openRecomputeDialog() {
-  recomputeForm.mode = 'single'
-  recomputeForm.trade_date = filters.trade_date || ''
-  recomputeForm.range = null
-  recomputeForm.stock_codes_text = ''
-  recomputeForm.market_types = [filters.market_type || 'CN']
-  recomputeVisible.value = true
-}
-
-async function submitRecompute() {
-  const codes = recomputeForm.stock_codes_text
+function parseCodeText(raw: string): string[] {
+  return raw
     .replace(/，/g, ',')
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean)
+}
+
+function rowBackfillKey(row: SmcEventItem): string {
+  return `${row.market_type || filters.market_type || 'CN'}|${row.code}`
+}
+
+function openRecomputeDialog() {
+  recomputeForm.mode = 'full'
+  recomputeForm.trade_date = filters.trade_date || ''
+  recomputeForm.range = null
+  recomputeForm.stock_codes_text = filters.code_or_name.trim()
+  recomputeForm.market_types = [filters.market_type || 'CN']
+  recomputeVisible.value = true
+}
+
+function formatRecomputeSuccess(d: Record<string, any>): string {
+  const span =
+    d.history_start && d.history_end ? `${d.history_start} ~ ${d.history_end}，` : ''
+  const skipped = Array.isArray(d.skipped_markets) && d.skipped_markets.length
+    ? `；部分类型跳过：${d.skipped_markets.join('；')}`
+    : ''
+  return `补算完成：${span}扫描 ${d.screened ?? 0}，命中 ${d.hit_count ?? 0}，写入 ${d.saved ?? 0}${skipped}`
+}
+
+async function runRecompute(payload: Record<string, any>, loadingText: string) {
+  recomputing.value = true
+  const loadingIns = ElLoading.service({
+    lock: true,
+    text: loadingText,
+    background: 'rgba(0, 0, 0, 0.2)',
+  })
+  ElMessage.info('已提交补算请求，正在执行，请稍候...')
+  try {
+    const res = await smcEventsService.recompute(payload)
+    const d = res?.data || {}
+    ElMessage.success(formatRecomputeSuccess(d))
+    recomputeVisible.value = false
+    if (payload.full_history && d.history_start && d.history_end && (payload.stock_codes || []).length === 1) {
+      dateMode.value = 'range'
+      dateRange.value = [d.history_start, d.history_end]
+      filters.code_or_name = payload.stock_codes[0]
+      filters.trade_date = ''
+    } else if (!payload.full_history && !payload.start_date && d.trade_date) {
+      dateMode.value = 'single'
+      filters.trade_date = d.trade_date
+    }
+    const types: string[] = payload.market_types || []
+    if (types.length === 1) {
+      filters.market_type = types[0]
+    }
+    await refreshAll()
+    return d
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    const msg = typeof detail === 'string' ? detail : e?.message || '补算失败'
+    if (String(msg).toLowerCase().includes('timeout') || e?.response?.status === 504) {
+      ElMessage.error('补算超时（网关或请求超时）。请减少代码数量，或改用指定区间分批补算。')
+    } else {
+      ElMessage.error(msg)
+    }
+    return null
+  } finally {
+    loadingIns.close()
+    recomputing.value = false
+    backfillKey.value = ''
+  }
+}
+
+async function submitRecompute() {
+  const codes = parseCodeText(recomputeForm.stock_codes_text)
 
   if (!recomputeForm.market_types.length) {
     ElMessage.warning('请至少选择一种标的类型')
@@ -697,7 +775,19 @@ async function submitRecompute() {
   }
   if (codes.length) payload.stock_codes = codes
 
-  if (recomputeForm.mode === 'single') {
+  let loadingText = 'SMC 手动重算执行中（全市场可能需要 30~90 秒）...'
+  if (recomputeForm.mode === 'full') {
+    if (!codes.length) {
+      ElMessage.warning('全部历史补算需要填写个股或指数代码')
+      return
+    }
+    if (codes.length > 10) {
+      ElMessage.warning('全部历史补算单次最多 10 个代码')
+      return
+    }
+    payload.full_history = true
+    loadingText = '正在按全部历史日线补算，请稍候...'
+  } else if (recomputeForm.mode === 'single') {
     if (recomputeForm.trade_date) payload.trade_date = recomputeForm.trade_date
   } else {
     if (!recomputeForm.range || recomputeForm.range.length !== 2) {
@@ -706,42 +796,35 @@ async function submitRecompute() {
     }
     payload.start_date = recomputeForm.range[0]
     payload.end_date = recomputeForm.range[1]
+    loadingText = 'SMC 区间补算执行中，请稍候...'
   }
 
-  recomputing.value = true
-  const loadingIns = ElLoading.service({
-    lock: true,
-    text: 'SMC 手动重算执行中（全市场可能需要 30~90 秒）...',
-    background: 'rgba(0, 0, 0, 0.2)',
-  })
-  ElMessage.info('已提交重算请求，正在执行，请稍候...')
+  await runRecompute(payload, loadingText)
+}
+
+async function backfillRow(row: SmcEventItem) {
+  if (recomputing.value) return
+  const mkt = row.market_type || filters.market_type || 'CN'
+  const label = `${row.code}${row.name ? ' ' + row.name : ''}`
   try {
-    const res = await smcEventsService.recompute(payload)
-    const d = res?.data || {}
-    ElMessage.success(
-      `补算完成：扫描 ${d.screened ?? 0}，命中 ${d.hit_count ?? 0}，写入 ${d.saved ?? 0}`
+    await ElMessageBox.confirm(
+      `将以 ${label} 的全部历史日线为计算基础，从首根 K 线逐日补算到最新交易日，并覆盖该标的已入库的 SMC 事件。`,
+      '补算确认',
+      { type: 'warning', confirmButtonText: '开始补算', cancelButtonText: '取消' }
     )
-    recomputeVisible.value = false
-    if (recomputeForm.mode === 'single' && d.trade_date) {
-      dateMode.value = 'single'
-      filters.trade_date = d.trade_date
-    }
-    if (recomputeForm.market_types.length === 1) {
-      filters.market_type = recomputeForm.market_types[0]
-    }
-    await refreshAll()
-  } catch (e: any) {
-    const detail = e?.response?.data?.detail
-    const msg = typeof detail === 'string' ? detail : e?.message || '补算失败'
-    if (String(msg).toLowerCase().includes('timeout') || e?.response?.status === 504) {
-      ElMessage.error('重算超时（网关或请求超时）。请缩小日期范围或按股票代码分批重算。')
-    } else {
-      ElMessage.error(msg)
-    }
-  } finally {
-    loadingIns.close()
-    recomputing.value = false
+  } catch {
+    return
   }
+  backfillKey.value = rowBackfillKey(row)
+  await runRecompute(
+    {
+      full_history: true,
+      market_types: [mkt],
+      stock_codes: [row.code],
+      period: 'daily',
+    },
+    `正在补算 ${label} 的全部历史，请稍候...`
+  )
 }
 
 async function handleExportCsv() {

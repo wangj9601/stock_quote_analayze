@@ -22,10 +22,13 @@ from backend_core.analysis.smc_engine import (
     trend_to_structure_bias,
 )
 from backend_core.analysis.smc_events.batch_engine import (
+    FULL_HISTORY_MAX_CODES,
     apply_local_qfq_point_in_time,
     compute_smc_events_for_date,
+    compute_smc_events_for_full_history,
     compute_smc_events_for_range,
     evaluate_single_stock_smc_event,
+    resolve_quote_history_span,
 )
 from backend_core.analysis.smc_events.storage import (
     delete_stale_smc_events,
@@ -422,5 +425,118 @@ def test_batch_date_range_and_stale_cleanup_in_sqlite(monkeypatch):
         assert res_batched["saved"] == 2
         assert res_batched["deleted_stale"] == 0
         assert query_smc_events(db, trade_date=last_date)["total"] == 2
+    finally:
+        db.close()
+
+
+def test_full_history_uses_symbol_quote_span_not_other_codes():
+    """全部历史补算只覆盖指定代码自身的首尾日线，不扫同表其它股票。"""
+    db = _make_sqlite_session()
+    try:
+        target = _make_breakout_bars(date(2026, 1, 5), 80, break_on_last=True, direction="bullish")
+        other = _make_breakout_bars(date(2025, 6, 2), 40, break_on_last=True, direction="bearish")
+        for code, nm, seq in (
+            ("600519", "贵州茅台", target),
+            ("000001", "其它股票", other),
+        ):
+            for b in seq:
+                db.execute(
+                    text(
+                        """
+                        INSERT INTO historical_quotes (code, date, open, high, low, close, volume, name)
+                        VALUES (:c, :d, :o, :h, :l, :cl, :v, :nm)
+                        """
+                    ),
+                    {
+                        "c": code,
+                        "d": b["date"],
+                        "o": b["open"],
+                        "h": b["high"],
+                        "l": b["low"],
+                        "cl": b["close"],
+                        "v": b["volume"],
+                        "nm": nm,
+                    },
+                )
+        db.commit()
+
+        span = resolve_quote_history_span(db, market_type="CN", stock_codes=["600519"])
+        assert span is not None
+        assert span[0] == target[0]["date"]
+        assert span[1] == target[-1]["date"]
+        assert span[2] == 1
+
+        missing = compute_smc_events_for_full_history(
+            db, market_type="CN", stock_codes=["999999"], workers=1, persist=True
+        )
+        assert missing["ok"] is False
+        assert "没有可用日线" in missing["error"]
+
+        too_many = compute_smc_events_for_full_history(
+            db,
+            market_type="CN",
+            stock_codes=[f"{i:06d}" for i in range(FULL_HISTORY_MAX_CODES + 1)],
+            workers=1,
+            persist=False,
+        )
+        assert too_many["ok"] is False
+
+        out = compute_smc_events_for_full_history(
+            db, market_type="CN", stock_codes=["600519"], workers=1, persist=True
+        )
+        assert out["ok"] is True
+        assert out["basis"] == "full_history"
+        assert out["history_start"] == target[0]["date"]
+        assert out["history_end"] == target[-1]["date"]
+        assert out["lookback_bars"] == 180
+        assert out["stock_codes"] == ["600519"]
+        assert target[-1]["date"] in out["dates"]
+        saved_codes = {
+            row[0]
+            for row in db.execute(text("SELECT DISTINCT code FROM smc_structure_events")).fetchall()
+        }
+        assert "000001" not in saved_codes
+        assert saved_codes <= {"600519"}
+    finally:
+        db.close()
+
+
+def test_index_history_span_uses_ts_code():
+    db = _make_sqlite_session()
+    try:
+        db.execute(
+            text(
+                """
+                CREATE TABLE index_historical_quotes (
+                    ts_code TEXT NOT NULL,
+                    trade_date TEXT NOT NULL,
+                    open REAL,
+                    high REAL,
+                    low REAL,
+                    close REAL,
+                    vol REAL,
+                    name TEXT
+                )
+                """
+            )
+        )
+        db.execute(
+            text(
+                """
+                INSERT INTO index_historical_quotes
+                    (ts_code, trade_date, open, high, low, close, vol, name)
+                VALUES
+                    ('000001.SH', '2024-01-02', 1, 2, 1, 1.5, 10, '上证指数'),
+                    ('000001.SH', '2026-11-28', 3, 4, 2, 3.5, 12, '上证指数'),
+                    ('399001.SZ', '2020-01-02', 1, 2, 1, 1.2, 8, '深证成指')
+                """
+            )
+        )
+        db.commit()
+        span = resolve_quote_history_span(
+            db, market_type="CN_IDX", stock_codes=["000001.SH"]
+        )
+        assert span == ("2024-01-02", "2026-11-28", 1)
+        assert resolve_quote_history_span(db, market_type="CN_IDX", stock_codes=["000002.SH"]) is None
     finally:
         db.close()
