@@ -26,7 +26,11 @@ class BoardDailyArchiveCollector:
         self.logger = logger
 
     def _existing_boards_for_date(self, trade_date: str) -> Set[str]:
-        """已写入历史表的 board_code（行业+概念）。"""
+        """已写入「完整 OHLC」的 board_code（行业+概念）。
+
+        仅有 close、缺 open/high/low 的 realtime 兜底行不算齐全，
+        否则会挡住后续 THS 重拉判断，导致 SMC 等依赖高低价的链路 screened=0。
+        """
         session = SessionLocal()
         codes: Set[str] = set()
         try:
@@ -39,6 +43,9 @@ class BoardDailyArchiveCollector:
                         f"""
                         SELECT board_code FROM {table}
                         WHERE trade_date = CAST(:d AS DATE)
+                          AND high IS NOT NULL
+                          AND low IS NOT NULL
+                          AND close IS NOT NULL
                         """
                     ),
                     {"d": trade_date},
