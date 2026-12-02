@@ -91,3 +91,11 @@ def scheduled_smc_events_cn() -> Dict[str, Any]:
         logger.info("SMC 结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
         return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
     return run_smc_events_precompute(market_type="CN", period="daily")
+
+
+def scheduled_smc_events_weekly_cn() -> Dict[str, Any]:
+    """A 股周线 SMC 定时入口（解析最近已收盘周；受同一开关控制）。"""
+    if not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        logger.info("SMC 结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
+        return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
+    return run_smc_events_precompute(market_type="CN", period="weekly")

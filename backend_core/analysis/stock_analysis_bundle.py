@@ -314,7 +314,7 @@ def _compute_pattern(
         DEFAULT_MIN_SWING_BARS,
     )
 
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_ms = analyze_market_structure(
         weekly_bars,
         max_bars=max(40, min(120, len(weekly_bars))),
@@ -472,7 +472,7 @@ def _compute_swing(
     )
     ms["pattern_contrast"] = contrast
 
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_lookback = max(40, min(120, int(lookback) // 2 + 20))
     weekly_ms = analyze_market_structure(
         weekly_bars,

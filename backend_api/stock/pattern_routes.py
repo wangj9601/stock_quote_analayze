@@ -341,7 +341,7 @@ async def patterns_for_stock(
         DEFAULT_MIN_SWING_BARS,
     )
 
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_ms = analyze_market_structure(
         weekly_bars,
         max_bars=max(40, min(120, len(weekly_bars))),

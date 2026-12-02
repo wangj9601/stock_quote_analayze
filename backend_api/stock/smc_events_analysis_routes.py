@@ -41,7 +41,7 @@ class SmcAnalysisRecomputeRequest(BaseModel):
     mode: str = Field("days", description="days | today")
     days: int = Field(60, ge=1, le=400, description="mode=days 时回看交易日近似日历跨度")
     trade_date: Optional[str] = Field(None, description="mode=today 时的交易日；空则取最新")
-    period: str = Field("daily")
+    period: str = Field("daily", description="daily | weekly")
 
 
 def _api_workers() -> int:
@@ -74,12 +74,14 @@ async def get_symbol_smc_events(
         raise HTTPException(400, "code 不能为空")
     mkt = _norm_market(market_type)
     prd = str(period or "daily").strip().lower()
-    if prd not in ("daily",):
-        raise HTTPException(400, "当前仅支持 period=daily")
+    if prd not in ("daily", "weekly"):
+        raise HTTPException(400, "仅支持 period=daily|weekly")
 
     asof_s = (asof or "").strip()[:10] or None
     end_d = date.fromisoformat(asof_s) if asof_s else date.today()
-    start_d = end_d - timedelta(days=max(1, int(days)) * 2)  # 日历缓冲，覆盖约 days 个交易日
+    # 日线约 days 个交易日用 2x 日历；周线约 days 周用 8x 日历天
+    cal_mult = 8 if prd == "weekly" else 2
+    start_d = end_d - timedelta(days=max(1, int(days)) * cal_mult)
     data = list_smc_events_for_symbol(
         db,
         code=code_s,
@@ -109,8 +111,8 @@ def recompute_symbol_smc_events(
         raise HTTPException(400, "code 不能为空")
     mkt = _norm_market(body.market_type)
     prd = str(body.period or "daily").strip().lower()
-    if prd not in ("daily",):
-        raise HTTPException(400, "当前仅支持 period=daily")
+    if prd not in ("daily", "weekly"):
+        raise HTTPException(400, "仅支持 period=daily|weekly")
 
     mode = str(body.mode or "days").strip().lower()
     workers = _api_workers()
@@ -134,8 +136,9 @@ def recompute_symbol_smc_events(
                 end_d = date.fromisoformat(str(body.trade_date).strip()[:10])
             except ValueError as e:
                 raise HTTPException(400, f"trade_date 无效: {body.trade_date}") from e
-        # 交易日约 days 根：用 2x 日历天覆盖周末/节假日
-        start_d = end_d - timedelta(days=max(1, int(body.days)) * 2)
+        # 日线约 days 根用 2x 日历；周线约 days 周用 8x 日历
+        cal_mult = 8 if prd == "weekly" else 2
+        start_d = end_d - timedelta(days=max(1, int(body.days)) * cal_mult)
         result = compute_smc_events_for_range(
             db,
             start_date=start_d.isoformat(),

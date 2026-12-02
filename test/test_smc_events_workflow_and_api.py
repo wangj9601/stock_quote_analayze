@@ -10,7 +10,10 @@ from fastapi.testclient import TestClient
 
 from backend_api.admin.smc_events_admin_routes import _require_admin, router as smc_router
 from backend_api.database import get_db
-from backend_core.data_collectors.workflow.adapters import exec_smc_events_cn
+from backend_core.data_collectors.workflow.adapters import (
+    exec_smc_events_cn,
+    exec_smc_events_weekly_cn,
+)
 from backend_core.data_collectors.workflow.context import WorkflowContext
 from backend_core.data_collectors.workflow.engine import _bypass_holiday_skip
 from backend_core.data_collectors.workflow.node_registry import get_node
@@ -27,6 +30,9 @@ def test_smc_events_node_registered_with_date_schema():
     assert "start_date" in props
     assert "end_date" in props
     assert "force" in props
+    weekly = get_node("smc_events_weekly_cn")
+    assert weekly is not None
+    assert weekly.category == "strategy"
 
 
 def test_workflow_bypass_holiday_skip_when_override_has_date():
@@ -75,7 +81,40 @@ def test_exec_smc_events_cn_bypasses_holiday_with_explicit_trade_date():
     mock_run.assert_called_once()
     kwargs = mock_run.call_args.kwargs
     assert kwargs["trade_date"] == "2026-11-20"
+    assert kwargs["period"] == "daily"
     assert res.data.get("signal_written") == 320
+
+
+def test_exec_smc_events_weekly_cn_passes_period_weekly():
+    ctx = WorkflowContext(
+        run_id="r2w",
+        workflow_id=1,
+        trigger_source="manual",
+        node_params={"trade_date": "2026-11-28"},
+    )
+    fake_out = {
+        "ok": True,
+        "trade_date": "2026-11-28",
+        "period": "weekly",
+        "screened": 100,
+        "hit_count": 12,
+        "saved": 12,
+        "deleted_stale": 0,
+    }
+    with patch(
+        "backend_core.data_collectors.workflow.adapters.cn_session_closed_today",
+        return_value=True,
+    ), patch(
+        "backend_core.analysis.smc_events.scheduled_precompute.run_smc_events_precompute",
+        return_value=fake_out,
+    ) as mock_run:
+        res = exec_smc_events_weekly_cn(ctx)
+    assert res.success is True
+    assert res.skipped is False
+    kwargs = mock_run.call_args.kwargs
+    assert kwargs["period"] == "weekly"
+    assert kwargs["trade_date"] == "2026-11-28"
+    assert res.data.get("period") == "weekly"
 
 
 def test_exec_smc_events_cn_skip_count_does_not_skip_node():

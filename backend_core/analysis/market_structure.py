@@ -372,9 +372,20 @@ def _summary_nlg(
 
 def aggregate_daily_to_weekly(
     bars: Sequence[Dict[str, Any]],
+    *,
+    week_label: str = "monday",
 ) -> List[Dict[str, Any]]:
-    """日线升序 OHLC → 自然周（周一为周起点）聚合周线。"""
+    """日线升序 OHLC → 自然周聚合周线。
+
+    week_label:
+      - ``monday``：周 K 日期为周一（兼容旧口径）
+      - ``friday``：周 K 日期为日历周五（与 GMS / SMC 周线落库一致；周五休市仍用该标签）
+    """
     from datetime import date, datetime, timedelta
+
+    label = str(week_label or "monday").strip().lower()
+    if label not in ("monday", "friday"):
+        raise ValueError(f"week_label 仅支持 monday|friday，收到: {week_label}")
 
     buckets: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
@@ -394,7 +405,8 @@ def aggregate_daily_to_weekly(
         except (TypeError, ValueError):
             continue
         week_start = ds - timedelta(days=ds.weekday())
-        key = week_start.isoformat()
+        label_day = week_start + timedelta(days=4) if label == "friday" else week_start
+        key = label_day.isoformat()
         o = _round_price(b.get("open"))
         h = _round_price(b.get("high"))
         lo = _round_price(b.get("low"))

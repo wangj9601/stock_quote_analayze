@@ -39,6 +39,16 @@ from backend_core.analysis.smc_events.storage import (
     delete_stale_smc_events,
     upsert_smc_events,
 )
+from backend_core.analysis.smc_events.weekly_support import (
+    WEEKLY_LOOKBACK_BARS,
+    WEEKLY_LOOKBACK_CALENDAR_DAYS,
+    WEEKLY_MIN_SWING_BARS,
+    daily_bars_to_weekly_for_smc,
+    last_daily_date_on_or_before,
+    list_closed_week_fridays_in_range,
+    resolve_smc_weekly_target_friday,
+    week_span_for_friday,
+)
 from backend_core.analysis.swing_zigzag import (
     DEFAULT_FRACTAL,
     DEFAULT_MAX_BARS,
@@ -62,6 +72,30 @@ FULL_HISTORY_MAX_CODES = 10
 # 指数 / 板块：与个股共用事件表，但行情源与复权口径不同（见扩展设计文档）
 INDEX_BOARD_MARKET_TYPES = frozenset({"CN_IDX", "CN_IND", "CN_CON"})
 SUPPORTED_MARKET_TYPES = frozenset({"CN", "HK", "CN_IDX", "CN_IND", "CN_CON"})
+SUPPORTED_PERIODS = frozenset({"daily", "weekly"})
+
+
+def _normalize_period(period: str) -> str:
+    prd = str(period or "daily").strip().lower() or "daily"
+    if prd not in SUPPORTED_PERIODS:
+        raise ValueError(f"不支持的 period: {period}（仅 daily|weekly）")
+    return prd
+
+
+def _period_lookback_bars(period: str) -> int:
+    return WEEKLY_LOOKBACK_BARS if period == "weekly" else DEFAULT_LOOKBACK_BARS
+
+
+def _period_min_swing_bars(period: str) -> int:
+    return WEEKLY_MIN_SWING_BARS if period == "weekly" else DEFAULT_MIN_SWING_BARS
+
+
+def _period_calendar_buffer_days(period: str) -> int:
+    return (
+        WEEKLY_LOOKBACK_CALENDAR_DAYS
+        if period == "weekly"
+        else LOOKBACK_CALENDAR_BUFFER_DAYS
+    )
 
 
 def _quote_source_for_market(market_type: str) -> Dict[str, Any]:
@@ -462,11 +496,14 @@ def apply_local_qfq_point_in_time(
 def _stage1_has_today_event(
     bars: Sequence[Dict[str, Any]],
     target_date_s: str,
+    *,
+    max_bars: int = DEFAULT_LOOKBACK_BARS,
 ) -> bool:
     """Stage 1 快速事件判定：仅检查 target_date 当日是否触发 SMC 结构事件。"""
+    lookback = max(40, int(max_bars or DEFAULT_LOOKBACK_BARS))
     parsed = _parse_bars(bars)
-    if len(parsed) > DEFAULT_LOOKBACK_BARS:
-        parsed = parsed[-DEFAULT_LOOKBACK_BARS:]
+    if len(parsed) > lookback:
+        parsed = parsed[-lookback:]
     if len(parsed) < MIN_REQUIRED_BARS:
         return False
 
@@ -481,8 +518,8 @@ def _stage1_has_today_event(
 
     labeled = _label_hhhl(zz)
     ohlc = parse_ohlc_bars(bars)
-    if len(ohlc) > DEFAULT_LOOKBACK_BARS:
-        ohlc = ohlc[-DEFAULT_LOOKBACK_BARS:]
+    if len(ohlc) > lookback:
+        ohlc = ohlc[-lookback:]
         for i, row in enumerate(ohlc):
             row["index"] = i
     if len(ohlc) < 3:
@@ -583,45 +620,81 @@ def evaluate_single_stock_smc_event(
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """评估单只股票在 target_date 是否触发 SMC 结构事件。
 
+    ``period=daily``：``bars_window`` 为日线，末根须等于 ``target_date_s``。
+    ``period=weekly``：``bars_window`` 仍为日线；内部聚合成周五标签周线，
+    ``target_date_s`` 为已收盘周周五标签。
+
     返回 (record_or_None, status)，status ∈ {'hit', 'none', 'skip'}。
     """
-    if not bars_window or len(bars_window) < MIN_REQUIRED_BARS:
-        return None, "skip"
-    if str(bars_window[-1].get("date") or "")[:10] != target_date_s:
+    prd = _normalize_period(period)
+    if not bars_window:
         return None, "skip"
 
-    asof_d = date.fromisoformat(target_date_s)
-    window = (
-        bars_window[-DEFAULT_LOOKBACK_BARS:]
-        if len(bars_window) > DEFAULT_LOOKBACK_BARS
-        else bars_window
-    )
     mkt = str(market_type or "CN").strip().upper()
-    if mkt in INDEX_BOARD_MARKET_TYPES:
-        # 指数/板块与详情页一致：一律不复权，忽略传入因子
-        adj_bars, price_adjust = list(window), "none"
-    else:
-        adj_bars, price_adjust = apply_local_qfq_point_in_time(window, factors, asof_d)
+    lookback = _period_lookback_bars(prd)
+    min_swing = _period_min_swing_bars(prd)
 
-    # Stage 1：轻量快速筛选，未在当日触发直接返回
-    if not _stage1_has_today_event(adj_bars, target_date_s):
+    if prd == "weekly":
+        # 日线需至少能聚出若干周；用日线根数下限近似
+        if len(bars_window) < MIN_REQUIRED_BARS:
+            return None, "skip"
+        last_daily = last_daily_date_on_or_before(bars_window, target_date_s)
+        if not last_daily:
+            return None, "skip"
+        asof_d = date.fromisoformat(last_daily)
+        # 点时复权锚定到该周最后可见交易日
+        if mkt in INDEX_BOARD_MARKET_TYPES:
+            adj_daily, price_adjust = list(bars_window), "none"
+        else:
+            adj_daily, price_adjust = apply_local_qfq_point_in_time(
+                bars_window, factors, asof_d
+            )
+        weekly_bars = daily_bars_to_weekly_for_smc(
+            adj_daily,
+            through_friday=target_date_s,
+            max_bars=lookback,
+        )
+        if len(weekly_bars) < MIN_REQUIRED_BARS:
+            return None, "skip"
+        if str(weekly_bars[-1].get("date") or "")[:10] != target_date_s:
+            return None, "skip"
+        eval_bars = weekly_bars
+    else:
+        if len(bars_window) < MIN_REQUIRED_BARS:
+            return None, "skip"
+        if str(bars_window[-1].get("date") or "")[:10] != target_date_s:
+            return None, "skip"
+        asof_d = date.fromisoformat(target_date_s)
+        window = (
+            bars_window[-lookback:] if len(bars_window) > lookback else bars_window
+        )
+        if mkt in INDEX_BOARD_MARKET_TYPES:
+            # 指数/板块与详情页一致：一律不复权，忽略传入因子
+            eval_bars, price_adjust = list(window), "none"
+        else:
+            eval_bars, price_adjust = apply_local_qfq_point_in_time(
+                window, factors, asof_d
+            )
+
+    # Stage 1：轻量快速筛选，未在目标 K 触发直接返回
+    if not _stage1_has_today_event(eval_bars, target_date_s, max_bars=lookback):
         return None, "none"
 
-    # Stage 2：仅对当日触发股票调用完整 analyze_market_structure（100% 与个股页口径一致）
+    # Stage 2：仅对触发标的调用完整 analyze_market_structure（与分析页周/日口径一致）
     ms = analyze_market_structure(
-        adj_bars,
-        max_bars=DEFAULT_LOOKBACK_BARS,
+        eval_bars,
+        max_bars=lookback,
         fractal_left=DEFAULT_FRACTAL,
         fractal_right=DEFAULT_FRACTAL,
-        min_swing_bars=DEFAULT_MIN_SWING_BARS,
+        min_swing_bars=min_swing,
         max_points=12,
-        period=period,
+        period=prd,
     )
     rec = _build_event_record(
         code=code,
         name=name,
         market_type=market_type,
-        period=period,
+        period=prd,
         target_date_s=target_date_s,
         price_adjust=price_adjust,
         ms=ms,
@@ -695,6 +768,27 @@ def _run_tasks_for_date(
     return all_hits, screened, skipped
 
 
+def _resolve_compute_target_date(
+    db: Session,
+    *,
+    trade_date: Optional[str],
+    market_type: str,
+    period: str,
+) -> Optional[str]:
+    """解析单次批算目标日：日线=交易日；周线=已收盘周周五标签。"""
+    as_of = _norm_date_str(trade_date) if trade_date else _resolve_latest_trade_date(
+        db, market_type
+    )
+    if not as_of:
+        return None
+    if period != "weekly":
+        return as_of
+    # 为已收盘判定加载足够交易日
+    d0 = (date.fromisoformat(as_of) - timedelta(days=40)).isoformat()
+    trade_dates = _load_trading_dates_in_range(db, d0, as_of, market_type=market_type)
+    return resolve_smc_weekly_target_friday(as_of, trade_dates)
+
+
 def compute_smc_events_for_date(
     db: Session,
     *,
@@ -705,24 +799,38 @@ def compute_smc_events_for_date(
     workers: Optional[int] = None,
     persist: bool = True,
 ) -> Dict[str, Any]:
-    """计算（并可选入库）单个交易日的全市场或指定股票池 SMC 结构事件。"""
+    """计算（并可选入库）单个交易日 / 已收盘周的全市场或指定股票池 SMC 结构事件。"""
     t_start = time.perf_counter()
     mkt = _normalize_market_type(market_type)
-    prd = str(period or "daily").strip().lower()
-    target_date_s = _norm_date_str(trade_date) if trade_date else _resolve_latest_trade_date(db, mkt)
+    prd = _normalize_period(period)
+    cal_buf = _period_calendar_buffer_days(prd)
+
+    target_date_s = _resolve_compute_target_date(
+        db, trade_date=trade_date, market_type=mkt, period=prd
+    )
     if not target_date_s:
         return {
             "ok": False,
-            "error": f"行情表无可用交易日 ({mkt})",
+            "error": (
+                f"无法解析已收盘周 ({mkt})"
+                if prd == "weekly"
+                else f"行情表无可用交易日 ({mkt})"
+            ),
             "trade_date": None,
             "screened": 0,
             "hit_count": 0,
             "saved": 0,
             "deleted_stale": 0,
+            "period": prd,
         }
 
     d_end = date.fromisoformat(target_date_s)
-    min_date_s = (d_end - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)).isoformat()
+    min_date_s = (d_end - timedelta(days=cal_buf)).isoformat()
+    if prd == "weekly":
+        code_min, code_max = week_span_for_friday(target_date_s)
+    else:
+        code_min = code_max = target_date_s
+
     scope_list = (
         [str(c).strip() for c in stock_codes if str(c).strip()]
         if stock_codes is not None
@@ -730,12 +838,12 @@ def compute_smc_events_for_date(
     )
     codes = _list_codes_in_window(
         db,
-        min_date=target_date_s,
-        max_date=target_date_s,
+        min_date=code_min,
+        max_date=code_max,
         market_type=mkt,
         stock_codes=stock_codes,
     )
-    batches = _chunk_codes(codes, _code_batch_size(LOOKBACK_CALENDAR_BUFFER_DAYS)) or [[]]
+    batches = _chunk_codes(codes, _code_batch_size(cal_buf)) or [[]]
 
     w = max(1, int(workers)) if workers is not None else _default_workers()
     t_comp = time.perf_counter()
@@ -759,16 +867,36 @@ def compute_smc_events_for_date(
 
         tasks: List[Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]] = []
         for code, bars in by_code.items():
-            if not bars or bars[-1]["date"] != target_date_s:
+            if not bars:
                 continue
-            tasks.append(
-                (
-                    code,
-                    names.get(code) or "",
-                    bars[-DEFAULT_LOOKBACK_BARS:],
-                    factors_map.get(code),
+            if prd == "weekly":
+                # 该周至少有一根日 K，且能截到周五标签（含周五休市）
+                if not last_daily_date_on_or_before(bars, target_date_s):
+                    continue
+                if str(bars[0]["date"]) > target_date_s:
+                    continue
+                # 传入足够日线；周线聚合与截断在 evaluate 内完成
+                # 粗略保留最近 cal_buf 对应的日线尾巴
+                slice_n = max(WEEKLY_LOOKBACK_BARS * 7, 400)
+                tasks.append(
+                    (
+                        code,
+                        names.get(code) or "",
+                        bars[-slice_n:],
+                        factors_map.get(code),
+                    )
                 )
-            )
+            else:
+                if bars[-1]["date"] != target_date_s:
+                    continue
+                tasks.append(
+                    (
+                        code,
+                        names.get(code) or "",
+                        bars[-DEFAULT_LOOKBACK_BARS:],
+                        factors_map.get(code),
+                    )
+                )
         batch_hits, batch_screened, batch_skipped = _run_tasks_for_date(
             tasks, target_date_s, market_type=mkt, period=prd, workers=w
         )
@@ -780,7 +908,8 @@ def compute_smc_events_for_date(
         else:
             hits.extend(batch_hits)
         logger.info(
-            "SMC 日算批次 %s/%s date=%s mkt=%s codes=%s screened=%s hits=%s",
+            "SMC %s算批次 %s/%s date=%s mkt=%s codes=%s screened=%s hits=%s",
+            "周" if prd == "weekly" else "日",
             batch_i,
             len(batches),
             target_date_s,
@@ -808,7 +937,8 @@ def compute_smc_events_for_date(
     elapsed = round(time.perf_counter() - t_start, 2)
     qfq_cnt = sum(1 for h in hits if h.get("price_adjust") == "qfq")
     logger.info(
-        "SMC 结构事件日算完成 date=%s mkt=%s screened=%s skipped=%s hits=%s (qfq=%s) saved=%s deleted=%s compute=%.2fs total=%.2fs workers=%s",
+        "SMC 结构事件%s算完成 date=%s mkt=%s screened=%s skipped=%s hits=%s (qfq=%s) saved=%s deleted=%s compute=%.2fs total=%.2fs workers=%s",
+        "周" if prd == "weekly" else "日",
         target_date_s,
         mkt,
         screened,
@@ -852,17 +982,34 @@ def compute_smc_events_for_range(
     workers: Optional[int] = None,
     persist: bool = True,
 ) -> Dict[str, Any]:
-    """历史区间内存切片批量补算：仅查一次库，在内存中沿每个交易日滑窗重放。"""
+    """历史区间内存切片批量补算：日线按交易日滑窗；周线按已收盘周五标签滑窗。"""
     t_start = time.perf_counter()
     mkt = _normalize_market_type(market_type)
-    prd = str(period or "daily").strip().lower()
+    prd = _normalize_period(period)
     s_date = _norm_date_str(start_date)
     e_date = _norm_date_str(end_date)
     if s_date > e_date:
         s_date, e_date = e_date, s_date
 
-    trading_dates = _load_trading_dates_in_range(db, s_date, e_date, market_type=mkt)
-    if not trading_dates:
+    cal_buf = _period_calendar_buffer_days(prd)
+    # 周线已收盘判定需要 end 之外少许交易日上下文
+    td_pad_start = (
+        date.fromisoformat(s_date) - timedelta(days=14)
+    ).isoformat()
+    all_trade_dates = _load_trading_dates_in_range(
+        db, td_pad_start, e_date, market_type=mkt
+    )
+
+    if prd == "weekly":
+        target_dates = list_closed_week_fridays_in_range(
+            s_date, e_date, all_trade_dates, as_of=e_date
+        )
+    else:
+        target_dates = [
+            d for d in all_trade_dates if s_date <= d <= e_date
+        ]
+
+    if not target_dates:
         return {
             "ok": True,
             "start_date": s_date,
@@ -878,11 +1025,11 @@ def compute_smc_events_for_range(
             "elapsed_sec": round(time.perf_counter() - t_start, 2),
         }
 
-    # 若只有 1 天，直接复用单日路径
-    if len(trading_dates) == 1:
+    # 若只有 1 个目标日，直接复用单日/单周路径
+    if len(target_dates) == 1:
         one = compute_smc_events_for_date(
             db,
-            trade_date=trading_dates[0],
+            trade_date=target_dates[0],
             market_type=mkt,
             period=prd,
             stock_codes=stock_codes,
@@ -895,7 +1042,7 @@ def compute_smc_events_for_range(
             "end_date": e_date,
             "market_type": mkt,
             "period": prd,
-            "dates": [trading_dates[0]],
+            "dates": [target_dates[0]],
             "results": [one],
             "screened": one.get("screened", 0),
             "hit_count": one.get("hit_count", 0),
@@ -905,10 +1052,10 @@ def compute_smc_events_for_range(
         }
 
     min_date_s = (
-        date.fromisoformat(trading_dates[0]) - timedelta(days=LOOKBACK_CALENDAR_BUFFER_DAYS)
+        date.fromisoformat(target_dates[0]) - timedelta(days=cal_buf)
     ).isoformat()
     span_days = (
-        date.fromisoformat(trading_dates[-1]) - date.fromisoformat(min_date_s)
+        date.fromisoformat(target_dates[-1]) - date.fromisoformat(min_date_s)
     ).days + 1
     scope_list = (
         [str(c).strip() for c in stock_codes if str(c).strip()]
@@ -918,16 +1065,17 @@ def compute_smc_events_for_range(
     codes = _list_codes_in_window(
         db,
         min_date=min_date_s,
-        max_date=trading_dates[-1],
+        max_date=target_dates[-1],
         market_type=mkt,
         stock_codes=stock_codes,
     )
     batches = _chunk_codes(codes, _code_batch_size(span_days)) or [[]]
     w = max(1, int(workers)) if workers is not None else _default_workers()
+    weekly_slice_n = max(WEEKLY_LOOKBACK_BARS * 7, 400)
 
     day_acc: Dict[str, Dict[str, Any]] = {
         td: {"screened": 0, "skipped": 0, "hit_count": 0, "saved": 0, "keep": [], "elapsed": 0.0}
-        for td in trading_dates
+        for td in target_dates
     }
 
     for batch_i, batch_codes in enumerate(batches, start=1):
@@ -936,7 +1084,7 @@ def compute_smc_events_for_range(
         by_code, names = _preload_daily_bars_range(
             db,
             min_date=min_date_s,
-            max_date=trading_dates[-1],
+            max_date=target_dates[-1],
             market_type=mkt,
             stock_codes=batch_codes,
         )
@@ -946,7 +1094,7 @@ def compute_smc_events_for_range(
         code_dates: Dict[str, List[str]] = {
             code: [b["date"] for b in bars] for code, bars in by_code.items()
         }
-        for td in trading_dates:
+        for td in target_dates:
             t_day = time.perf_counter()
             tasks: List[
                 Tuple[str, str, List[Dict[str, Any]], Optional[List[Tuple[date, float]]]]
@@ -956,9 +1104,16 @@ def compute_smc_events_for_range(
                 pos = bisect.bisect_right(dts, td)
                 if pos < MIN_REQUIRED_BARS:
                     continue
-                if dts[pos - 1] != td:
-                    continue
-                start_i = max(0, pos - DEFAULT_LOOKBACK_BARS)
+                if prd == "weekly":
+                    # 该周至少有一根落在 (周一..周五] 的日 K
+                    mon_s, _ = week_span_for_friday(td)
+                    if dts[pos - 1] < mon_s:
+                        continue
+                    start_i = max(0, pos - weekly_slice_n)
+                else:
+                    if dts[pos - 1] != td:
+                        continue
+                    start_i = max(0, pos - DEFAULT_LOOKBACK_BARS)
                 tasks.append(
                     (
                         code,
@@ -980,9 +1135,10 @@ def compute_smc_events_for_range(
                 acc["saved"] += upsert_smc_events(db, hits)
                 db.commit()
         logger.info(
-            "SMC 区间回填批次 %s/%s codes=%s",
+            "SMC 区间回填批次 %s/%s period=%s codes=%s",
             batch_i,
             len(batches),
+            prd,
             len(batch_codes),
         )
 
@@ -991,7 +1147,7 @@ def compute_smc_events_for_range(
     total_hits = 0
     total_screened = 0
     total_deleted = 0
-    for td in trading_dates:
+    for td in target_dates:
         acc = day_acc[td]
         deleted_stale = 0
         if persist:
@@ -1022,8 +1178,9 @@ def compute_smc_events_for_range(
             }
         )
         logger.info(
-            "SMC 区间回填进度 date=%s screened=%s hits=%s saved=%s elapsed=%.2fs",
+            "SMC 区间回填进度 date=%s period=%s screened=%s hits=%s saved=%s elapsed=%.2fs",
             td,
+            prd,
             acc["screened"],
             acc["hit_count"],
             acc["saved"],
@@ -1037,7 +1194,7 @@ def compute_smc_events_for_range(
         "end_date": e_date,
         "market_type": mkt,
         "period": prd,
-        "dates": trading_dates,
+        "dates": target_dates,
         "results": day_results,
         "screened": total_screened,
         "hit_count": total_hits,
@@ -1057,15 +1214,15 @@ def compute_smc_events_for_full_history(
     workers: Optional[int] = None,
     persist: bool = True,
 ) -> Dict[str, Any]:
-    """按指定个股或指数的全部历史日线逐日点时补算。
+    """按指定个股或指数的全部历史逐日/逐周点时补算。
 
     计算基础是该代码在对应行情表中的全部有效日线（首根到最新一根），
-    不要求调用方再给日期区间。每个交易日仍只使用截至当日可见的最近
-    ``DEFAULT_LOOKBACK_BARS`` 根，与每日采集、个股分析页口径一致。
+    不要求调用方再给日期区间。日线每个交易日只用最近 ``DEFAULT_LOOKBACK_BARS``
+    根；周线按已收盘周五标签回放，与分析页周线口径一致。
     必须显式给出代码，且单次不超过 ``FULL_HISTORY_MAX_CODES``。
     """
     mkt = _normalize_market_type(market_type)
-    prd = str(period or "daily").strip().lower()
+    prd = _normalize_period(period)
     codes = _explicit_codes(stock_codes)
     if not codes:
         return {
@@ -1124,5 +1281,5 @@ def compute_smc_events_for_full_history(
     out["history_end"] = history_end
     out["codes_with_bars"] = codes_with_bars
     out["stock_codes"] = codes
-    out["lookback_bars"] = DEFAULT_LOOKBACK_BARS
+    out["lookback_bars"] = _period_lookback_bars(prd)
     return out

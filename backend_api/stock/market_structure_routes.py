@@ -145,7 +145,7 @@ async def market_structure_for_stock(
     )
     ms["pattern_contrast"] = contrast
 
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_lookback = max(40, min(120, int(lookback) // 2 + 20))
     weekly_ms = analyze_market_structure(
         weekly_bars,

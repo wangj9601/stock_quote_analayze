@@ -312,7 +312,7 @@ def _compute_pattern_from_bars(
 
     # 指数不做 RPE/GMS 快照：传空 asof 跳过；VP/经典位仍可用
     vp, confluence, rpe, gms, classic = _tactical_enrichment(db, bars, code, None)
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_ms = analyze_market_structure(
         weekly_bars,
         max_bars=max(40, min(120, len(weekly_bars))),
@@ -416,7 +416,7 @@ def _compute_swing_from_bars(
         str(ms.get("trend") or ""), pattern_short_bias, period_zh="日线"
     )
     ms["pattern_contrast"] = contrast
-    weekly_bars = aggregate_daily_to_weekly(bars)
+    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
     weekly_lookback = max(40, min(120, int(lookback) // 2 + 20))
     weekly_ms = analyze_market_structure(
         weekly_bars,

@@ -499,12 +499,13 @@ const MarketStructureTool = {
         return 'CN';
     },
 
-    async fetchSymbolSmcEvents({ code, market_type, asof, days }) {
+    async fetchSymbolSmcEvents({ code, market_type, asof, days, period }) {
         const base = this.API_BASE_URL || '';
         const qs = new URLSearchParams({
             code: String(code || ''),
             market_type: String(market_type || 'CN'),
             days: String(days || 60),
+            period: String(period || 'daily'),
         });
         if (asof) qs.set('asof', String(asof).slice(0, 10));
         const url = `${base}/api/analysis/smc-events?${qs.toString()}`;
@@ -583,41 +584,82 @@ const MarketStructureTool = {
         const panel = host.querySelector('[data-ms-smc-events]');
         if (!panel) return;
         const marketType = ctx.market_type || 'CN';
-        const days = ctx.days || 60;
         const asof = ctx.asof || '';
         const liveLastEvent = ctx.liveLastEvent || null;
-
-        panel.innerHTML =
-            `<div class="ms-smc-events-toolbar">` +
-            `<div class="ms-subtitle">SMC 事件记录</div>` +
-            `<div class="ms-smc-events-actions">` +
-            `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-recompute="days">补算近 ${days} 日</button>` +
-            `<button type="button" class="ms-btn" data-ms-smc-recompute="today">仅补当日</button>` +
-            `</div>` +
-            `<p class="ms-muted ms-smc-events-status" data-ms-smc-status>加载中…</p>` +
-            `</div>` +
-            `<div class="ms-smc-events-history" data-ms-smc-history></div>`;
-
-        const statusEl = panel.querySelector('[data-ms-smc-status]');
-        const histEl = panel.querySelector('[data-ms-smc-history]');
-        const setStatus = (msg) => {
-            if (statusEl) statusEl.textContent = msg || '';
+        const liveWeeklyLastEvent =
+            ctx.liveWeeklyLastEvent ||
+            (ctx.weeklySmc && ctx.weeklySmc.last_event) ||
+            null;
+        let period = String(ctx.period || 'daily').toLowerCase() === 'weekly' ? 'weekly' : 'daily';
+        const daysFor = (prd) => {
+            if (ctx.days != null) return ctx.days;
+            return prd === 'weekly' ? 26 : 60;
         };
 
+        const renderToolbar = () => {
+            const days = daysFor(period);
+            const unit = period === 'weekly' ? '周' : '日';
+            panel.innerHTML =
+                `<div class="ms-smc-events-toolbar">` +
+                `<div class="ms-subtitle">SMC 事件记录</div>` +
+                `<div class="ms-smc-period-tabs">` +
+                `<button type="button" class="ms-btn ${period === 'daily' ? 'ms-btn--primary' : ''}" data-ms-smc-period="daily">日线</button>` +
+                `<button type="button" class="ms-btn ${period === 'weekly' ? 'ms-btn--primary' : ''}" data-ms-smc-period="weekly">周线</button>` +
+                `</div>` +
+                `<div class="ms-smc-events-actions">` +
+                `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-recompute="days">补算近 ${days} ${unit}</button>` +
+                `<button type="button" class="ms-btn" data-ms-smc-recompute="today">仅补当${unit}</button>` +
+                `</div>` +
+                `<p class="ms-muted ms-smc-events-status" data-ms-smc-status>加载中…</p>` +
+                `</div>` +
+                `<div class="ms-smc-events-history" data-ms-smc-history></div>`;
+        };
+
+        const bindActions = () => {
+            panel.querySelectorAll('[data-ms-smc-period]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const next = btn.getAttribute('data-ms-smc-period') || 'daily';
+                    if (next === period) return;
+                    period = next === 'weekly' ? 'weekly' : 'daily';
+                    renderToolbar();
+                    bindActions();
+                    load();
+                });
+            });
+            panel.querySelectorAll('[data-ms-smc-recompute]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const mode = btn.getAttribute('data-ms-smc-recompute') || 'days';
+                    runRecompute(mode);
+                });
+            });
+        };
+
+        const statusEl = () => panel.querySelector('[data-ms-smc-status]');
+        const histEl = () => panel.querySelector('[data-ms-smc-history]');
+        const setStatus = (msg) => {
+            const el = statusEl();
+            if (el) el.textContent = msg || '';
+        };
+        const activeLiveEvent = () =>
+            period === 'weekly' ? liveWeeklyLastEvent : liveLastEvent;
+
         const load = async () => {
-            setStatus('加载落库事件…');
+            const days = daysFor(period);
+            setStatus(`加载${period === 'weekly' ? '周线' : '日线'}落库事件…`);
             try {
                 const data = await this.fetchSymbolSmcEvents({
                     code: ctx.code,
                     market_type: marketType,
                     asof,
                     days,
+                    period,
                 });
                 this.applyAsofEventSource(host, {
                     asofEvent: data.asof_event,
-                    liveLastEvent,
+                    liveLastEvent: activeLiveEvent(),
                 });
-                if (histEl) histEl.innerHTML = this._renderSmcHistoryRows(data.history || []);
+                const he = histEl();
+                if (he) he.innerHTML = this._renderSmcHistoryRows(data.history || []);
                 const n = (data.history && data.history.length) || 0;
                 setStatus(
                     data.asof_source === 'db'
@@ -626,17 +668,23 @@ const MarketStructureTool = {
                 );
             } catch (e) {
                 setStatus(`加载失败：${e && e.message ? e.message : e}`);
-                if (histEl) histEl.innerHTML = '';
-                this.applyAsofEventSource(host, { asofEvent: null, liveLastEvent });
+                const he = histEl();
+                if (he) he.innerHTML = '';
+                this.applyAsofEventSource(host, {
+                    asofEvent: null,
+                    liveLastEvent: activeLiveEvent(),
+                });
             }
         };
 
         const runRecompute = async (mode) => {
-            const btns = panel.querySelectorAll('[data-ms-smc-recompute]');
+            const days = daysFor(period);
+            const unit = period === 'weekly' ? '周' : '日';
+            const btns = panel.querySelectorAll('[data-ms-smc-recompute], [data-ms-smc-period]');
             btns.forEach((b) => {
                 b.disabled = true;
             });
-            setStatus(mode === 'today' ? '正在补算当日…' : `正在补算近 ${days} 日…`);
+            setStatus(mode === 'today' ? `正在补算当${unit}…` : `正在补算近 ${days} ${unit}…`);
             try {
                 const out = await this.recomputeSymbolSmcEvents({
                     code: ctx.code,
@@ -644,6 +692,7 @@ const MarketStructureTool = {
                     mode,
                     days,
                     trade_date: asof || undefined,
+                    period,
                 });
                 const saved = out.saved != null ? out.saved : '--';
                 const hits = out.hit_count != null ? out.hit_count : '--';
@@ -658,13 +707,8 @@ const MarketStructureTool = {
             }
         };
 
-        panel.querySelectorAll('[data-ms-smc-recompute]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const mode = btn.getAttribute('data-ms-smc-recompute') || 'days';
-                runRecompute(mode);
-            });
-        });
-
+        renderToolbar();
+        bindActions();
         load();
     },
 
@@ -822,6 +866,8 @@ const MarketStructureTool = {
             `</div>`;
 
         if (o.skipSmcEventsHistory !== true && code) {
+            const weeklyMs = (payload && payload.weekly) || o.weekly || weekly || null;
+            const weeklySmc = weeklyMs && weeklyMs.smc ? weeklyMs.smc : null;
             this.bindSmcStoredEvents(host, {
                 code,
                 name,
@@ -829,6 +875,8 @@ const MarketStructureTool = {
                 market_type: marketType,
                 days: o.smcEventDays || 60,
                 liveLastEvent: smc && smc.last_event ? smc.last_event : null,
+                liveWeeklyLastEvent: weeklySmc && weeklySmc.last_event ? weeklySmc.last_event : null,
+                weeklySmc,
             });
         }
     },

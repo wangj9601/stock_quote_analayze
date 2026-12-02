@@ -3221,6 +3221,7 @@ body.ssa-png-capturing .ms-zigzag-svg,
     margin-bottom: 8px;
 }
 .ms-smc-events-toolbar .ms-subtitle { margin: 0; flex: 1 1 auto; }
+.ms-smc-period-tabs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .ms-smc-events-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ms-smc-events-status { margin: 0; flex: 1 1 100%; }
 .ms-btn {

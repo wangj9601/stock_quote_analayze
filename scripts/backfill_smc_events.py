@@ -86,7 +86,12 @@ def main() -> int:
         default=None,
         help="兼容旧参数，等价于单个 --market-type",
     )
-    parser.add_argument("--period", default="daily", choices=["daily"], help="周期，一期支持 daily")
+    parser.add_argument(
+        "--period",
+        default="daily",
+        choices=["daily", "weekly"],
+        help="周期：daily 按交易日；weekly 按已收盘周五标签",
+    )
     parser.add_argument("--codes", default=None, help="可选，逗号分隔代码（调试用）")
     parser.add_argument("--workers", type=int, default=None, help="并行进程数，默认自动（最多4）")
     parser.add_argument("--dry-run", action="store_true", help="仅试算不入库")
