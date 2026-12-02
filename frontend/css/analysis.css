@@ -3205,6 +3205,46 @@ body.ssa-png-capturing .ms-zigzag-svg,
 .ms-bos .ms-smc-badge { margin-left: 0; margin-right: 4px; }
 .ms-smc-table { margin-bottom: 8px; }
 .ms-smc-empty { margin: 4px 0 8px; font-size: 12px; }
+.ms-smc-event-source { margin-left: 4px; font-size: 12px; font-weight: 500; }
+.ms-smc-events-panel {
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #f8fafc;
+}
+.ms-smc-events-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 8px;
+}
+.ms-smc-events-toolbar .ms-subtitle { margin: 0; flex: 1 1 auto; }
+.ms-smc-events-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ms-smc-events-status { margin: 0; flex: 1 1 100%; }
+.ms-btn {
+    appearance: none;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #334155;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.ms-btn:hover:not(:disabled) { border-color: #94a3b8; background: #f1f5f9; }
+.ms-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ms-btn--primary {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #fff;
+}
+.ms-btn--primary:hover:not(:disabled) {
+    border-color: #1d4ed8;
+    background: #1d4ed8;
+}
+.ms-smc-history-table { margin-top: 4px; }
 .ms-smc-inactive {
     margin: 0 0 10px;
     padding: 4px 8px;

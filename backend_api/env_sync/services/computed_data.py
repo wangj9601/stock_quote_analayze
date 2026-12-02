@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """预计算 / 复盘结果表 export·import（须日期范围）。
 
-含：RS、策略 signal_trace、指数日线、板块资金流、涨停池、复盘、推荐简报。
+含：RS、策略 signal_trace、指数日线、板块资金流、涨停池、复盘、推荐简报、SMC结构事件。
 信号表带 config_name，导入时按配置名解析本地 config_id（建议先同步策略配置）。
 """
 
@@ -68,7 +68,44 @@ COMPUTED_TABLES = (
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
+    "smc_structure_events",
 )
+
+SMC_EVENT_FIELDS = [
+    "code",
+    "name",
+    "market_type",
+    "period",
+    "trade_date",
+    "event_type",
+    "direction",
+    "event_key",
+    "event_key_label",
+    "level",
+    "level_date",
+    "close",
+    "excess_pct",
+    "buffer_mult",
+    "atr",
+    "trend",
+    "trend_label",
+    "structure_bias",
+    "structure_bias_label",
+    "price_adjust",
+    "active_ob_count",
+    "open_fvg_count",
+    "nearest_ob_direction",
+    "nearest_ob_low",
+    "nearest_ob_high",
+    "nearest_fvg_direction",
+    "nearest_fvg_low",
+    "nearest_fvg_high",
+    "smc_summary",
+    "detail",
+    "created_at",
+    "updated_at",
+]
+SMC_EVENT_JSON_FIELDS = frozenset({"detail"})
 
 ZT_POOL_FIELDS = [
     "code",
@@ -456,6 +493,16 @@ def export_computed_results(
             start=start,
             end=end,
             fields=fields,
+        )
+
+    if "smc_structure_events" in want:
+        items["smc_structure_events"] = _export_raw(
+            db,
+            "smc_structure_events",
+            date_col="trade_date",
+            start=start,
+            end=end,
+            fields=SMC_EVENT_FIELDS,
         )
 
     bundle = make_bundle(module="computed_results", items=items, env_label=env_label)
@@ -936,6 +983,17 @@ def import_computed_results(
             skip_fields={"id"},
         )
         db.commit()
+
+    if "smc_structure_events" in want:
+        _import_raw_upsert(
+            db,
+            "smc_structure_events",
+            conflict_cols=["code", "trade_date", "market_type", "period"],
+            fields=SMC_EVENT_FIELDS,
+            rows=items.get("smc_structure_events") or [],
+            result=result,
+            json_fields=set(SMC_EVENT_JSON_FIELDS),
+        )
 
     return result
 

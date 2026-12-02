@@ -167,6 +167,34 @@ def require_permission(code: str) -> Callable:
     return _checker
 
 
+def require_any_permission(*codes: str) -> Callable:
+    """任一权限码通过即可；用于分析页跨个股/指数/板块共享接口。"""
+    allowed = tuple(str(c).strip() for c in codes if str(c).strip())
+
+    async def _checker(
+        current_user: Optional[User] = Depends(get_current_user_optional),
+        db: Session = Depends(get_db),
+    ) -> None:
+        if current_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="需要登录",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="无权限",
+            )
+        if not any(user_has_permission(db, current_user, c) for c in allowed):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"无权限: {' | '.join(allowed)}",
+            )
+
+    return _checker
+
+
 def build_permission_tree(db: Session) -> list:
     perms = (
         db.query(FrontendPermission)

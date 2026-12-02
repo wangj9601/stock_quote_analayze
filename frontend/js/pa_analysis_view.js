@@ -194,11 +194,21 @@
                 const MST = global.MarketStructureTool;
                 if (sw.ok && sw.payload && MST && typeof MST.renderEmbedded === 'function') {
                     const lv = (data.levels && data.levels.data) || {};
+                    const marketType =
+                        assetType === 'industry_index'
+                            ? 'CN_IND'
+                            : assetType === 'concept_index'
+                              ? 'CN_CON'
+                              : assetType === 'index'
+                                ? 'CN_IDX'
+                                : 'CN';
                     MST.renderEmbedded(swingHost, sw.payload, {
                         keyLevels: {
                             nearest_support: lv.nearest_support,
                             nearest_resistance: lv.nearest_resistance,
                         },
+                        market_type: marketType,
+                        assetType,
                     });
                     ok(prefix, 'SwingStatus');
                 } else {

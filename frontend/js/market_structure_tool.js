@@ -420,9 +420,16 @@ const MarketStructureTool = {
         );
     },
 
-    renderSmcSection(smc) {
+    renderSmcSection(smc, sectionOpts) {
+        const withEventsPanel = !(sectionOpts && sectionOpts.includeEventsPanel === false);
+        const eventsPanel = withEventsPanel
+            ? `<div class="ms-smc-events-panel" data-ms-smc-events="1"></div>`
+            : '';
         if (!smc || !smc.ok) {
-            return '<div class="ms-smc ms-muted">SMC：样本不足或暂无结构事件</div>';
+            return (
+                `<div class="ms-smc ms-muted">SMC：样本不足或暂无结构事件</div>` +
+                eventsPanel
+            );
         }
         const last = smc.last_event;
         const badge = this.smcEventBadge(last);
@@ -455,13 +462,210 @@ const MarketStructureTool = {
         const bias = this._renderBiasHtml(smc);
         return (
             `<div class="ms-smc">` +
-            `<div class="ms-subtitle">SMC 结构（CHOCH / BOS · OB · FVG） ${badge}</div>` +
+            `<div class="ms-subtitle ms-smc-event-title">` +
+            `SMC 结构（CHOCH / BOS · OB · FVG） ` +
+            `<span class="ms-smc-event-badge-slot">${badge}</span>` +
+            `<span class="ms-smc-event-source ms-muted" data-ms-event-source></span>` +
+            `</div>` +
             bias +
             summary +
             obTable +
             fvgTable +
-            `</div>`
+            `</div>` +
+            eventsPanel
         );
+    },
+
+    dbRowToEventBadge(row) {
+        if (!row) return null;
+        return {
+            type: row.event_type,
+            direction: row.direction,
+            event_key: row.event_key,
+            event_key_label: row.event_key_label,
+            level: row.level,
+            bar_date: row.trade_date || row.bar_date,
+        };
+    },
+
+    resolveMarketType(opts, payload) {
+        const o = opts || {};
+        if (o.market_type) return String(o.market_type).toUpperCase();
+        const asset = String(o.assetType || (payload && payload.asset_type) || '').toLowerCase();
+        if (asset === 'index' || asset === 'cn_idx') return 'CN_IDX';
+        if (asset === 'industry_index' || asset === 'cn_ind') return 'CN_IND';
+        if (asset === 'concept_index' || asset === 'cn_con') return 'CN_CON';
+        if (asset === 'hk') return 'HK';
+        return 'CN';
+    },
+
+    async fetchSymbolSmcEvents({ code, market_type, asof, days }) {
+        const base = this.API_BASE_URL || '';
+        const qs = new URLSearchParams({
+            code: String(code || ''),
+            market_type: String(market_type || 'CN'),
+            days: String(days || 60),
+        });
+        if (asof) qs.set('asof', String(asof).slice(0, 10));
+        const url = `${base}/api/analysis/smc-events?${qs.toString()}`;
+        const fetcher = typeof smartFetch === 'function' ? smartFetch : fetch;
+        const res = await fetcher(url, { method: 'GET' });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.success) {
+            throw new Error((body && (body.detail || body.message)) || `加载失败 HTTP ${res.status}`);
+        }
+        return body.data || {};
+    },
+
+    async recomputeSymbolSmcEvents(payload) {
+        const base = this.API_BASE_URL || '';
+        const url = `${base}/api/analysis/smc-events/recompute`;
+        const fetcher = typeof smartFetch === 'function' ? smartFetch : fetch;
+        const res = await fetcher(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {}),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.success) {
+            const detail = body && (body.detail || body.message);
+            throw new Error(detail || `补算失败 HTTP ${res.status}`);
+        }
+        return body.data || {};
+    },
+
+    _renderSmcHistoryRows(history) {
+        const rows = Array.isArray(history) ? history : [];
+        if (!rows.length) {
+            return '<p class="ms-muted ms-smc-empty">暂无落库事件，可点下方补算</p>';
+        }
+        let html =
+            '<table class="ms-points-table ms-smc-table ms-smc-history-table"><thead><tr>' +
+            '<th>日期</th><th>事件</th><th>位价</th><th>超越%</th><th>趋势</th><th>偏向</th>' +
+            '</tr></thead><tbody>';
+        rows.forEach((row) => {
+            const ev = this.dbRowToEventBadge(row);
+            const badge = this.smcEventBadge(ev);
+            const excess =
+                row.excess_pct != null && row.excess_pct !== ''
+                    ? Number(row.excess_pct).toFixed(2)
+                    : '--';
+            html +=
+                `<tr>` +
+                `<td>${this.esc(row.trade_date || '--')}</td>` +
+                `<td>${badge}</td>` +
+                `<td>${row.level != null ? Number(row.level).toFixed(2) : '--'}</td>` +
+                `<td>${excess}</td>` +
+                `<td>${this.esc(row.trend_label || row.trend || '--')}</td>` +
+                `<td>${this.esc(row.structure_bias_label || row.structure_bias || '--')}</td>` +
+                `</tr>`;
+        });
+        html += '</tbody></table>';
+        return html;
+    },
+
+    applyAsofEventSource(host, { asofEvent, liveLastEvent }) {
+        if (!host) return;
+        const slot = host.querySelector('.ms-smc-event-badge-slot');
+        const srcEl = host.querySelector('[data-ms-event-source]');
+        if (asofEvent) {
+            if (slot) slot.innerHTML = this.smcEventBadge(this.dbRowToEventBadge(asofEvent));
+            if (srcEl) srcEl.textContent = ' · 事件来源：已落库';
+        } else if (liveLastEvent) {
+            if (srcEl) srcEl.textContent = ' · 事件来源：现算（未落库）';
+        } else if (srcEl) {
+            srcEl.textContent = ' · 事件来源：无（库无 / 现算无）';
+        }
+    },
+
+    bindSmcStoredEvents(host, ctx) {
+        if (!host || !ctx || !ctx.code) return;
+        const panel = host.querySelector('[data-ms-smc-events]');
+        if (!panel) return;
+        const marketType = ctx.market_type || 'CN';
+        const days = ctx.days || 60;
+        const asof = ctx.asof || '';
+        const liveLastEvent = ctx.liveLastEvent || null;
+
+        panel.innerHTML =
+            `<div class="ms-smc-events-toolbar">` +
+            `<div class="ms-subtitle">SMC 事件记录</div>` +
+            `<div class="ms-smc-events-actions">` +
+            `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-recompute="days">补算近 ${days} 日</button>` +
+            `<button type="button" class="ms-btn" data-ms-smc-recompute="today">仅补当日</button>` +
+            `</div>` +
+            `<p class="ms-muted ms-smc-events-status" data-ms-smc-status>加载中…</p>` +
+            `</div>` +
+            `<div class="ms-smc-events-history" data-ms-smc-history></div>`;
+
+        const statusEl = panel.querySelector('[data-ms-smc-status]');
+        const histEl = panel.querySelector('[data-ms-smc-history]');
+        const setStatus = (msg) => {
+            if (statusEl) statusEl.textContent = msg || '';
+        };
+
+        const load = async () => {
+            setStatus('加载落库事件…');
+            try {
+                const data = await this.fetchSymbolSmcEvents({
+                    code: ctx.code,
+                    market_type: marketType,
+                    asof,
+                    days,
+                });
+                this.applyAsofEventSource(host, {
+                    asofEvent: data.asof_event,
+                    liveLastEvent,
+                });
+                if (histEl) histEl.innerHTML = this._renderSmcHistoryRows(data.history || []);
+                const n = (data.history && data.history.length) || 0;
+                setStatus(
+                    data.asof_source === 'db'
+                        ? `已落库 ${n} 条（含基准日事件）`
+                        : `已落库 ${n} 条；基准日无库记录，事件徽章用现算`
+                );
+            } catch (e) {
+                setStatus(`加载失败：${e && e.message ? e.message : e}`);
+                if (histEl) histEl.innerHTML = '';
+                this.applyAsofEventSource(host, { asofEvent: null, liveLastEvent });
+            }
+        };
+
+        const runRecompute = async (mode) => {
+            const btns = panel.querySelectorAll('[data-ms-smc-recompute]');
+            btns.forEach((b) => {
+                b.disabled = true;
+            });
+            setStatus(mode === 'today' ? '正在补算当日…' : `正在补算近 ${days} 日…`);
+            try {
+                const out = await this.recomputeSymbolSmcEvents({
+                    code: ctx.code,
+                    market_type: marketType,
+                    mode,
+                    days,
+                    trade_date: asof || undefined,
+                });
+                const saved = out.saved != null ? out.saved : '--';
+                const hits = out.hit_count != null ? out.hit_count : '--';
+                setStatus(`补算完成：命中 ${hits}，写入 ${saved}。正在刷新…`);
+                await load();
+            } catch (e) {
+                setStatus(`补算失败：${e && e.message ? e.message : e}`);
+            } finally {
+                btns.forEach((b) => {
+                    b.disabled = false;
+                });
+            }
+        };
+
+        panel.querySelectorAll('[data-ms-smc-recompute]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-ms-smc-recompute') || 'days';
+                runRecompute(mode);
+            });
+        });
+
+        load();
     },
 
     renderEmbedded(host, payload, opts) {
@@ -537,6 +741,18 @@ const MarketStructureTool = {
 
         const smc = ms.smc || null;
         const keyLevels = o.keyLevels || null;
+        const marketType = this.resolveMarketType(o, payload);
+        const assetLabel =
+            o.assetLabel ||
+            (marketType === 'CN_IDX'
+                ? '指数'
+                : marketType === 'CN_IND'
+                  ? '行业板块'
+                  : marketType === 'CN_CON'
+                    ? '概念板块'
+                    : marketType === 'HK'
+                      ? '港股'
+                      : '个股');
         const svg = this.buildZigzagSvg(points, {
             zones: this._smcZonesForSvg(smc),
             lastEvent: smc && smc.last_event ? smc.last_event : null,
@@ -577,13 +793,13 @@ const MarketStructureTool = {
                 (wSvg
                     ? `<div class="ms-zigzag-wrap">${wSvg}<p class="ms-muted ms-chart-hint">周线示意折线（含 SMC 价区，结构标注旁为对应价格）</p></div>`
                     : '') +
-                this.renderSmcSection(wSmc) +
+                this.renderSmcSection(wSmc, { includeEventsPanel: false }) +
                 `</div></details>`;
         }
 
         host.innerHTML =
             `<div class="ms-result-wrap">` +
-            `<div class="ms-meta">个股 ${this.esc(code)} ${this.esc(name)} · 基准日 ${this.esc(asof || '--')}` +
+            `<div class="ms-meta">${this.esc(assetLabel)} ${this.esc(code)} ${this.esc(name)} · 基准日 ${this.esc(asof || '--')}` +
             ` · ${this.esc(this.adjustLabel(pa))} · ZigZag 分形 · SMC</div>` +
             cautionHtml +
             dualTrendHtml +
@@ -604,6 +820,17 @@ const MarketStructureTool = {
             `</details>` +
             `<p class="ms-disclaimer">规则模板，非投资建议；SMC 与形态短期三态并列，不互相覆盖；不入策略硬筛；周线逆势提示不否决 URT/GMS 正式买点。</p>` +
             `</div>`;
+
+        if (o.skipSmcEventsHistory !== true && code) {
+            this.bindSmcStoredEvents(host, {
+                code,
+                name,
+                asof,
+                market_type: marketType,
+                days: o.smcEventDays || 60,
+                liveLastEvent: smc && smc.last_event ? smc.last_event : null,
+            });
+        }
     },
 
     formatPlainText(ms, meta) {

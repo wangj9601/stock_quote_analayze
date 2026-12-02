@@ -565,6 +565,106 @@ def get_smc_event_detail(db: Session, event_id: int) -> Optional[Dict[str, Any]]
     return _row_to_item(row, include_detail=True)
 
 
+def list_smc_events_for_symbol(
+    db: Session,
+    *,
+    code: str,
+    market_type: str = "CN",
+    period: str = "daily",
+    asof: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 120,
+) -> Dict[str, Any]:
+    """分析页：精确 code 查询历史事件 + 可选 asof 当日事件。"""
+    code_s = str(code or "").strip()
+    mkt = str(market_type or "CN").strip().upper() or "CN"
+    prd = str(period or "daily").strip().lower() or "daily"
+    asof_s = _as_iso_date(asof)
+    start_s = _as_iso_date(start_date)
+    end_s = _as_iso_date(end_date) or asof_s
+    lim = max(1, min(500, int(limit or 120)))
+
+    is_pg = _is_postgres(db)
+    clauses = ["market_type = :mkt", "period = :prd", "code = :code"]
+    params: Dict[str, Any] = {"mkt": mkt, "prd": prd, "code": code_s}
+    if start_s:
+        clauses.append("trade_date >= :start_date")
+        params["start_date"] = _as_date_obj(start_s) if is_pg else start_s
+    if end_s:
+        clauses.append("trade_date <= :end_date")
+        params["end_date"] = _as_date_obj(end_s) if is_pg else end_s
+    where_sql = " AND ".join(clauses)
+
+    hist_stmt = text(
+        f"""
+        SELECT
+            id, code, name, market_type, period, trade_date,
+            event_type, direction, event_key, event_key_label,
+            level, level_date, close, excess_pct, buffer_mult, atr,
+            trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+            active_ob_count, open_fvg_count,
+            nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+            nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            smc_summary, updated_at
+        FROM smc_structure_events
+        WHERE {where_sql}
+        ORDER BY trade_date DESC, id DESC
+        LIMIT :lim
+        """
+    )
+    history_rows = db.execute(hist_stmt, {**params, "lim": lim}).fetchall()
+    history = [_row_to_item(r, include_detail=False) for r in history_rows]
+
+    asof_event = None
+    if asof_s:
+        for item in history:
+            if str(item.get("trade_date") or "")[:10] == asof_s:
+                asof_event = item
+                break
+        if asof_event is None:
+            one = db.execute(
+                text(
+                    """
+                    SELECT
+                        id, code, name, market_type, period, trade_date,
+                        event_type, direction, event_key, event_key_label,
+                        level, level_date, close, excess_pct, buffer_mult, atr,
+                        trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+                        active_ob_count, open_fvg_count,
+                        nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+                        nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+                        smc_summary, updated_at
+                    FROM smc_structure_events
+                    WHERE market_type = :mkt AND period = :prd AND code = :code
+                      AND trade_date = :td
+                    LIMIT 1
+                    """
+                ),
+                {
+                    "mkt": mkt,
+                    "prd": prd,
+                    "code": code_s,
+                    "td": _as_date_obj(asof_s) if is_pg else asof_s,
+                },
+            ).fetchone()
+            if one:
+                asof_event = _row_to_item(one, include_detail=False)
+
+    return {
+        "code": code_s,
+        "market_type": mkt,
+        "period": prd,
+        "asof": asof_s,
+        "asof_event": asof_event,
+        "asof_source": "db" if asof_event else "none",
+        "history": history,
+        "history_count": len(history),
+        "start_date": start_s,
+        "end_date": end_s,
+    }
+
+
 def list_available_event_dates(
     db: Session,
     *,

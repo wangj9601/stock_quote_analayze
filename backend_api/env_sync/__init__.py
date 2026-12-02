@@ -90,6 +90,7 @@ RESOURCE_COMPUTED = [
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
+    "smc_structure_events",
 ]
 
 # —— 复权因子（日期可选：不填=全库；填写则按 trade_date 过滤）——
@@ -490,6 +491,12 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "desc": "market_daily_mainline_hits（建议与复盘指标同批）",
                 "requires_date_range": True,
             },
+            {
+                "code": "smc_structure_events",
+                "name": "SMC结构事件",
+                "desc": "smc_structure_events；含个股/指数/板块等 market_type，按 trade_date",
+                "requires_date_range": True,
+            },
         ],
     },
     {
@@ -658,7 +665,7 @@ def catalog_for_api() -> Dict[str, Any]:
             {
                 "code": "computed_results",
                 "name": "预计算与复盘（全部）",
-                "desc": "RS/策略信号/指数日线/板块资金流/涨停池/复盘/简报，须日期范围",
+                "desc": "RS/策略信号/指数日线/板块资金流/涨停池/复盘/简报/SMC结构事件，须日期范围",
             },
             {
                 "code": "adj_factors",

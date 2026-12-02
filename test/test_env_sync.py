@@ -91,6 +91,9 @@ def test_expand_modules_granular():
     assert "gms_signal_trace" in expand_modules(["computed_results"])
     assert "sepa_signal_trace" in expand_modules(["computed_results"])
     assert "cupb_signal_trace" in expand_modules(["computed_results"])
+    assert "smc_structure_events" in expand_modules(["computed_results"])
+    assert "smc_structure_events" in expand_modules(["computed_info"])
+    assert expand_modules(["smc_structure_events"]) == ["smc_structure_events"]
     assert "cupb_strategy_configs" in expand_modules(["strategy_configs"])
     assert "stock_recommend_brief" in expand_modules(["computed_info"])
     assert expand_modules(["rs_ratings"]) == ["rs_ratings"]
@@ -118,6 +121,7 @@ def test_expand_modules_granular():
     assert needs_date_range(["stock_margin_daily"]) is True
     assert needs_date_range(["rs_ratings"]) is True
     assert needs_date_range(["board_fund_flow_daily"]) is True
+    assert needs_date_range(["smc_structure_events"]) is True
     assert needs_date_range(["stock_adj_factor"]) is False
     assert needs_date_range(["stock_fina_indicator"]) is False
     assert needs_date_range(["stock_basic_info"]) is False
@@ -131,11 +135,13 @@ def test_expand_modules_granular():
     assert "stock_margin_daily" in ALL_RESOURCES
     assert "rs_ratings" in ALL_RESOURCES
     assert "market_daily_review" in ALL_RESOURCES
+    assert "smc_structure_events" in ALL_RESOURCES
     assert "stock_adj_factor" not in expand_modules(None)
     assert "stock_fina_indicator" not in expand_modules(None)
     assert "stock_fund_flow_daily" not in expand_modules(None)
     assert "stock_margin_daily" not in expand_modules(None)
     assert "rs_ratings" not in expand_modules(None)
+    assert "smc_structure_events" not in expand_modules(None)
     try:
         expand_modules(["no_such"])
         assert False
@@ -451,6 +457,140 @@ def test_margin_daily_roundtrip(db):
     saved = db.query(StockMarginDaily).filter_by(code="600519", trade_date="2024-01-02").one()
     assert saved.rzye == 1.2e9
     assert saved.name == "贵州茅台"
+
+
+def _ensure_smc_structure_events_table(db):
+    from sqlalchemy import text
+
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS smc_structure_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code VARCHAR(20) NOT NULL,
+                name VARCHAR(200),
+                market_type VARCHAR(10) NOT NULL DEFAULT 'CN',
+                period VARCHAR(16) NOT NULL DEFAULT 'daily',
+                trade_date TEXT NOT NULL,
+                event_type VARCHAR(16) NOT NULL,
+                direction VARCHAR(16) NOT NULL,
+                event_key VARCHAR(40) NOT NULL,
+                event_key_label VARCHAR(64),
+                level DOUBLE PRECISION,
+                level_date TEXT,
+                close DOUBLE PRECISION,
+                excess_pct DOUBLE PRECISION,
+                buffer_mult DOUBLE PRECISION,
+                atr DOUBLE PRECISION,
+                trend VARCHAR(24),
+                trend_label VARCHAR(32),
+                structure_bias VARCHAR(16),
+                structure_bias_label VARCHAR(16),
+                price_adjust VARCHAR(10) NOT NULL DEFAULT 'qfq',
+                active_ob_count INTEGER NOT NULL DEFAULT 0,
+                open_fvg_count INTEGER NOT NULL DEFAULT 0,
+                nearest_ob_direction VARCHAR(16),
+                nearest_ob_low DOUBLE PRECISION,
+                nearest_ob_high DOUBLE PRECISION,
+                nearest_fvg_direction VARCHAR(16),
+                nearest_fvg_low DOUBLE PRECISION,
+                nearest_fvg_high DOUBLE PRECISION,
+                smc_summary TEXT,
+                detail TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                UNIQUE (code, trade_date, market_type, period)
+            )
+            """
+        )
+    )
+    db.commit()
+
+
+def test_smc_structure_events_require_date_and_roundtrip(db):
+    """SMC 结构事件：须日期范围；个股/指数/板块同表往返 upsert。"""
+    from sqlalchemy import text
+
+    from backend_api.env_sync.services import export_modules
+    from backend_api.env_sync.services.computed_data import import_computed_results
+
+    _ensure_smc_structure_events_table(db)
+
+    try:
+        export_modules(db, ["smc_structure_events"])
+        assert False
+    except ValueError as e:
+        assert "start_date" in str(e)
+
+    seed_rows = [
+        ("600519", "贵州茅台", "CN", "daily", "2024-01-02", "CHOCH", "bullish", "choch_bullish"),
+        ("000001.SH", "上证指数", "CN_IDX", "daily", "2024-01-02", "BOS", "bearish", "bos_bearish"),
+        ("885566", "白酒", "CN_IND", "daily", "2024-01-02", "CHOCH", "bullish", "choch_bullish"),
+    ]
+    for code, name, mkt, period, td, et, direction, ekey in seed_rows:
+        db.execute(
+            text(
+                """
+                INSERT INTO smc_structure_events (
+                    code, name, market_type, period, trade_date,
+                    event_type, direction, event_key, event_key_label,
+                    close, excess_pct, price_adjust,
+                    active_ob_count, open_fvg_count, smc_summary, detail,
+                    created_at, updated_at
+                ) VALUES (
+                    :code, :name, :mkt, :period, :td,
+                    :et, :direction, :ekey, :elabel,
+                    :close, :excess, 'qfq',
+                    1, 2, :summary, :detail,
+                    :now, :now
+                )
+                """
+            ),
+            {
+                "code": code,
+                "name": name,
+                "mkt": mkt,
+                "period": period,
+                "td": td,
+                "et": et,
+                "direction": direction,
+                "ekey": ekey,
+                "elabel": ekey,
+                "close": 100.0,
+                "excess": 1.5,
+                "summary": f"{name} SMC",
+                "detail": '{"obs":[]}',
+                "now": "2024-01-02T10:00:00",
+            },
+        )
+    db.commit()
+
+    out = export_modules(
+        db,
+        ["smc_structure_events"],
+        start_date="2024-01-01",
+        end_date="2024-01-05",
+    )
+    bundle = out["bundles"]["computed_results"]
+    rows = bundle["items"]["smc_structure_events"]
+    assert len(rows) == 3
+    markets = {r["market_type"] for r in rows}
+    assert markets == {"CN", "CN_IDX", "CN_IND"}
+
+    db.execute(text("DELETE FROM smc_structure_events"))
+    db.commit()
+    assert db.execute(text("SELECT COUNT(*) FROM smc_structure_events")).scalar() == 0
+
+    result = import_computed_results(db, bundle, tables={"smc_structure_events"})
+    assert result["created"] + result["updated"] >= 3
+    assert not result["errors"]
+    assert db.execute(text("SELECT COUNT(*) FROM smc_structure_events")).scalar() == 3
+
+    # 再导入应更新而非再增
+    result2 = import_computed_results(db, bundle, tables={"smc_structure_events"})
+    assert result2["created"] == 0
+    assert result2["updated"] >= 3
+    assert db.execute(text("SELECT COUNT(*) FROM smc_structure_events")).scalar() == 3
 
 
 def test_computed_results_require_date_and_roundtrip(db):

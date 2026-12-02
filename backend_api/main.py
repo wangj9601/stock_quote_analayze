@@ -470,6 +470,13 @@ except ImportError as e:
     market_structure_router = None
 
 try:
+    from .stock.smc_events_analysis_routes import router as smc_events_analysis_router
+    print("smc_events_analysis_router 导入成功")
+except ImportError as e:
+    print(f"smc_events_analysis_router 导入失败: {e}")
+    smc_events_analysis_router = None
+
+try:
     from .stock.gann_trend_routes import router as gann_trend_router
     print("gann_trend_router 导入成功")
 except ImportError as e:
@@ -835,6 +842,7 @@ _include_router(app, industry_index_analysis_router, "行业指数分析")
 _include_router(app, concept_index_analysis_router, "概念指数分析")
 _include_router(app, pattern_router, "形态识别")
 _include_router(app, market_structure_router, "波段与趋势")
+_include_router(app, smc_events_analysis_router, "分析-SMC事件")
 _include_router(app, gann_trend_router, "江恩趋势")
 _include_router(app, hk_stock_router, "港股")
 _include_router(app, quotes_router, "quotes")

@@ -3066,6 +3066,7 @@ const StockMultiStrategy = {
                         nearest_support: lvData.nearest_support,
                         nearest_resistance: lvData.nearest_resistance,
                     },
+                    market_type: this._inferObserveMarket((bundle.swing.fetched && bundle.swing.fetched.code) || (this.lastStock && this.lastStock.code)),
                 });
                 this.setBlockOk('ssaSwingStatus', '');
                 const st = document.getElementById('ssaSwingStatus');
@@ -4490,6 +4491,7 @@ const StockMultiStrategy = {
                         nearest_support: lvData.nearest_support,
                         nearest_resistance: lvData.nearest_resistance,
                     },
+                    market_type: this._inferObserveMarket((this.lastSwing && this.lastSwing.code) || (this.lastStock && this.lastStock.code)),
                 });
             }
         }
@@ -4632,6 +4634,7 @@ const StockMultiStrategy = {
                     nearest_support: lvData.nearest_support,
                     nearest_resistance: lvData.nearest_resistance,
                 },
+                market_type: this._inferObserveMarket((fetched && fetched.code) || code || (this.lastStock && this.lastStock.code)),
             });
             this.lastSwing = {
                 ok: !!(fetched.market_structure && fetched.market_structure.ok !== false),
