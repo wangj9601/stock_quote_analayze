@@ -56,13 +56,13 @@ def normalize_modules(modules: List[str] | None) -> List[str]:
     return expand_modules(modules)
 
 
-def export_modules(
-    db: Session,
+def resolve_sync_date_range(
     modules: List[str] | None = None,
     *,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """按所选模块校验日期（与 export 同一套上限），供 pull 预检与 export 共用。"""
     resources = expand_modules(modules)
     parts = split_resources(resources)
     has_quotes = bool(parts["quotes"])
@@ -85,14 +85,14 @@ def export_modules(
             labels.append("资金流")
         if has_computed:
             labels.append("预计算/复盘")
-        date_range = validate_date_range(
+        return validate_date_range(
             start_date,
             end_date,
             require=True,
             max_days=lim,
             label="/".join(labels),
         )
-    elif has_adj or has_fina or start_date or end_date:
+    if has_adj or has_fina or start_date or end_date:
         # 复权与财务共用可选日期；跨度取更宽的上限，避免勾选财务时被复权上限误伤
         lim = max_adj_factor_sync_days()
         if has_fina:
@@ -100,19 +100,32 @@ def export_modules(
         label = "财务指标" if has_fina and not has_adj else (
             "复权因子" if has_adj and not has_fina else "数据"
         )
-        date_range = validate_date_range(
+        return validate_date_range(
             start_date,
             end_date,
             require=False,
             max_days=lim,
             label=label,
         )
-    else:
-        date_range = validate_date_range(
-            start_date,
-            end_date,
-            require=needs_date_range(resources),
-        )
+    return validate_date_range(
+        start_date,
+        end_date,
+        require=needs_date_range(resources),
+    )
+
+
+def export_modules(
+    db: Session,
+    modules: List[str] | None = None,
+    *,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    resources = expand_modules(modules)
+    parts = split_resources(resources)
+    date_range = resolve_sync_date_range(
+        resources, start_date=start_date, end_date=end_date
+    )
 
     bundles: Dict[str, Any] = {}
     label = _env_label()

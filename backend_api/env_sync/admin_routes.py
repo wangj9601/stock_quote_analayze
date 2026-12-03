@@ -28,7 +28,12 @@ from backend_api.env_sync.config_store import (
     write_audit,
 )
 from backend_api.env_sync.bundle import merge_results
-from backend_api.env_sync.services import export_modules, import_modules, normalize_modules
+from backend_api.env_sync.services import (
+    export_modules,
+    import_modules,
+    normalize_modules,
+    resolve_sync_date_range,
+)
 from backend_api.env_sync.services.computed_data import iter_computed_results_push_chunks
 from backend_api.env_sync.services.market_data import (
     iter_adj_factor_push_chunks,
@@ -287,26 +292,66 @@ def _prod_headers(key: str) -> Dict[str, str]:
     }
 
 
+def _safe_remote_detail(body: str) -> Optional[str]:
+    """从远端 JSON/文本中提取可对用户展示的已知校验信息（避免回传任意内网指纹）。"""
+    raw = (body or "").strip()
+    if not raw:
+        return None
+    detail = raw
+    if raw.startswith("{"):
+        try:
+            import json
+
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("detail") is not None:
+                d = parsed.get("detail")
+                detail = d if isinstance(d, str) else str(d)
+        except Exception:
+            return None
+    detail = str(detail).strip()
+    if not detail:
+        return None
+    # 白名单：仅透出我们自己的业务校验文案 / 已知 export 失败类型
+    allow_markers = (
+        "未知同步模块",
+        "日期跨度",
+        "超过上限",
+        "必须指定 start_date",
+        "start_date 不能晚于",
+        "请至少选择一个同步模块",
+        "export 阶段",
+        "OverflowError",
+        "MemoryError",
+        "RuntimeError",
+    )
+    if any(m in detail for m in allow_markers):
+        return detail[:300]
+    return None
+
+
 def _remote_fail_detail(action: str, status_code: int, body: str) -> str:
-    # 脱敏：不回传远端响应体，避免 SSRF 探测内网服务指纹
-    text = f"(已省略远端响应体, len={(len(body) if body else 0)})"
+    # 脱敏：默认不回传远端响应体，避免 SSRF 探测内网服务指纹；
+    # 但对已知业务校验文案做白名单透出，便于排查日期上限/未知模块等问题。
+    redacted = f"(已省略远端响应体, len={(len(body) if body else 0)})"
+    safe = _safe_remote_detail(body)
+    text = safe or redacted
     if status_code == 401:
         return (
             f"{action} 失败 HTTP 401：生产 Sync Key 无效或未启用校验。"
             f"请在生产管理端「服务端 Sync Key」添加/生成一把 Key 并启用校验后，"
             f"把同一明文 Key 填到本地客户端。"
-            f" 响应: {text}"
+            f" 响应: {redacted}"
         )
     if status_code == 404:
         return (
             f"{action} 失败 HTTP 404：生产未注册 /api/env-sync/v1。"
-            f"请确认生产已部署 env_sync 并安装 httpx 后重启 API。 响应: {text}"
+            f"请确认生产已部署 env_sync 并安装 httpx 后重启 API。 响应: {redacted}"
         )
     if status_code == 413:
         return (
             f"{action} 失败 HTTP 413：请求体过大，被生产 nginx 拒绝（Request Entity Too Large）。"
             f"请在生产 nginx 的 location /api/ 将 client_max_body_size 调整为 200m 后 reload；"
-            f"或缩小同步范围（尤其缩短行情日期）。 响应: {text}"
+            f"或缩小同步范围（尤其缩短行情日期）。 响应: {redacted}"
         )
     if status_code == 502:
         return (
@@ -314,13 +359,29 @@ def _remote_fail_detail(action: str, status_code: int, body: str) -> str:
             f"单包过大）。board_data/quotes/adj_factors/fina_indicator 本地 Push 已分块，并会在 502 时自动对半拆"
             f"（ENV_SYNC_PUSH_ROW_CHUNK，默认 400）。请重启本地 API 后再试；"
             f"生产请部署批量 UPSERT 版本，并检查 gunicorn --timeout 与 nginx proxy_read_timeout（建议≥600s）/ API 日志。"
-            f" 响应: {text}"
+            f" 响应: {redacted}"
         )
-    if status_code == 400 and "未知同步模块" in text:
+    if status_code == 400 and safe and "未知同步模块" in safe:
         return (
-            f"{action} 失败 HTTP 400：生产端不识别该同步模块（{text}）。"
-            f"若涉及 frontend_permissions / frontend_roles / role_permissions / permissions_resources，"
-            f"请将含权限资源同步的 env_sync 版本部署到生产并重启 API 后再试。"
+            f"{action} 失败 HTTP 400：生产端不识别该同步模块（{safe}）。"
+            f"若涉及 frontend_permissions / frontend_roles / role_permissions / permissions_resources / "
+            f"smc_structure_events，请将对应 env_sync 版本部署到生产并重启 API 后再试。"
+        )
+    if status_code == 400 and safe and ("日期跨度" in safe or "超过上限" in safe):
+        return (
+            f"{action} 失败 HTTP 400：{safe}。"
+            f"请缩短日期区间后分批同步（预计算/SMC 默认上限 366 天）。"
+        )
+    if status_code >= 500 and (
+        (safe and ("export 阶段" in safe or "OverflowError" in safe or "MemoryError" in safe))
+        or ("export" in (action or "").lower())
+    ):
+        hint = f"：{safe}" if safe else f"：{redacted}"
+        return (
+            f"{action} 失败 HTTP {status_code}{hint}。"
+            f"常见原因：SMC/预计算整段同步体积过大导致生产进程异常。"
+            f"请改用「异步 Pull」并缩短日期（建议按月），或确认生产已部署"
+            f"「默认同步不含 smc detail」的版本。"
         )
     return f"{action} 失败 HTTP {status_code}: {text}"
 
@@ -478,6 +539,10 @@ def admin_pull(
     """从生产 export，写入本地。"""
     try:
         mods = normalize_modules(body.modules)
+        # 与生产 export 同一套日期上限，先本地预检，避免只看到脱敏的 HTTP 400
+        resolve_sync_date_range(
+            mods, start_date=body.start_date, end_date=body.end_date
+        )
         cred = resolve_client_credentials(db)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -738,6 +803,9 @@ def admin_async_push(
     """异步 Push：本地落盘分片后逐片上传生产（同步 push 仍保留）。"""
     try:
         mods = normalize_modules(body.modules)
+        resolve_sync_date_range(
+            mods, start_date=body.start_date, end_date=body.end_date
+        )
         cred = resolve_client_credentials(db)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -777,6 +845,9 @@ def admin_async_pull(
     """异步 Pull：请求生产异步 export，下载分片后本地导入（同步 pull 仍保留）。"""
     try:
         mods = normalize_modules(body.modules)
+        resolve_sync_date_range(
+            mods, start_date=body.start_date, end_date=body.end_date
+        )
         cred = resolve_client_credentials(db)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

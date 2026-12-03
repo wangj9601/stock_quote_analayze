@@ -71,7 +71,9 @@ COMPUTED_TABLES = (
     "smc_structure_events",
 )
 
-SMC_EVENT_FIELDS = [
+# detail 含 order_blocks/fvgs/points，单行可达数 KB；整年同步易 OOM/500。
+# 默认不同步 detail（列表字段 + smc_summary 足够；需要时设 ENV_SYNC_SMC_INCLUDE_DETAIL=1）。
+SMC_EVENT_FIELDS_CORE = [
     "code",
     "name",
     "market_type",
@@ -101,11 +103,18 @@ SMC_EVENT_FIELDS = [
     "nearest_fvg_low",
     "nearest_fvg_high",
     "smc_summary",
-    "detail",
     "created_at",
     "updated_at",
 ]
+SMC_EVENT_FIELDS = list(SMC_EVENT_FIELDS_CORE) + ["detail"]
 SMC_EVENT_JSON_FIELDS = frozenset({"detail"})
+
+
+def _smc_sync_fields(*, include_detail: Optional[bool] = None) -> List[str]:
+    if include_detail is None:
+        flag = (os.getenv("ENV_SYNC_SMC_INCLUDE_DETAIL") or "").strip().lower()
+        include_detail = flag in ("1", "true", "yes", "on")
+    return list(SMC_EVENT_FIELDS if include_detail else SMC_EVENT_FIELDS_CORE)
 
 ZT_POOL_FIELDS = [
     "code",
@@ -502,7 +511,7 @@ def export_computed_results(
             date_col="trade_date",
             start=start,
             end=end,
-            fields=SMC_EVENT_FIELDS,
+            fields=_smc_sync_fields(),
         )
 
     bundle = make_bundle(module="computed_results", items=items, env_label=env_label)
@@ -985,14 +994,18 @@ def import_computed_results(
         db.commit()
 
     if "smc_structure_events" in want:
+        smc_rows = items.get("smc_structure_events") or []
+        # 包内带 detail 才写入；默认导出不含 detail，避免把库内已有 detail 覆盖成 NULL
+        include_detail = any(isinstance(r, dict) and "detail" in r for r in smc_rows)
+        smc_fields = _smc_sync_fields(include_detail=include_detail)
         _import_raw_upsert(
             db,
             "smc_structure_events",
             conflict_cols=["code", "trade_date", "market_type", "period"],
-            fields=SMC_EVENT_FIELDS,
-            rows=items.get("smc_structure_events") or [],
+            fields=smc_fields,
+            rows=smc_rows,
             result=result,
-            json_fields=set(SMC_EVENT_JSON_FIELDS),
+            json_fields=set(SMC_EVENT_JSON_FIELDS) if include_detail else set(),
         )
 
     return result

@@ -28,9 +28,36 @@ def json_safe(value: Any) -> Any:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, dict):
-        return {k: json_safe(v) for k, v in value.items()}
+        return {str(k): json_safe(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [json_safe(v) for v in value]
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        # 超大整数会导致部分 JSON 编码器 OverflowError
+        if value.bit_length() > 53:
+            return str(value)
+        return value
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            return None
+        return value
+    # Decimal / numpy 标量等
+    try:
+        from decimal import Decimal
+
+        if isinstance(value, Decimal):
+            f = float(value)
+            if f != f or f in (float("inf"), float("-inf")):
+                return None
+            return f
+    except Exception:
+        pass
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        try:
+            return bytes(value).decode("utf-8", errors="replace")
+        except Exception:
+            return str(value)
     return value
 
 

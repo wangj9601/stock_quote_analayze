@@ -576,6 +576,8 @@ def test_smc_structure_events_require_date_and_roundtrip(db):
     assert len(rows) == 3
     markets = {r["market_type"] for r in rows}
     assert markets == {"CN", "CN_IDX", "CN_IND"}
+    # 默认不同步重字段 detail
+    assert all("detail" not in r for r in rows)
 
     db.execute(text("DELETE FROM smc_structure_events"))
     db.commit()
@@ -591,6 +593,40 @@ def test_smc_structure_events_require_date_and_roundtrip(db):
     assert result2["created"] == 0
     assert result2["updated"] >= 3
     assert db.execute(text("SELECT COUNT(*) FROM smc_structure_events")).scalar() == 3
+
+
+def test_smc_structure_events_include_detail_when_env_set(db, monkeypatch):
+    from sqlalchemy import text
+
+    from backend_api.env_sync.services import export_modules
+
+    _ensure_smc_structure_events_table(db)
+    db.execute(
+        text(
+            """
+            INSERT INTO smc_structure_events (
+                code, name, market_type, period, trade_date,
+                event_type, direction, event_key, price_adjust,
+                active_ob_count, open_fvg_count, detail, created_at, updated_at
+            ) VALUES (
+                '600519', '贵州茅台', 'CN', 'daily', '2024-02-01',
+                'CHOCH', 'bullish', 'choch_bullish', 'qfq',
+                0, 0, '{"obs":[1]}', '2024-02-01T10:00:00', '2024-02-01T10:00:00'
+            )
+            """
+        )
+    )
+    db.commit()
+    monkeypatch.setenv("ENV_SYNC_SMC_INCLUDE_DETAIL", "1")
+    out = export_modules(
+        db,
+        ["smc_structure_events"],
+        start_date="2024-02-01",
+        end_date="2024-02-01",
+    )
+    rows = out["bundles"]["computed_results"]["items"]["smc_structure_events"]
+    assert len(rows) == 1
+    assert "detail" in rows[0]
 
 
 def test_computed_results_require_date_and_roundtrip(db):
@@ -1684,3 +1720,41 @@ def test_remote_fail_detail_unknown_module_hint():
     )
     assert "部署" in msg
     assert "frontend_permissions" in msg
+
+
+def test_remote_fail_detail_date_span_hint():
+    from backend_api.env_sync.admin_routes import _remote_fail_detail
+
+    body = '{"detail":"预计算/复盘日期跨度 368 天超过上限 366 天，请缩小范围后分批同步"}'
+    msg = _remote_fail_detail("生产 export", 400, body)
+    assert "368" in msg
+    assert "366" in msg
+    assert "分批同步" in msg
+
+
+def test_remote_fail_detail_export_overflow_hint():
+    from backend_api.env_sync.admin_routes import _remote_fail_detail
+
+    body = '{"detail":"RuntimeError: export 阶段 [computed_results] 失败: OverflowError"}'
+    msg = _remote_fail_detail("生产 export", 500, body)
+    assert "OverflowError" in msg
+    assert "异步 Pull" in msg
+
+
+def test_resolve_sync_date_range_rejects_smc_over_limit():
+    import pytest
+    from backend_api.env_sync.services import resolve_sync_date_range
+
+    with pytest.raises(ValueError, match="超过上限"):
+        resolve_sync_date_range(
+            ["smc_structure_events"],
+            start_date="2025-12-01",
+            end_date="2026-12-03",
+        )
+
+    ok = resolve_sync_date_range(
+        ["smc_structure_events"],
+        start_date="2025-12-01",
+        end_date="2026-12-01",
+    )
+    assert ok["start"] is not None and ok["end"] is not None

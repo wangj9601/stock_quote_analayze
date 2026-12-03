@@ -494,7 +494,7 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
             {
                 "code": "smc_structure_events",
                 "name": "SMC结构事件",
-                "desc": "smc_structure_events；含个股/指数/板块等 market_type，按 trade_date",
+                "desc": "smc_structure_events；含个股/指数/板块等 market_type，按 trade_date；默认同步不含重字段 detail（可用 ENV_SYNC_SMC_INCLUDE_DETAIL=1 打开；大体量请用异步 Pull）",
                 "requires_date_range": True,
             },
         ],
