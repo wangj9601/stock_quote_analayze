@@ -255,12 +255,18 @@
 }
 
 .recommend-detail {
+  /* common.css 的 *{margin:0} 会清掉对话框默认的 margin:auto，窗口会贴在左上角 */
   width: min(920px, calc(100vw - 32px));
+  height: fit-content;
   max-height: min(80vh, 760px);
+  margin: auto;
   padding: 0;
   border: 1px solid #d5dbe3;
   background: #fff;
   color: #1c2430;
+  position: fixed;
+  inset: 0;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
 }
 
 .recommend-detail::backdrop {

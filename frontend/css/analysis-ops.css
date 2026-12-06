@@ -1278,6 +1278,11 @@ body.ops-map[data-channel="analyze"] .recommend-detail {
     border: 1px solid rgba(217, 226, 236, 0.16);
     background: #121a24;
     color: var(--ops-ink);
+    margin: auto;
+    position: fixed;
+    inset: 0;
+    height: fit-content;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
 }
 
 body.ops-map[data-channel="analyze"] .recommend-detail-head {
