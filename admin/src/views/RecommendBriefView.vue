@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2>策略推荐</h2>
-        <p class="subtitle">前台在交易频道。日终简报重跑、asof 历史核对、Excel/PDF 导出与纸面 KPI</p>
+        <p class="subtitle">前台在交易频道。重跑每日推荐时会同时生成结构资金四条清单。日终简报重跑、asof 历史核对、Excel/PDF 导出与纸面 KPI</p>
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openRerun">重跑生成</el-button>

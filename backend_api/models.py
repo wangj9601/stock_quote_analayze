@@ -3360,3 +3360,23 @@ class StockRecommendBrief(Base):
         Index("idx_stock_recommend_brief_horizon_asof", "horizon", "asof_date"),
     )
 
+
+class StockStructureIdea(Base):
+    """结构资金清单：每个截至日、每条思路一行。"""
+
+    __tablename__ = "stock_structure_idea"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    asof_date = Column(Date, nullable=False, index=True)
+    idea_key = Column(String(32), nullable=False)
+    idea_name = Column(String(32), nullable=False)
+    items_json = Column(JSON, nullable=False, default=list)
+    summary_json = Column(JSON, nullable=True)
+    generated_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("asof_date", "idea_key", name="uq_stock_structure_idea_asof_key"),
+        Index("idx_stock_structure_idea_asof", "asof_date"),
+    )
+

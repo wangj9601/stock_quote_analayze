@@ -169,3 +169,30 @@ def kpi_touch_rate(
         db, asof_date=asof_date, horizon=horizon, forward_days=forward_days
     )
     return {"success": True, "data": data}
+
+
+@router.get("/structure-ideas")
+def get_structure_ideas(
+    asof_date: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _: None = Depends(require_permission("channel.analyze.tab.recommend")),
+):
+    from backend_core.recommend.structure_store import list_structure_ideas
+
+    data = list_structure_ideas(db, asof_date=asof_date)
+    if not data.get("ideas"):
+        raise HTTPException(status_code=404, detail="暂无该日期结构资金清单")
+    return {"success": True, "data": data}
+
+
+@router.get("/structure-ideas/asof-dates")
+def list_structure_asof_dates(
+    limit: int = Query(60, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _: None = Depends(require_permission("channel.analyze.tab.recommend")),
+):
+    from backend_core.recommend.structure_store import list_structure_asof_dates as _dates
+
+    return {"success": True, "data": _dates(db, limit=limit)}

@@ -41,6 +41,27 @@ def run_recommend_brief_job(
             if not asof_date:
                 asof_date = daily.get("asof_date")
                 result["asof_date"] = asof_date
+            if not late_run:
+                try:
+                    from backend_core.recommend.structure_ideas import generate_structure_ideas
+
+                    ideas = generate_structure_ideas(db, asof_date=asof_date, persist=True)
+                    result["structure_ideas"] = {
+                        "asof_date": ideas.get("asof_date"),
+                        "ideas": [
+                            {
+                                "idea_key": idea.get("idea_key"),
+                                "counts": (idea.get("summary") or {}).get("counts"),
+                            }
+                            for idea in (ideas.get("ideas") or [])
+                        ],
+                    }
+                except Exception:
+                    logger.exception("结构资金清单生成失败")
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
 
         if "weekly" in want:
             weekly = generate_weekly_watch(

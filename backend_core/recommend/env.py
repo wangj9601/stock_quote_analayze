@@ -483,16 +483,25 @@ def load_quotes_snapshot(
         return {}
     out: Dict[str, Dict[str, Any]] = {}
     try:
+        lookback = max(2, ANTI_CHASE_LOOKBACK_DAYS)
         rows = db.execute(
             text(
                 """
                 SELECT code, date::text, open, high, low, close, change_percent
-                FROM historical_quotes
-                WHERE code IN :codes AND date <= :asof
-                ORDER BY code, date DESC
+                FROM (
+                    SELECT code, date, open, high, low, close, change_percent,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY code ORDER BY CAST(date AS TEXT) DESC
+                           ) AS rn
+                    FROM historical_quotes
+                    WHERE code IN :codes
+                      AND CAST(date AS TEXT) <= :asof
+                ) q
+                WHERE rn <= :n
+                ORDER BY code, rn
                 """
             ).bindparams(bindparam("codes", expanding=True)),
-            {"codes": list(set(norm)), "asof": asof_date},
+            {"codes": list(set(norm)), "asof": asof_date, "n": lookback + 1},
         ).fetchall()
     except Exception as e:
         logger.warning("load_quotes_snapshot failed: %s", e)
@@ -507,7 +516,6 @@ def load_quotes_snapshot(
         code = str(r[0]).strip()
         by_code.setdefault(code, []).append(r)
 
-    lookback = max(2, ANTI_CHASE_LOOKBACK_DAYS)
     for code, hist in by_code.items():
         latest = hist[0]
         close = float(latest[5]) if latest[5] is not None else None

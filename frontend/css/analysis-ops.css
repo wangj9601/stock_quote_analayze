@@ -1274,6 +1274,31 @@ body.ops-map[data-channel="analyze"] .dr-toolbar .btn[aria-busy="true"] {
 }
 
 /* —— 策略推荐 —— */
+body.ops-map[data-channel="analyze"] .recommend-detail {
+    border: 1px solid rgba(217, 226, 236, 0.16);
+    background: #121a24;
+    color: var(--ops-ink);
+}
+
+body.ops-map[data-channel="analyze"] .recommend-detail-head {
+    border-bottom-color: rgba(217, 226, 236, 0.12);
+}
+
+body.ops-map[data-channel="analyze"] .recommend-detail-head p,
+body.ops-map[data-channel="analyze"] .recommend-detail-table .detail-zh,
+body.ops-map[data-channel="analyze"] .recommend-detail-table th {
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .recommend-detail-table th {
+    background: #182230;
+}
+
+body.ops-map[data-channel="analyze"] .recommend-detail-table th,
+body.ops-map[data-channel="analyze"] .recommend-detail-table td {
+    border-bottom-color: rgba(217, 226, 236, 0.1);
+}
+
 body.ops-map[data-channel="analyze"] .recommend-meta,
 body.ops-map[data-channel="analyze"] .recommend-filters label,
 body.ops-map[data-channel="analyze"] .recommend-table .ops-none,

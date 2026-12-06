@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="css/ops-responsive.css?v=20261201-navfs">
     <link rel="stylesheet" href="css/analysis.css?v=20261201-smcbadge">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
-    <link rel="stylesheet" href="css/recommend.css?v=20261206-trade">
+    <link rel="stylesheet" href="css/recommend.css?v=20261206-detail">
     <script>
         (function () {
             try {
@@ -23,7 +23,7 @@
             } catch (e) { /* ignore */ }
         })();
     </script>
-    <link rel="stylesheet" href="css/analysis-ops.css?v=20261109-lm-polish3">
+    <link rel="stylesheet" href="css/analysis-ops.css?v=20261206-detail">
     <link rel="stylesheet" href="css/index_detail.css?v=20261015-idx">
     <link rel="stylesheet" href="css/ops-surfaces.css?v=20261201-smcbadge">
 </head>
@@ -885,11 +885,15 @@
                 <!-- 策略推荐（日/周/月简报） -->
                 <div class="tab-panel" id="recommend">
                     <div class="recommend-workbench">
-                        <p class="recommend-desc">沪深300定仓位，风格指数与板块闸门、资金轮动、SMC 决定能不能做；策略买点仍是入口。规则合成参考，非投资建议</p>
-                        <p class="recommend-score-formula" title="S_total = max(0, (0.7*S_base + 0.3*S_sr) * E_slope)">
+                        <p class="recommend-desc" id="recommendDesc">沪深300定仓位，风格指数与板块闸门、资金轮动、SMC 决定能不能做；策略买点仍是入口。规则合成参考，非投资建议</p>
+                        <p class="recommend-score-formula" id="recommendFormula" title="S_total = max(0, (0.7*S_base + 0.3*S_sr) * E_slope)">
                             S_total = max(0, (0.7·S_base + 0.3·S_sr)·E_slope)；S_base=共振+质量+立场+角色(+主题+资金轮动确认)
                         </p>
-                        <div class="horizon-tabs" role="tablist" aria-label="推荐周期">
+                        <div class="horizon-tabs" role="tablist" aria-label="推荐来源">
+                            <button type="button" class="horizon-tab active" data-source="strategy" aria-selected="true">策略买点</button>
+                            <button type="button" class="horizon-tab" data-source="structure" aria-selected="false">结构资金</button>
+                        </div>
+                        <div class="horizon-tabs" id="recommendHorizonTabs" role="tablist" aria-label="推荐周期">
                             <button type="button" class="horizon-tab active" role="tab" aria-selected="true" data-horizon="daily" data-perm="channel.analyze.tab.recommend.daily">每日推荐</button>
                             <button type="button" class="horizon-tab" role="tab" aria-selected="false" data-horizon="weekly" data-perm="channel.analyze.tab.recommend.weekly">每周推荐</button>
                             <button type="button" class="horizon-tab" role="tab" aria-selected="false" data-horizon="monthly" data-perm="channel.analyze.tab.recommend.monthly">每月推荐</button>
@@ -899,6 +903,15 @@
                             <div class="recommend-filters">
                                 <label class="asof-label" title="简报快照截至日（asof）">截至日
                                     <select id="asofSelect"></select>
+                                </label>
+                                <label id="filterIdeaWrap" hidden>思路
+                                    <select id="filterIdea">
+                                        <option value="">全部</option>
+                                        <option value="rotation_repair">轮动修复</option>
+                                        <option value="structure_turn">结构转折</option>
+                                        <option value="trend_pullback">主升回踩</option>
+                                        <option value="weekly_hold">周线承接</option>
+                                    </select>
                                 </label>
                                 <label>立场
                                     <select id="filterAction">
@@ -959,6 +972,31 @@
                                 </tbody>
                             </table>
                         </section>
+
+                        <dialog class="recommend-detail" id="recommendDetail">
+                            <form method="dialog">
+                                <header class="recommend-detail-head">
+                                    <div>
+                                        <h3 id="recommendDetailTitle">推导明细</h3>
+                                        <p id="recommendDetailSub"></p>
+                                    </div>
+                                    <button type="submit" class="btn" value="cancel">关闭</button>
+                                </header>
+                                <div class="recommend-detail-body">
+                                    <table class="recommend-detail-table">
+                                        <thead>
+                                            <tr>
+                                                <th>分组</th>
+                                                <th>指标</th>
+                                                <th>数值</th>
+                                                <th>参数</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="recommendDetailBody"></tbody>
+                                    </table>
+                                </div>
+                            </form>
+                        </dialog>
 
                         <section class="risk-section" id="riskSection" aria-labelledby="riskSectionTitle" hidden>
                             <h2 id="riskSectionTitle">结构风险观察</h2>
@@ -2247,7 +2285,7 @@
     <script src="js/board_gate_ui.js?v=20261113-bgate1"></script>
     <script src="js/board_analysis_pdf.js"></script>
     <script src="js/board_analysis.js?v=20261113-bgate1"></script>
-    <script src="js/analysis.js?v=20261119-pick"></script>
+    <script src="js/analysis.js?v=20261206-detail"></script>
 </body>
 
 </html>

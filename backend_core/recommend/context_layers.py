@@ -180,6 +180,7 @@ def decide_context(snapshot: Dict[str, Any]) -> Dict[str, Any]:
             "stock_smc_bear": bool(snapshot.get("stock_smc_bear")),
             "below_bull_ob": bool(snapshot.get("below_bull_ob")),
             "stock_flow_out": bool(snapshot.get("stock_flow_out")),
+            "stock_flow": snapshot.get("stock_flow"),
             "short_only": short_only,
         },
     }
@@ -325,7 +326,7 @@ def _load_stock_flow(
             """
             SELECT code, main_net_inflow
             FROM stock_fund_flow_em_daily
-            WHERE trade_date = CAST(:asof AS date)
+            WHERE trade_date = :asof
               AND code IN :codes
             """
         ).bindparams(bindparam("codes", expanding=True)),
@@ -494,6 +495,7 @@ def snapshot_for_code(
         "stock_smc_bear": bool(slot.get("stock_smc_bear")),
         "below_bull_ob": close_below_bull_ob(close, event),
         "stock_flow_out": net is not None and float(net) < 0,
+        "stock_flow": None if net is None else float(net),
         "stock_event": event,
     }
 

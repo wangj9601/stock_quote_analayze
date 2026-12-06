@@ -9,6 +9,7 @@
 
   const state = {
     _inited: false,
+    source: "strategy",
     horizon: "daily",
     asof: null,
     brief: null,
@@ -180,6 +181,190 @@
       </details>`;
   }
 
+  const EVENT_ZH = {
+    choch_bullish: "看涨性质转换（CHOCH）",
+    choch_bearish: "看跌性质转换（CHOCH）",
+    bos_bullish: "看涨结构突破（BOS）",
+    bos_bearish: "看跌结构跌破（BOS）",
+    structure_shift_unconfirmed: "结构转换未确认",
+  };
+  const FLOW_ZH = {
+    main_uptrend: "主升确认",
+    reversal_alert: "反转预警",
+    weak_inflow: "弱势流入",
+    ebb_exit: "退潮离场",
+    left_ambush: "左侧潜伏",
+    bleeding: "持续失血",
+    improve_bid: "改善承接",
+    improve_hollow: "改善中空",
+  };
+  const REASON_ZH = {
+    rs_missing: "相对强度评级缺失，只列入观察",
+    left_ambush: "落后但资金回流，轨迹未进入改善前只观察",
+    away_from_zone: "现价不在看涨订单块或未回补缺口内",
+    limit_up: "涨停，不作为可执行",
+    stock_smc_bear: "个股当日结构事件看跌",
+    board_gate_avoid: "板块短线闸门为回避，买入改为观察",
+    board_gate_watch: "板块短线闸门为观望，买入改为观察",
+    flow_rotation_risk: "行业资金×轮动交叉信号为风险",
+    style_index_bear: "对应风格指数立场走弱",
+    style_smc_bear: "对应风格指数当日结构看跌",
+    below_bull_ob: "收盘跌破看涨订单块下沿",
+    stock_flow_out: "个股主力净流入为负",
+    midlong_avoid_medium: "中长线闸门回避，中线思路改为观察",
+    late_upper_shadow: "尾盘长上影，降为观察",
+    late_false_break: "尾盘假突破，降为观察",
+    out_of_weekly_pool: "不在周观察池内",
+    market_bear: "大盘立场走弱",
+    board_weak: "板块短窗斜率过弱",
+    e_slope_floor: "环境乘数触及地板",
+    theme_board_cap: "同一主题板块名额已满",
+  };
+  const ZONE_ZH = {
+    smc_ob: "看涨订单块（OB）",
+    smc_fvg: "看涨未回补缺口（FVG）",
+    smc_level: "突破位到收盘的价带",
+  };
+  const STANCE_ZH = { bull: "走强", bear: "走弱", neutral: "中性" };
+
+  function pushDetail(rows, group, en, zh, value, param) {
+    if (value == null || value === "") return;
+    rows.push({ group: group, en: en, zh: zh, value: String(value), param: param || "" });
+  }
+
+  function moneyText(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return "";
+    const sign = num < 0 ? "-" : "";
+    const abs = Math.abs(num);
+    if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)} 亿元`;
+    if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(2)} 万元`;
+    return `${sign}${abs.toFixed(0)} 元`;
+  }
+
+  function zoneSpan(zone) {
+    if (!zone || typeof zone !== "object") return "";
+    if (zone.low != null && zone.high != null) return `${zone.low} ~ ${zone.high}`;
+    if (zone.price != null) return String(zone.price);
+    return "";
+  }
+
+  function strategyDetailRows(it) {
+    const rows = [];
+    const strategies = Array.isArray(it.strategies) ? it.strategies : [];
+    pushDetail(rows, "策略", "primary_strategy", "主策略", it.primary_strategy, strategies.join("、"));
+    if (strategies.length) pushDetail(rows, "策略", "strategies", "共振策略", strategies.join("、"), "命中策略数 × 10 进入共振分");
+    const d = it.score_detail && typeof it.score_detail === "object" ? it.score_detail : {};
+    [
+      ["resonance", "共振分", d.resonance_note],
+      ["quality", "质量分", d.quality_note],
+      ["action_bonus", "立场加分", d.action_note],
+      ["role_bonus", "角色加分", d.role_note],
+      ["theme_bonus", "主题加分", d.theme_note],
+      ["flow_bonus", "资金轮动加分", d.flow_note],
+      ["s_base", "基础分", "共振 + 质量 + 立场 + 角色 + 主题 + 资金轮动"],
+      ["s_sr", "筹码峰贴合", d.s_sr_note],
+      ["e_slope", "环境乘数", d.e_slope_note],
+    ].forEach(([key, zh, param]) => {
+      if (d[key] == null) return;
+      const en = key === "s_base" ? "S_base" : key === "s_sr" ? "S_sr" : key === "e_slope" ? "E_slope" : key;
+      pushDetail(rows, "得分", en, zh, d[key], param);
+    });
+    pushDetail(rows, "得分", "S_total", "推荐分", it.recommend_score, "max(0, (0.7×S_base + 0.3×S_sr) × E_slope)");
+    const evidence = it.evidence && typeof it.evidence === "object" ? it.evidence : {};
+    const eInfo = evidence.e_slope && typeof evidence.e_slope === "object" ? evidence.e_slope : {};
+    pushDetail(rows, "环境", "E_market", "大盘环境乘数", eInfo.e_market, "沪深300近20日斜率映射");
+    pushDetail(rows, "环境", "E_board", "板块环境乘数", eInfo.e_board, "与大盘取较小值");
+    pushDetail(rows, "环境", "board_slope_20", "板块20日斜率", eInfo.board_slope_20, eInfo.floor != null ? `地板 ${eInfo.floor}` : "");
+    if ("floor_hit" in eInfo) pushDetail(rows, "环境", "floor_hit", "环境乘数触及地板", eInfo.floor_hit ? "是" : "否", "");
+    pushDetail(rows, "环境", "regime", "场景", it.regime || evidence.regime, "");
+    pushDetail(rows, "环境", "market_stance", "大盘立场", STANCE_ZH[evidence.market_stance] || evidence.market_stance, "");
+    const boardEnv = it.board_env && typeof it.board_env === "object" ? it.board_env : {};
+    const slopes = boardEnv.slopes && typeof boardEnv.slopes === "object" ? boardEnv.slopes : {};
+    Object.keys(slopes).forEach((window) => {
+      const payload = slopes[window];
+      const slope = payload && typeof payload === "object" ? payload.sector_slope : payload;
+      pushDetail(rows, "板块", `sector_slope_${window}`, `板块${window}日斜率`, slope, "");
+    });
+    const fund = boardEnv.fund_flow && typeof boardEnv.fund_flow === "object" ? boardEnv.fund_flow : {};
+    pushDetail(rows, "板块", "board_main_net_inflow", "行业主力净流入", moneyText(fund.main_net_inflow), fund.trade_date || "");
+    const ctx = evidence.context && typeof evidence.context === "object" ? evidence.context : {};
+    const style = ctx.style_index && typeof ctx.style_index === "object" ? ctx.style_index : {};
+    pushDetail(rows, "环境", style.ts_code || "style_index", "风格指数", style.name || style.ts_code, STANCE_ZH[ctx.style_stance] || ctx.style_stance || "");
+    pushDetail(rows, "环境", "gate_short", "短线闸门", ctx.gate_short, "");
+    pushDetail(rows, "环境", "gate_mid", "中长线闸门", ctx.gate_mid, "");
+    if (ctx.signal_key || ctx.signal_label) {
+      pushDetail(rows, "环境", ctx.signal_key || "flow_signal", FLOW_ZH[ctx.signal_key] || "行业资金×轮动", ctx.signal_key || ctx.signal_label, ctx.signal_label || "");
+    }
+    if ("stock_smc_bear" in ctx) pushDetail(rows, "环境", "stock_smc_bear", "个股结构看跌", ctx.stock_smc_bear ? "是" : "否", "");
+    if ("below_bull_ob" in ctx) pushDetail(rows, "环境", "below_bull_ob", "收盘在看涨订单块下方", ctx.below_bull_ob ? "是" : "否", "");
+    if (ctx.stock_flow != null || "stock_flow_out" in ctx) {
+      pushDetail(rows, "环境", "main_net_inflow", "主力净流入", moneyText(ctx.stock_flow) || (ctx.stock_flow_out ? "流出" : "未流出"), "小于 0 记为 stock_flow_out");
+    }
+    const quote = it.quote && typeof it.quote === "object" ? it.quote : {};
+    pushDetail(rows, "价位", "close", "收盘", quote.close, "");
+    if (quote.pct_chg != null) pushDetail(rows, "价位", "pct_chg", "涨跌幅", `${quote.pct_chg}%`, "");
+    if (quote.n_day_gain_pct != null) pushDetail(rows, "价位", "n_day_gain", "近端涨幅", `${quote.n_day_gain_pct}%`, "防追高用");
+    if ("is_limit_up" in quote) pushDetail(rows, "价位", "limit_up", "涨停", quote.is_limit_up ? "是" : "否", "");
+    if (it.buy_zone) pushDetail(rows, "价位", (it.buy_zone && it.buy_zone.source) || "buy_zone", ZONE_ZH[(it.buy_zone || {}).source] || "买区", zoneSpan(it.buy_zone), ZONE_ZH[(it.buy_zone || {}).source] || "");
+    if (it.stop_zone) pushDetail(rows, "价位", "stop", "止损", zoneSpan(it.stop_zone) || it.stop_zone.price, (it.stop_zone || {}).source || "");
+    pushDetail(rows, "结论", "position_hint", "仓位提示", it.position_hint, "");
+    (it.constraint_reasons || []).forEach((reason) => {
+      pushDetail(rows, "降级", reason, REASON_ZH[reason] || "约束", "触发", REASON_ZH[reason] || "");
+    });
+    return rows;
+  }
+
+  function structureDetailRows(it) {
+    if (Array.isArray(it.indicators) && it.indicators.length) return it.indicators;
+    const rows = [];
+    pushDetail(rows, "思路", "idea", "思路", it.idea_name, it.idea_key || "");
+    pushDetail(rows, "行业", it.signal_key || "flow_signal", FLOW_ZH[it.signal_key] || "行业资金×相对轮动", it.signal_key || it.signal_label, it.signal_label || "");
+    pushDetail(rows, "行业", "role", "板块角色", it.role_label || it.role, it.role || "");
+    pushDetail(rows, "强度", "RS Rating", "相对强度评级", it.rs_rating != null ? it.rs_rating : "缺失", "轮动修复低于 50 剔除；主升回踩可执行需 ≥ 80");
+    const quote = it.quote && typeof it.quote === "object" ? it.quote : {};
+    pushDetail(rows, "价位", "close", "收盘", quote.close, "");
+    if (it.buy_zone) pushDetail(rows, "价位", (it.buy_zone || {}).source || "buy_zone", ZONE_ZH[(it.buy_zone || {}).source] || "买区", zoneSpan(it.buy_zone), "");
+    if (it.stop_zone) pushDetail(rows, "价位", "stop", "失效位", it.stop_zone.price, "下沿 × 0.99");
+    pushDetail(rows, "结论", "position_hint", "仓位提示", it.position_hint, it.strategy_overlap ? "同时有策略买点" : "");
+    (it.constraint_reasons || []).forEach((reason) => {
+      const zh = REASON_ZH[reason] || EVENT_ZH[reason] || reason;
+      pushDetail(rows, "降级", reason, zh, "触发", REASON_ZH[reason] || "");
+    });
+    return rows;
+  }
+
+  function detailRowsFor(it) {
+    if (Array.isArray(it.indicators) && it.indicators.length) return it.indicators;
+    return state.source === "structure" ? structureDetailRows(it) : strategyDetailRows(it);
+  }
+
+  function openDetail(code) {
+    const it = state.items.find((row) => String(row.code) === String(code));
+    const dialog = document.getElementById("recommendDetail");
+    const title = document.getElementById("recommendDetailTitle");
+    const sub = document.getElementById("recommendDetailSub");
+    const body = document.getElementById("recommendDetailBody");
+    if (!it || !dialog || !body) return;
+    if (title) title.textContent = `${it.name || ""} ${it.code || ""}`.trim() || "推导明细";
+    if (sub) {
+      const bits = [state.source === "structure" ? (it.idea_name || "结构资金") : "策略买点"];
+      if (it.stance) bits.push(it.stance);
+      if (it.position_hint) bits.push(it.position_hint);
+      sub.textContent = bits.join(" · ");
+    }
+    const rows = detailRowsFor(it);
+    body.innerHTML = rows.length
+      ? rows.map((row) => `<tr>
+          <td>${esc(row.group || "")}</td>
+          <td><span class="detail-en">${esc(row.en || "")}</span><span class="detail-zh">${esc(row.zh || "")}</span></td>
+          <td>${esc(row.value || "")}</td>
+          <td>${esc(row.param || "")}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="4" class="empty">这条记录没有可展示的推导指标</td></tr>`;
+    if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
+  }
+
   function zoneText(z) {
     if (!z || typeof z !== "object") return "-";
     const bits = [];
@@ -203,9 +388,10 @@
 
   async function loadAsofDates() {
     try {
-      const res = await fetchFn(
-        `${API_BASE}/api/recommend/asof-dates?horizon=${encodeURIComponent(state.horizon)}`
-      );
+      const path = state.source === "structure"
+        ? "/api/recommend/structure-ideas/asof-dates"
+        : `/api/recommend/asof-dates?horizon=${encodeURIComponent(state.horizon)}`;
+      const res = await fetchFn(`${API_BASE}${path}`);
       if (res.status === 401 || res.status === 403) {
         showTableMessage(authErrorMessage(res.status), true);
         return;
@@ -285,9 +471,11 @@
   function filteredItems() {
     const action = (document.getElementById("filterAction") || {}).value || "";
     const role = (document.getElementById("filterRole") || {}).value || "";
+    const idea = (document.getElementById("filterIdea") || {}).value || "";
     return state.items.filter((it) => {
       if (action && (it.action || "") !== action) return false;
       if (role && (it.role || "normal") !== role) return false;
+      if (state.source === "structure" && idea && (it.idea_key || "") !== idea) return false;
       return true;
     });
   }
@@ -344,15 +532,15 @@
         const regime = it.regime || ((it.evidence || {}).regime) || "-";
         const summary = String(it.summary || "");
         const summaryShort = summary.length > 80 ? `${summary.slice(0, 80)}…` : summary;
-        let opBtn = `<span class="ops-none">—</span>`;
+        let opBtn = `<button type="button" class="rsa-op" data-act="detail" data-code="${esc(code)}">明细</button>`;
         if (state.observed.has(code)) {
-          opBtn = `<button type="button" class="rsa-op is-added" disabled>已加入</button>`;
+          opBtn += `<button type="button" class="rsa-op is-added" disabled>已加入</button>`;
         } else if (allowObserve) {
-          opBtn = `<button type="button" class="rsa-op rsa-op--primary" data-act="observe" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="将 ${esc(name || code)} 加入交易观察">加入观察</button>`;
+          opBtn += `<button type="button" class="rsa-op rsa-op--primary" data-act="observe" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="将 ${esc(name || code)} 加入交易观察">加入观察</button>`;
         }
         return `<tr>
           <td class="code-cell"><span class="recommend-code">${esc(code)}</span></td>
-          <td class="name-cell">${esc(name || "-")}</td>
+          <td class="name-cell">${esc(name || "-")}${state.source === "structure" && it.idea_name ? `<div class="recommend-signal">${esc(it.idea_name)}${it.strategy_overlap ? " · 同时有策略买点" : ""}</div>` : ""}${it.position_hint && it.position_hint !== "可执行" && it.position_hint !== "观察" ? `<div class="recommend-signal">${esc(it.position_hint)}</div>` : ""}</td>
           <td>${stanceTag(it.action, it.stance)}</td>
           <td>${roleTag(it.role, it.role_label)}</td>
           <td>${esc(it.primary_strategy || "-")}</td>
@@ -472,6 +660,96 @@
     }
   }
 
+  async function loadStructure() {
+    const seq = ++state.seq;
+    const btnRefresh = document.getElementById("btnRefresh");
+    setBusy(btnRefresh, true, "加载中…");
+    showTableMessage("加载中…");
+    let url = `${API_BASE}/api/recommend/structure-ideas`;
+    if (state.asof) url += `?asof_date=${encodeURIComponent(state.asof)}`;
+    try {
+      const res = await fetchFn(url);
+      if (seq !== state.seq) return;
+      if (res.status === 401 || res.status === 403) {
+        state.brief = null;
+        state.items = [];
+        renderSummary();
+        renderRisk();
+        showTableMessage(authErrorMessage(res.status), true);
+        return;
+      }
+      if (res.status === 404) {
+        state.brief = null;
+        state.items = [];
+        render();
+        showTableMessage("暂无该日期结构资金清单，请等待日终生成或在管理端重跑每日推荐");
+        return;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (seq !== state.seq) return;
+      const data = json.data || {};
+      const ideas = Array.isArray(data.ideas) ? data.ideas : [];
+      const items = [];
+      ideas.forEach((idea) => {
+        (idea.items || []).forEach((it) => items.push(it));
+      });
+      state.asof = data.asof_date || state.asof;
+      state.items = items;
+      state.brief = {
+        asof_date: state.asof,
+        summary: {
+          disclaimer: "规则合成参考，非投资建议",
+          counts: {
+            executable: items.filter((it) => it.action === "buy").length,
+            watch: items.filter((it) => it.action !== "buy").length,
+          },
+        },
+      };
+      render();
+    } catch (err) {
+      if (seq !== state.seq) return;
+      console.error("[recommend] loadStructure", err);
+      showTableMessage("加载结构资金清单失败，请检查网络或后端服务", true);
+    } finally {
+      if (seq === state.seq) setBusy(btnRefresh, false);
+    }
+  }
+
+  function applySourceChrome() {
+    const structure = state.source === "structure";
+    const horizonTabs = document.getElementById("recommendHorizonTabs");
+    const formula = document.getElementById("recommendFormula");
+    const desc = document.getElementById("recommendDesc");
+    const ideaWrap = document.getElementById("filterIdeaWrap");
+    if (horizonTabs) horizonTabs.hidden = structure;
+    if (formula) formula.hidden = structure;
+    if (ideaWrap) ideaWrap.hidden = !structure;
+    if (desc) {
+      desc.textContent = structure
+        ? "四条结构资金思路与策略买点并列，不合成一个分数。每条最多 8 只可执行、8 只观察。规则合成参考，非投资建议"
+        : "沪深300定仓位，风格指数与板块闸门、资金轮动、SMC 决定能不能做；策略买点仍是入口。规则合成参考，非投资建议";
+    }
+    ["btnExportXlsx", "btnExportPdf"].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.hidden = structure;
+    });
+    document.querySelectorAll("[data-source]").forEach((btn) => {
+      const on = btn.getAttribute("data-source") === state.source;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+
+  async function switchSource(source) {
+    const token = ++state.horizonSeq;
+    state.source = source === "structure" ? "structure" : "strategy";
+    applySourceChrome();
+    await loadAsofDates();
+    if (token !== state.horizonSeq) return;
+    if (state.source === "structure") await loadStructure();
+    else await loadBrief();
+  }
+
   async function switchHorizon(hz) {
     const token = ++state.horizonSeq;
     state.horizon = hz;
@@ -487,13 +765,18 @@
 
   async function init() {
     if (state._inited) {
-      await loadBrief();
+      if (state.source === "structure") await loadStructure();
+      else await loadBrief();
       return;
     }
     state._inited = true;
     document.querySelectorAll(".horizon-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (btn.disabled) return;
+        if (btn.hasAttribute("data-source")) {
+          switchSource(btn.getAttribute("data-source"));
+          return;
+        }
         switchHorizon(btn.getAttribute("data-horizon"));
       });
     });
@@ -501,23 +784,34 @@
     if (asofSel) {
       asofSel.addEventListener("change", async () => {
         state.asof = asofSel.value || null;
-        await loadBrief();
+        if (state.source === "structure") await loadStructure();
+        else await loadBrief();
       });
     }
-    ["filterAction", "filterRole"].forEach((id) => {
+    ["filterAction", "filterRole", "filterIdea"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("change", renderTable);
     });
     const tbody = document.getElementById("recommendTbody");
     if (tbody) {
       tbody.addEventListener("click", (ev) => {
+        const detailBtn = ev.target.closest("[data-act=detail]");
+        if (detailBtn) {
+          openDetail(detailBtn.getAttribute("data-code"));
+          return;
+        }
         const btn = ev.target.closest("[data-act=observe]");
         if (!btn || btn.disabled) return;
         addObserve(btn);
       });
     }
     const btnRefresh = document.getElementById("btnRefresh");
-    if (btnRefresh) btnRefresh.addEventListener("click", () => loadBrief());
+    if (btnRefresh) {
+      btnRefresh.addEventListener("click", () => {
+        if (state.source === "structure") loadStructure();
+        else loadBrief();
+      });
+    }
     const btnX = document.getElementById("btnExportXlsx");
     if (btnX) btnX.addEventListener("click", () => downloadExport("xlsx", btnX));
     const btnP = document.getElementById("btnExportPdf");
@@ -529,7 +823,7 @@
   window.RecommendPage = {
     get _inited() { return state._inited; },
     init,
-    reload: loadBrief,
-    refresh: loadBrief,
+    reload: () => (state.source === "structure" ? loadStructure() : loadBrief()),
+    refresh: () => (state.source === "structure" ? loadStructure() : loadBrief()),
   };
 })();
