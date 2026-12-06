@@ -12,6 +12,12 @@ from backend_core.recommend.candidates import (
     collect_strategy_buy_candidates,
     merge_candidates_by_code,
 )
+from backend_core.recommend.context_layers import (
+    decide_context,
+    load_daily_context,
+    ob_buy_stop,
+    snapshot_for_code,
+)
 from backend_core.recommend.config import (
     DAILY_TOP_EXEC_DEFENSE,
     DAILY_TOP_EXECUTABLE,
@@ -359,6 +365,11 @@ def generate_daily_brief(
     theme_sets = _load_theme_align_sets(db, asof)
 
     sr_map = compute_sr_for_codes(db, codes, asof, quotes=quotes)
+    try:
+        context_bundle = load_daily_context(db, codes, board_codes, asof)
+    except Exception:
+        logger.exception("推荐环境层加载失败，沿用原有约束")
+        context_bundle = {}
 
     items: List[Dict[str, Any]] = []
     for code, bucket in merged.items():
@@ -384,6 +395,20 @@ def generate_daily_brief(
         advice = build_trade_advice(primary, row)
         sr = sr_map.get(code) or {}
         advice = merge_advice_with_sr(advice, sr)
+        ctx_snap = snapshot_for_code(
+            context_bundle,
+            code,
+            board_code,
+            quote.get("close"),
+        )
+        ob_zones = ob_buy_stop(ctx_snap.get("stock_event"))
+        if ob_zones:
+            advice = dict(advice)
+            if not advice.get("buy_zone"):
+                advice["buy_zone"] = ob_zones["buy_zone"]
+            if not advice.get("stop_zone"):
+                advice["stop_zone"] = ob_zones["stop_zone"]
+        ctx_decision = decide_context(ctx_snap)
         action = str(advice.get("action") or "watch")
 
         # ZHAB 蓄势 / 环境未过门：强制观察
@@ -406,6 +431,13 @@ def generate_daily_brief(
             advice = dict(advice)
             advice["action"] = "watch"
             advice["summary"] = (advice.get("summary") or "") + "；板弱/E地板，降为观察"
+        if ctx_decision.get("downgrade") and action == "buy":
+            action = "watch"
+            advice = dict(advice)
+            advice["action"] = "watch"
+            extra = "；".join(ctx_decision.get("notes") or [])
+            if extra:
+                advice["summary"] = (advice.get("summary") or "") + "；" + extra
 
         action, chase_reasons = apply_anti_chase(
             action=action,
@@ -454,6 +486,7 @@ def generate_daily_brief(
             s_sr=float(sr.get("s_sr") or 0.0),
             theme_align=theme_align,
             e_slope_floor_hit=floor_hit,
+            flow_align=bool(ctx_decision.get("flow_align")),
         )
         if sr.get("p_sup") is not None:
             score_detail["p_sup"] = sr.get("p_sup")
@@ -469,8 +502,11 @@ def generate_daily_brief(
             constraint_reasons.append("board_weak")
         if floor_hit:
             constraint_reasons.append("e_slope_floor")
+        constraint_reasons.extend(ctx_decision.get("reasons") or [])
 
         pos_hint = "标准"
+        if ctx_decision.get("short_only") and action == "buy":
+            pos_hint = "仅短线"
         if role == "leader":
             pos_hint = "弹性偏小（防追高）"
         elif role == "mid":
@@ -530,6 +566,7 @@ def generate_daily_brief(
                     "regime": regime,
                     "theme_align": theme_align,
                     "e_slope": e_info,
+                    "context": ctx_decision.get("evidence") or {},
                 },
             }
         )
@@ -553,9 +590,14 @@ def generate_daily_brief(
             )
         )
 
+    flow_breadth = (context_bundle or {}).get("flow_breadth") or {}
+    market_smc_bear = bool((context_bundle or {}).get("market_smc_bear"))
+    flow_defense = bool(flow_breadth.get("defense"))
+    # 沪深300看跌 SMC 单独不压缩名额；资金广度转弱才并入弱势。
     defense = (
         market_stance == "bear"
         or market_e < float(E_SLOPE_DEFENSE_THRESHOLD)
+        or flow_defense
     )
     top_exec = int(DAILY_TOP_EXEC_DEFENSE) if defense else int(DAILY_TOP_EXECUTABLE)
     executable = [x for x in items if x.get("action") == "buy"][:top_exec]
@@ -593,6 +635,12 @@ def generate_daily_brief(
         "late_degraded": late_degraded,
         "publish_window": "尾盘确认 14:30–14:50" if late_run else "日终静态",
         "disclaimer": "规则合成参考，非投资建议",
+        "context": {
+            "market_ts_code": (context_bundle or {}).get("market_ts_code"),
+            "market_smc_bear": market_smc_bear,
+            "index_stances": (context_bundle or {}).get("index_stances") or {},
+            "flow_breadth": flow_breadth,
+        },
     }
     risk = _build_risk_observe(db, asof)
 

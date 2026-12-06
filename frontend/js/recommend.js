@@ -120,6 +120,13 @@
         tip: d.theme_note || "月/周主题对齐加成",
       });
     }
+    if (d.flow_bonus != null && Number(d.flow_bonus) !== 0) {
+      lines.push({
+        k: "资金轮动",
+        v: d.flow_bonus,
+        tip: d.flow_note || "主升确认或改善承接",
+      });
+    }
     if (d.s_base != null) {
       lines.push({
         k: "S_base",
@@ -308,6 +315,8 @@
     if (summary.publish_window) windowBits.push(summary.publish_window);
     if (b.late_run || summary.late_run) windowBits.push("尾盘确认");
     if (summary.config && summary.config.defense_mode) windowBits.push("弱势压缩Top");
+    const breadth = summary.context && summary.context.flow_breadth;
+    if (breadth && breadth.defense) windowBits.push("资金广度转弱");
     el("sumWindow", windowBits.join(" · ") || "-");
     el("sumNote", summary.disclaimer || "-");
   }
@@ -330,6 +339,8 @@
         const name = it.name || "";
         const strategies = (it.strategies || []).join(",") || "-";
         const industry = it.industry || it.board_name || it.board_code || "-";
+        const ctx = (it.evidence && it.evidence.context) || {};
+        const signalLabel = ctx.signal_label || "";
         const regime = it.regime || ((it.evidence || {}).regime) || "-";
         const summary = String(it.summary || "");
         const summaryShort = summary.length > 80 ? `${summary.slice(0, 80)}…` : summary;
@@ -347,7 +358,7 @@
           <td>${esc(it.primary_strategy || "-")}</td>
           <td>${esc(strategies)}</td>
           <td>${esc(regime)}</td>
-          <td>${esc(industry)}</td>
+          <td>${esc(industry)}${signalLabel ? `<div class="recommend-signal">${esc(signalLabel)}</div>` : ""}</td>
           <td class="score-cell">${renderScoreCell(it)}</td>
           <td class="num">${zoneText(it.buy_zone)}</td>
           <td class="num">${zoneText(it.stop_zone)}</td>

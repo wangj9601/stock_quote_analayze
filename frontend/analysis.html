@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="css/ops-responsive.css?v=20261201-navfs">
     <link rel="stylesheet" href="css/analysis.css?v=20261201-smcbadge">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
-    <link rel="stylesheet" href="css/recommend.css?v=20260930-rv">
+    <link rel="stylesheet" href="css/recommend.css?v=20261206-trade">
     <script>
         (function () {
             try {
@@ -34,10 +34,13 @@
         (function () {
             try {
                 var q = new URLSearchParams(window.location.search || '');
+                var tabName = q.get('tab') || '';
                 var isTrade = (q.get('channel') || '').toLowerCase() === 'trade'
-                    || (q.get('tab') || '') === 'trade-observe';
-                // 旧链接 analysis.html?tab=trade-observe → 统一落到交易频道
-                if ((q.get('tab') || '') === 'trade-observe' && (q.get('channel') || '').toLowerCase() !== 'trade') {
+                    || tabName === 'trade-observe'
+                    || tabName === 'recommend';
+                // 旧链接：交易观察 / 策略推荐 → 统一落到交易频道
+                if ((tabName === 'trade-observe' || tabName === 'recommend')
+                    && (q.get('channel') || '').toLowerCase() !== 'trade') {
                     q.set('channel', 'trade');
                     window.location.replace('analysis.html?' + q.toString() + (window.location.hash || ''));
                     return;
@@ -882,9 +885,9 @@
                 <!-- 策略推荐（日/周/月简报） -->
                 <div class="tab-panel" id="recommend">
                     <div class="recommend-workbench">
-                        <p class="recommend-desc">环境 → 场景(regime) → 板块 → 角色 → 五策略买点(+CSB) → 筹码峰价位；规则合成参考，非投资建议</p>
+                        <p class="recommend-desc">沪深300定仓位，风格指数与板块闸门、资金轮动、SMC 决定能不能做；策略买点仍是入口。规则合成参考，非投资建议</p>
                         <p class="recommend-score-formula" title="S_total = max(0, (0.7*S_base + 0.3*S_sr) * E_slope)">
-                            S_total = max(0, (0.7·S_base + 0.3·S_sr)·E_slope)；S_base=共振+质量+立场+角色(+主题)
+                            S_total = max(0, (0.7·S_base + 0.3·S_sr)·E_slope)；S_base=共振+质量+立场+角色(+主题+资金轮动确认)
                         </p>
                         <div class="horizon-tabs" role="tablist" aria-label="推荐周期">
                             <button type="button" class="horizon-tab active" role="tab" aria-selected="true" data-horizon="daily" data-perm="channel.analyze.tab.recommend.daily">每日推荐</button>

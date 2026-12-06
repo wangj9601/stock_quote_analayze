@@ -66,7 +66,7 @@ const AnalysisPage = {
             'js/trade_observe.js?v=20261107-uto-batch',
         ],
         recommend: [
-            'js/recommend.js?v=20260930-rv',
+            'js/recommend.js?v=20261206-trade',
         ],
         'market-analysis': [
             'js/echarts.min.js',
@@ -263,14 +263,40 @@ const AnalysisPage = {
     },
 
     applyTradeChannelMode() {
-        if (!this.isTradeChannel()) return;
+        const trade = this.isTradeChannel();
+        const tradeTabs = new Set(['trade-observe', 'recommend']);
+        document.querySelectorAll('.analysis-tabs .tab-nav .analysis-tab').forEach((btn) => {
+            const id = btn.dataset.tab;
+            if (trade) {
+                const show = tradeTabs.has(id);
+                if (show) {
+                    btn.hidden = false;
+                    btn.removeAttribute('aria-hidden');
+                    btn.style.removeProperty('display');
+                    delete btn.dataset.permHiddenByOther;
+                } else {
+                    btn.hidden = true;
+                    btn.setAttribute('aria-hidden', 'true');
+                    btn.style.display = 'none';
+                    btn.dataset.permHiddenByOther = '1';
+                }
+                return;
+            }
+            if (id === 'recommend' || id === 'trade-observe') {
+                btn.hidden = true;
+                btn.setAttribute('aria-hidden', 'true');
+                btn.style.display = 'none';
+                btn.dataset.permHiddenByOther = '1';
+            }
+        });
+        if (!trade) return;
         const title = document.getElementById('analysisPageTitle');
         if (title) title.textContent = '交易';
         const tabNav = document.querySelector('.analysis-tabs .tab-nav');
         if (tabNav) {
-            tabNav.hidden = true;
-            tabNav.setAttribute('aria-hidden', 'true');
-            tabNav.style.display = 'none';
+            tabNav.hidden = false;
+            tabNav.removeAttribute('aria-hidden');
+            tabNav.style.removeProperty('display');
         }
         document.body.classList.add('trade-channel-page');
     },
@@ -287,7 +313,9 @@ const AnalysisPage = {
         this.applyPopupWindowMode();
         let initialTab = this.resolveInitialTab();
         if (this.isTradeChannel()) {
-            initialTab = 'trade-observe';
+            if (initialTab !== 'recommend' && initialTab !== 'trade-observe') {
+                initialTab = 'trade-observe';
+            }
         }
         if (initialTab && initialTab !== this.currentTab) {
             const tabBtn = document.querySelector(`.analysis-tab[data-tab="${initialTab}"]`);

@@ -1658,8 +1658,8 @@ body.ops-map .ba-env-chip.unknown {
     border-color: rgba(217, 226, 236, 0.2) !important;
 }
 
-/* 交易频道：隐藏分析 Tab 条，仅保留交易工作台（data-channel 仍为 analyze 以复用样式） */
+/* 交易频道：保留 Tab 条，只展示交易观察与策略推荐（其余由脚本隐藏） */
 body.ops-map.trade-channel-page .analysis-tabs > .tab-nav {
-    display: none !important;
+    display: flex !important;
 }
 

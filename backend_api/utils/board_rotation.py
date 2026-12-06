@@ -194,14 +194,18 @@ def fetch_industry_rotation(
     window: int = 10,
     lookback: int = 120,
     board_kind: str = "industry",
+    asof: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """行业或概念指数日 K 对沪深300。lookback 是基准交易日根数。"""
+    """行业或概念指数日 K 对沪深300。lookback 是基准交易日根数。
+
+    asof 给定时，基准与板块收盘都截到该日，避免回放简报用到未来 K 线。
+    """
     from backend_core.analysis.index_bars import load_index_ohlc_asc
 
     kind = board_kind if board_kind in _ROTATION_TABLES else "industry"
     table = _ROTATION_TABLES[kind]
     code = str(benchmark or "000300").strip() or "000300"
-    bars = load_index_ohlc_asc(db, code, lookback=int(lookback))
+    bars = load_index_ohlc_asc(db, code, lookback=int(lookback), asof=asof)
     bench_name = "沪深300" if code.endswith("000300") or code == "000300" else code
     if not bars:
         return build_rotation(

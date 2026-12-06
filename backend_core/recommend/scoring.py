@@ -14,6 +14,7 @@ from backend_core.recommend.config import (
     ROLE_BONUS_MID,
     SCORE_W_BASE,
     SCORE_W_SR,
+    FLOW_ALIGN_BONUS,
     THEME_ALIGN_BONUS,
 )
 
@@ -61,10 +62,11 @@ def compute_recommend_score(
     s_sr: float = 0.0,
     theme_align: bool = False,
     e_slope_floor_hit: bool = False,
+    flow_align: bool = False,
 ) -> Tuple[float, Dict[str, Any]]:
     """返回 (总分, 明细)。
 
-    S_base = resonance + quality + action + role (+ theme)
+    S_base = resonance + quality + action + role (+ theme + flow)
     S_total = max(0, (w_base * S_base + w_sr * S_sr) * E_slope)
     """
     n_strat = len(strategies or [])
@@ -103,8 +105,15 @@ def compute_recommend_score(
 
     theme_bonus = float(THEME_ALIGN_BONUS) if theme_align else 0.0
     theme_note = f"主题对齐 +{THEME_ALIGN_BONUS:g}" if theme_align else "主题对齐 +0"
+    flow_bonus = float(FLOW_ALIGN_BONUS) if flow_align else 0.0
+    flow_note = (
+        f"资金轮动确认 +{FLOW_ALIGN_BONUS:g}" if flow_align else "资金轮动确认 +0"
+    )
 
-    s_base = round(resonance + quality + action_bonus + role_applied + theme_bonus, 2)
+    s_base = round(
+        resonance + quality + action_bonus + role_applied + theme_bonus + flow_bonus,
+        2,
+    )
     try:
         e = float(e_slope)
     except (TypeError, ValueError):
@@ -138,6 +147,8 @@ def compute_recommend_score(
         "role_zeroed_by_board_weak": role_zeroed,
         "theme_bonus": round(theme_bonus, 2),
         "theme_note": theme_note,
+        "flow_bonus": round(flow_bonus, 2),
+        "flow_note": flow_note,
         "s_base": s_base,
         "s_sr": round(sr, 2),
         "s_sr_note": f"筹码峰贴合 {sr:g}",

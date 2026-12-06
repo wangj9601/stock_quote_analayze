@@ -1,5 +1,5 @@
 /**
- * 分析频道：统一交易观察 / 正式交易列表
+ * 交易频道：统一交易观察 / 正式交易列表
  */
 const UnifiedTradeObserve = {
     sub: 'observe',

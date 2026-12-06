@@ -74,6 +74,8 @@ SR_EXTREMA_LOOKBACK = _env_int("RECOMMEND_SR_EXTREMA_LOOKBACK", 20)
 
 # 主题对齐加分
 THEME_ALIGN_BONUS = _env_float("RECOMMEND_THEME_ALIGN_BONUS", 3.0)
+# 资金×轮动 strong（主升确认 / 改善承接）小加分
+FLOW_ALIGN_BONUS = _env_float("RECOMMEND_FLOW_ALIGN_BONUS", 3.0)
 
 # 尾盘确认
 LATE_UPPER_SHADOW_RATIO = _env_float("RECOMMEND_LATE_UPPER_SHADOW_RATIO", 0.45)
@@ -88,7 +90,7 @@ MONTHLY_CORE_PER_THEME = _env_int("RECOMMEND_MONTHLY_CORE_PER_THEME", 3)
 # 大盘环境指数
 MARKET_INDEX_CODE = (os.getenv("RECOMMEND_MARKET_INDEX") or "000300").strip()
 
-FORMULA_VERSION = "v2_eslope_sr"
+FORMULA_VERSION = "v3_context_layers"
 
 
 def strategy_priority_for_regime(regime: str) -> Tuple[str, ...]:
@@ -115,4 +117,5 @@ def brief_config_snapshot() -> Dict[str, Any]:
         "score_w_sr": SCORE_W_SR,
         "formula_version": FORMULA_VERSION,
         "theme_align_bonus": THEME_ALIGN_BONUS,
+        "flow_align_bonus": FLOW_ALIGN_BONUS,
     }
