@@ -66,7 +66,8 @@ const AnalysisPage = {
             'js/trade_observe.js?v=20261107-uto-batch',
         ],
         recommend: [
-            'js/recommend.js?v=20261206-asof-cal',
+            'js/structure_list.js?v=20261206-dedupe',
+            'js/recommend.js?v=20261206-dedupe',
         ],
         'market-analysis': [
             'js/echarts.min.js',

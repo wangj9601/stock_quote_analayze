@@ -72,10 +72,23 @@
     renderMeta(null);
   }
 
+  function collapseItems(items) {
+    if (typeof StructureList === "undefined" || typeof StructureList.collapseStructureItems !== "function") {
+      return items || [];
+    }
+    return StructureList.collapseStructureItems(items || []);
+  }
+
+  function structureTotal() {
+    const idea = (document.getElementById("filterIdea") || {}).value || "";
+    if (idea) return state.items.filter((it) => (it.idea_key || "") === idea).length;
+    return collapseItems(state.items).length;
+  }
+
   function renderMeta(shown) {
     const el = document.getElementById("recommendMeta");
     if (!el) return;
-    const total = state.items.length;
+    const total = state.source === "structure" ? structureTotal() : state.items.length;
     if (shown == null || !total) {
       el.textContent = "";
       return;
@@ -457,7 +470,9 @@
   }
 
   function openDetail(code) {
-    const it = state.items.find((row) => String(row.code) === String(code));
+    const visible = filteredItems();
+    const it = visible.find((row) => String(row.code) === String(code))
+      || state.items.find((row) => String(row.code) === String(code));
     const dialog = document.getElementById("recommendDetail");
     const title = document.getElementById("recommendDetailTitle");
     const sub = document.getElementById("recommendDetailSub");
@@ -598,12 +613,14 @@
     const action = (document.getElementById("filterAction") || {}).value || "";
     const role = (document.getElementById("filterRole") || {}).value || "";
     const idea = (document.getElementById("filterIdea") || {}).value || "";
-    return state.items.filter((it) => {
+    const matched = state.items.filter((it) => {
       if (action && (it.action || "") !== action) return false;
       if (role && (it.role || "normal") !== role) return false;
       if (state.source === "structure" && idea && (it.idea_key || "") !== idea) return false;
       return true;
     });
+    if (state.source === "structure" && !idea) return collapseItems(matched);
+    return matched;
   }
 
   function renderSummary() {
@@ -819,6 +836,7 @@
       ideas.forEach((idea) => {
         (idea.items || []).forEach((it) => items.push(it));
       });
+      const collapsed = collapseItems(items);
       state.asof = data.asof_date || state.asof;
       state.items = items;
       state.brief = {
@@ -826,8 +844,8 @@
         summary: {
           disclaimer: "规则合成参考，非投资建议",
           counts: {
-            executable: items.filter((it) => it.action === "buy").length,
-            watch: items.filter((it) => it.action !== "buy").length,
+            executable: collapsed.filter((it) => it.action === "buy").length,
+            watch: collapsed.filter((it) => it.action !== "buy").length,
           },
         },
       };
@@ -852,7 +870,7 @@
     if (ideaWrap) ideaWrap.hidden = !structure;
     if (desc) {
       desc.textContent = structure
-        ? "四条结构资金思路与策略买点并列，不合成一个分数。每条最多 8 只可执行、8 只观察。规则合成参考，非投资建议"
+        ? "四条结构资金思路与策略买点并列，不合成一个分数。全部思路里同一只股票只占一行，命中的思路写在名称下。每条最多 8 只可执行、8 只观察。规则合成参考，非投资建议"
         : "沪深300定仓位，风格指数与板块闸门、资金轮动、SMC 决定能不能做；策略买点仍是入口。规则合成参考，非投资建议";
     }
     ["btnExportXlsx", "btnExportPdf"].forEach((id) => {
