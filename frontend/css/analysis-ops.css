@@ -1290,18 +1290,19 @@ body.ops-map[data-channel="analyze"] .recommend-detail-head {
 }
 
 body.ops-map[data-channel="analyze"] .recommend-detail-head p,
-body.ops-map[data-channel="analyze"] .recommend-detail-table .detail-zh,
-body.ops-map[data-channel="analyze"] .recommend-detail-table th {
+body.ops-map[data-channel="analyze"] .detail-fact p,
+body.ops-map[data-channel="analyze"] .detail-fact-name code {
     color: var(--ops-ink-muted);
 }
 
-body.ops-map[data-channel="analyze"] .recommend-detail-table th {
-    background: #182230;
+body.ops-map[data-channel="analyze"] .detail-score,
+body.ops-map[data-channel="analyze"] .detail-fact {
+    border-color: rgba(217, 226, 236, 0.1);
 }
 
-body.ops-map[data-channel="analyze"] .recommend-detail-table th,
-body.ops-map[data-channel="analyze"] .recommend-detail-table td {
-    border-bottom-color: rgba(217, 226, 236, 0.1);
+body.ops-map[data-channel="analyze"] .detail-fact-value,
+body.ops-map[data-channel="analyze"] .detail-lead {
+    color: var(--ops-ink);
 }
 
 body.ops-map[data-channel="analyze"] .recommend-meta,

@@ -66,7 +66,7 @@ const AnalysisPage = {
             'js/trade_observe.js?v=20261107-uto-batch',
         ],
         recommend: [
-            'js/recommend.js?v=20261206-detail',
+            'js/recommend.js?v=20261206-detail-read',
         ],
         'market-analysis': [
             'js/echarts.min.js',

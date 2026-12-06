@@ -339,6 +339,123 @@
     return state.source === "structure" ? structureDetailRows(it) : strategyDetailRows(it);
   }
 
+  function formatFactValue(row) {
+    const en = String(row.en || "");
+    const zh = String(row.zh || "");
+    let value = String(row.value == null ? "" : row.value);
+    if (!value || value === "触发") return "";
+    if (value === en && zh) return zh;
+    const num = Number(value);
+    if (Number.isFinite(num) && value.includes(".") && (Math.abs(num) < 0.01 || value.split(".")[1].length > 4)) {
+      const abs = Math.abs(num);
+      if (abs !== 0 && abs < 0.0001) return num.toExponential(2);
+      return String(Number(num.toPrecision(4)));
+    }
+    return value;
+  }
+
+  function factHint(row, shown) {
+    const param = String(row.param || "").trim();
+    const zh = String(row.zh || "").trim();
+    const en = String(row.en || "");
+    if (!param || param === shown || param === zh || param === en) return "";
+    if (en.indexOf("sector_slope") === 0 || en === "board_slope_20") {
+      return `${param ? param + "。" : ""}正数表示这段价格整体向上，越接近 0 越接近走平。`;
+    }
+    return param;
+  }
+
+  function reasonSentences(it, rows) {
+    const seen = new Set();
+    const out = [];
+    const push = (text) => {
+      const line = String(text || "").trim();
+      if (!line || seen.has(line)) return;
+      seen.add(line);
+      out.push(line);
+    };
+    (it.constraint_reasons || []).forEach((key) => push(REASON_ZH[key] || key));
+    rows.forEach((row) => {
+      if (row.group === "降级" || row.value === "触发") push(REASON_ZH[row.en] || row.zh || row.param);
+    });
+    return out;
+  }
+
+  function leadParagraph(it, rows) {
+    const name = it.name || it.code || "这只股票";
+    const source = state.source === "structure" ? (it.idea_name || "结构资金") : "策略买点";
+    const stance = it.stance || (it.action === "buy" ? "买入" : it.action === "avoid" ? "回避" : "观察");
+    const reasons = reasonSentences(it, rows);
+    let text = `${name}在「${source}」里的立场是${stance}。`;
+    if (reasons.length) {
+      text += stance === "买入" ? "同时记下这些约束：" : "没有做成可执行，是因为：";
+      text += reasons.join("；") + "。";
+    } else if (it.action === "buy" || stance === "买入") {
+      text += "当时的闸门、结构和价位都允许按规则执行。";
+    }
+    if (it.position_hint && it.position_hint !== "可执行" && it.position_hint !== "观察" && it.position_hint !== stance) {
+      text += `仓位提示是「${it.position_hint}」。`;
+    }
+    return text;
+  }
+
+  function scoreSentence(rows) {
+    const find = (en) => rows.find((row) => row.en === en);
+    const total = find("S_total");
+    if (!total) return "";
+    const base = find("S_base");
+    const sr = find("S_sr");
+    const e = find("E_slope");
+    const bits = [`推荐分是 ${total.value}`];
+    if (base && sr && e) {
+      bits.push(`由基础分 ${base.value}、筹码贴合 ${sr.value}、环境乘数 ${e.value} 合成：max(0, (0.7×基础分 + 0.3×筹码贴合) × 环境乘数)`);
+    }
+    return bits.join("。") + "。";
+  }
+
+  const DETAIL_GROUP_ORDER = ["思路", "策略", "得分", "行业", "强度", "结构", "价位", "周期", "环境", "板块", "结论"];
+
+  function renderDetailBody(it, rows) {
+    const visible = rows.filter((row) => {
+      if (row.group === "降级" || row.value === "触发") return false;
+      if (row.en === "position_hint") return false;
+      const shown = formatFactValue(row);
+      return Boolean(shown);
+    });
+    const groups = [];
+    visible.forEach((row) => {
+      const name = row.group || "其他";
+      let bucket = groups.find((g) => g.name === name);
+      if (!bucket) {
+        bucket = { name, rows: [] };
+        groups.push(bucket);
+      }
+      bucket.rows.push(row);
+    });
+    groups.sort((a, b) => {
+      const ia = DETAIL_GROUP_ORDER.indexOf(a.name);
+      const ib = DETAIL_GROUP_ORDER.indexOf(b.name);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    const lead = leadParagraph(it, rows);
+    const score = scoreSentence(rows);
+    const sections = groups.map((group) => {
+      const facts = group.rows.map((row) => {
+        const shown = formatFactValue(row);
+        const hint = factHint(row, shown);
+        const en = String(row.en || "");
+        const showEn = en && en !== shown && en !== row.zh;
+        return `<div class="detail-fact">
+          <div class="detail-fact-name">${esc(row.zh || en)}${showEn ? `<code>${esc(en)}</code>` : ""}</div>
+          <div class="detail-fact-value">${esc(shown)}</div>
+          ${hint ? `<p>${esc(hint)}</p>` : ""}
+        </div>`;
+      }).join("");
+      return `<section class="detail-group"><h4>${esc(group.name)}</h4>${facts}</section>`;
+    }).join("");
+    return `<p class="detail-lead">${esc(lead)}</p>${score ? `<p class="detail-score">${esc(score)}</p>` : ""}${sections}`;
+  }
+
   function openDetail(code) {
     const it = state.items.find((row) => String(row.code) === String(code));
     const dialog = document.getElementById("recommendDetail");
@@ -349,19 +466,11 @@
     if (title) title.textContent = `${it.name || ""} ${it.code || ""}`.trim() || "推导明细";
     if (sub) {
       const bits = [state.source === "structure" ? (it.idea_name || "结构资金") : "策略买点"];
-      if (it.stance) bits.push(it.stance);
-      if (it.position_hint) bits.push(it.position_hint);
+      if (it.industry || it.board_name) bits.push(it.industry || it.board_name);
+      if (it.role_label) bits.push(it.role_label);
       sub.textContent = bits.join(" · ");
     }
-    const rows = detailRowsFor(it);
-    body.innerHTML = rows.length
-      ? rows.map((row) => `<tr>
-          <td>${esc(row.group || "")}</td>
-          <td><span class="detail-en">${esc(row.en || "")}</span><span class="detail-zh">${esc(row.zh || "")}</span></td>
-          <td>${esc(row.value || "")}</td>
-          <td>${esc(row.param || "")}</td>
-        </tr>`).join("")
-      : `<tr><td colspan="4" class="empty">这条记录没有可展示的推导指标</td></tr>`;
+    body.innerHTML = renderDetailBody(it, detailRowsFor(it));
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
   }
 
