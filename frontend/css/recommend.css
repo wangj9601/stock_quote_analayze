@@ -60,7 +60,8 @@
   white-space: nowrap;
 }
 
-.recommend-filters select {
+.recommend-filters select,
+.recommend-filters input[type="date"] {
   min-height: 32px;
 }
 

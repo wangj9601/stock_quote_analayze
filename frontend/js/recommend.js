@@ -495,11 +495,30 @@
     return `<span class="tag ${cls}">${esc(label || r)}</span>`;
   }
 
+  function nearestAsof(picked) {
+    const dates = state.asofDates || [];
+    if (!dates.length) return null;
+    if (!picked) return dates[0];
+    if (dates.indexOf(picked) >= 0) return picked;
+    const older = dates.find((day) => day <= picked);
+    return older || dates[dates.length - 1];
+  }
+
+  function setAsofHint(picked, snapped) {
+    const hint = document.getElementById("asofHint");
+    if (!hint) return;
+    if (picked && snapped && picked !== snapped) {
+      hint.textContent = `所选日没有清单，已改到 ${snapped}`;
+    } else {
+      hint.textContent = "";
+    }
+  }
+
   async function loadAsofDates() {
     try {
       const path = state.source === "structure"
-        ? "/api/recommend/structure-ideas/asof-dates"
-        : `/api/recommend/asof-dates?horizon=${encodeURIComponent(state.horizon)}`;
+        ? "/api/recommend/structure-ideas/asof-dates?limit=2000"
+        : `/api/recommend/asof-dates?horizon=${encodeURIComponent(state.horizon)}&limit=2000`;
       const res = await fetchFn(`${API_BASE}${path}`);
       if (res.status === 401 || res.status === 403) {
         showTableMessage(authErrorMessage(res.status), true);
@@ -507,25 +526,23 @@
       }
       const json = await res.json().catch(() => ({}));
       const dates = (json && json.data) || [];
-      const sel = document.getElementById("asofSelect");
-      if (!sel) return;
-      sel.innerHTML = "";
+      const input = document.getElementById("asofSelect");
+      if (!input) return;
+      state.asofDates = dates;
       if (!dates.length) {
-        const opt = document.createElement("option");
-        opt.value = "";
-        opt.textContent = "暂无历史";
-        sel.appendChild(opt);
+        input.value = "";
+        input.disabled = true;
         state.asof = null;
+        setAsofHint("", "");
         return;
       }
-      dates.forEach((d, i) => {
-        const opt = document.createElement("option");
-        opt.value = d;
-        opt.textContent = d;
-        if (i === 0) opt.selected = true;
-        sel.appendChild(opt);
-      });
-      state.asof = dates[0];
+      input.disabled = false;
+      input.min = dates[dates.length - 1];
+      input.max = dates[0];
+      const keep = state.asof && dates.indexOf(state.asof) >= 0 ? state.asof : dates[0];
+      input.value = keep;
+      state.asof = keep;
+      setAsofHint("", keep);
     } catch (err) {
       console.error("[recommend] loadAsofDates", err);
       showTableMessage("加载日期列表失败，请检查后端是否已启动", true);
@@ -892,7 +909,10 @@
     const asofSel = document.getElementById("asofSelect");
     if (asofSel) {
       asofSel.addEventListener("change", async () => {
-        state.asof = asofSel.value || null;
+        const snapped = nearestAsof(asofSel.value);
+        setAsofHint(asofSel.value, snapped);
+        if (snapped) asofSel.value = snapped;
+        state.asof = snapped;
         if (state.source === "structure") await loadStructure();
         else await loadBrief();
       });

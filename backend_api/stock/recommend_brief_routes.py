@@ -59,7 +59,7 @@ def get_recommend_brief(
 @router.get("/asof-dates")
 def list_recommend_asof_dates(
     horizon: str = Query("daily"),
-    limit: int = Query(60, ge=1, le=200),
+    limit: int = Query(60, ge=1, le=2000),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _: None = Depends(require_permission("channel.analyze.tab.recommend")),
@@ -188,7 +188,7 @@ def get_structure_ideas(
 
 @router.get("/structure-ideas/asof-dates")
 def list_structure_asof_dates(
-    limit: int = Query(60, ge=1, le=200),
+    limit: int = Query(60, ge=1, le=2000),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _: None = Depends(require_permission("channel.analyze.tab.recommend")),
