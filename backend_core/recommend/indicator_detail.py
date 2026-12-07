@@ -47,6 +47,10 @@ REASON_ZH = {
     "board_weak": "板块短窗斜率过弱",
     "e_slope_floor": "环境乘数触及地板",
     "theme_board_cap": "同一主题板块名额已满",
+    "volume_quiet": "截至日量能未放大到 1.5 倍均量",
+    "volume_heavy": "回踩日放量且收盘低于开盘",
+    "volume_chase": "没有结构事件却放量，视为追高",
+    "room_tight": "现价距离此前 20 日高点不足 5%",
 }
 
 ZONE_ZH = {
@@ -194,6 +198,7 @@ def build_structure_indicators(
     if zone and zone.get("stop") is not None:
         _add(rows, "stop", "失效位", _px(zone.get("stop")), "订单块或缺口下沿 × 0.99；结构转折不在带内时用突破位 × 0.99", "价位")
     _add(rows, "limit_up", "涨停", _yn(row.get("is_limit_up")), "涨停改为观察", "价位")
+    _add_volume_space(rows, row)
 
     weekly_key = str(row.get("weekly_event_key") or "")
     _add(
@@ -238,6 +243,61 @@ def build_structure_indicators(
         key = str(reason)
         _add(rows, key, REASON_ZH.get(key, "降级原因"), "触发", REASON_ZH.get(key, ""), "降级")
     return rows
+
+
+def _judge(payload: Dict[str, Any], *, open_note: str = "") -> str:
+    status = str(payload.get("status") or "uncovered")
+    label = {"pass": "通过", "downgrade": "降级"}.get(status, "未覆盖")
+    note = str(payload.get("note") or "")
+    if status == "pass" and open_note:
+        note = open_note
+    if note and label != "未覆盖":
+        return f"{label}（{note}）"
+    return label
+
+
+def _add_volume_space(rows: List[Dict[str, str]], row: Dict[str, Any]) -> None:
+    volume = row.get("volume") if isinstance(row.get("volume"), dict) else {}
+    space = row.get("space") if isinstance(row.get("space"), dict) else {}
+    ratio = volume.get("ratio")
+    _add(
+        rows,
+        "volume_ratio",
+        "截至日量比",
+        _px(ratio) if ratio is not None else "未覆盖",
+        _volume_param(str(volume.get("mode") or "")),
+        "量能",
+    )
+    _add(rows, "volume_judge", "量能判定", _judge(volume) if volume else "未覆盖", "", "量能")
+    room = space.get("room")
+    if room is None:
+        room_text = "未覆盖"
+        space_judge = _judge(space) if space else "未覆盖"
+    else:
+        room_text = f"{float(room) * 100:.2f}%"
+        open_note = "空间打开" if float(room) <= 0 else ""
+        space_judge = _judge(space, open_note=open_note)
+    _add(
+        rows,
+        "room_ratio",
+        "上方空间",
+        room_text,
+        "（此前 20 日最高价 − 未复权收盘）/ 未复权收盘；不含截至日。不足 5% 降级，刚好 5% 通过；收盘不低于前高为空间打开",
+        "空间",
+    )
+    _add(rows, "space_judge", "空间判定", space_judge, "", "空间")
+    if space.get("prior_high") is not None:
+        _add(rows, "prior_high", "此前 20 日最高价", _px(space.get("prior_high")), "不含截至日当天", "空间")
+
+
+def _volume_param(mode: str) -> str:
+    if mode == "quiet":
+        return "右侧：截至日量比 ≥ 1.5 才通过，刚好 1.5 通过，不看阴阳。样本不足 10 个有效交易日为未覆盖"
+    if mode == "heavy":
+        return "回踩：量比 > 1.5 且收盘低于开盘才降级；收盘不低于开盘记为放量转强。开盘缺失时，量比 > 1.5 即降级"
+    if mode == "chase":
+        return "无结构事件的轮动修复：量比 > 1.5 不论阴阳都降级。不要求放量"
+    return "有效成交量不足 10 天、或截至日无成交量时为未覆盖，不降级"
 
 
 def _band(direction: Any, low: Any, high: Any) -> Optional[str]:

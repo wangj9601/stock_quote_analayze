@@ -29,6 +29,16 @@ TOP_EXECUTABLE = 8
 TOP_WATCH = 8
 RS_REPAIR_MIN = 50
 RS_PULLBACK_MIN = 80
+VOL_BREAKOUT_MIN = 1.5
+VOL_HEAVY_MAX = 1.5
+ROOM_MIN = 0.05
+SAMPLE_MIN = 10
+SAMPLE_MAX = 20
+VOL_BREAKOUT_MIN = 1.5
+VOL_HEAVY_MAX = 1.5
+ROOM_MIN = 0.05
+SAMPLE_MIN = 10
+SAMPLE_MAX = 20
 
 
 def price_in_band(close: Any, low: Any, high: Any) -> bool:
@@ -92,6 +102,103 @@ def rs_gate(idea_key: str, rating: Any) -> str:
 def _watch(action: str, reasons: List[str], reason: str) -> str:
     reasons.append(reason)
     return "watch" if action == "buy" else action
+
+
+def _positive_numbers(values: Optional[Sequence[Any]]) -> List[float]:
+    found: List[float] = []
+    for value in values or []:
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            continue
+        if num > 0:
+            found.append(num)
+    return found
+
+
+def assess_volume(
+    idea_key: str,
+    row: Dict[str, Any],
+) -> Dict[str, Any]:
+    """截至日量比。数据不够时 status=uncovered，不因此降级。"""
+    mode = _volume_mode(idea_key, row)
+    ratio = _volume_ratio(row.get("asof_volume"), row.get("prior_volumes"))
+    base = {"ratio": ratio, "mode": mode, "note": ""}
+    if ratio is None or mode is None:
+        return {**base, "status": "uncovered", "reason": None}
+    if mode == "quiet":
+        if ratio < VOL_BREAKOUT_MIN:
+            return {**base, "status": "downgrade", "reason": "volume_quiet"}
+        return {**base, "status": "pass", "reason": None}
+    if mode == "chase":
+        if ratio > VOL_HEAVY_MAX:
+            return {**base, "status": "downgrade", "reason": "volume_chase"}
+        return {**base, "status": "pass", "reason": None}
+    if ratio <= VOL_HEAVY_MAX:
+        return {**base, "status": "pass", "reason": None}
+    opened = _open_close(row)
+    if opened is None:
+        return {**base, "status": "downgrade", "reason": "volume_heavy"}
+    open_px, close_px = opened
+    if close_px < open_px:
+        return {**base, "status": "downgrade", "reason": "volume_heavy"}
+    return {**base, "status": "pass", "reason": None, "note": "放量转强"}
+
+
+def assess_space(row: Dict[str, Any]) -> Dict[str, Any]:
+    """此前最多 20 日最高价到未复权收盘的空间。不含截至日当天。"""
+    window = list(row.get("prior_highs") or [])[-SAMPLE_MAX:]
+    highs = _positive_numbers(window)
+    if len(highs) < SAMPLE_MIN:
+        return {"room": None, "prior_high": None, "status": "uncovered", "reason": None}
+    prior_high = max(highs)
+    try:
+        close = float(row.get("raw_close"))
+    except (TypeError, ValueError):
+        return {"room": None, "prior_high": round(prior_high, 4), "status": "uncovered", "reason": None}
+    if close <= 0:
+        return {"room": None, "prior_high": round(prior_high, 4), "status": "uncovered", "reason": None}
+    room = (prior_high - close) / close
+    payload = {"room": round(room, 6), "prior_high": round(prior_high, 4)}
+    if room <= 0 or room >= ROOM_MIN:
+        return {**payload, "status": "pass", "reason": None}
+    return {**payload, "status": "downgrade", "reason": "room_tight"}
+
+
+def _volume_mode(idea_key: str, row: Dict[str, Any]) -> Optional[str]:
+    if idea_key == IDEA_TURN:
+        return "quiet"
+    if idea_key in (IDEA_PULLBACK, IDEA_WEEKLY):
+        return "heavy"
+    if idea_key == IDEA_ROTATION:
+        if str(row.get("event_key") or "") in BULL_EVENT_KEYS:
+            return "quiet"
+        return "chase"
+    return None
+
+
+def _volume_ratio(asof_volume: Any, prior_volumes: Any) -> Optional[float]:
+    try:
+        current = float(asof_volume)
+    except (TypeError, ValueError):
+        return None
+    if current <= 0:
+        return None
+    sample = _positive_numbers(list(prior_volumes or [])[-SAMPLE_MAX:])
+    if len(sample) < SAMPLE_MIN:
+        return None
+    return round(current / (sum(sample) / len(sample)), 4)
+
+
+def _open_close(row: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    try:
+        open_px = float(row.get("open"))
+        close_px = float(row.get("raw_close"))
+    except (TypeError, ValueError):
+        return None
+    if open_px <= 0 or close_px <= 0:
+        return None
+    return open_px, close_px
 
 
 def screen_row(idea_key: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -211,11 +318,19 @@ def screen_row(idea_key: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if row.get("is_limit_up"):
         action = _watch(action, reasons, "limit_up")
 
+    volume = assess_volume(idea_key, row)
+    space = assess_space(row)
+    for reason in (volume.get("reason"), space.get("reason")):
+        if reason:
+            action = _watch(action, reasons, str(reason))
+
     return {
         "action": action,
         "reasons": reasons,
         "zone": zone,
         "weekly_bear": bool(row.get("weekly_bear")),
+        "volume": volume,
+        "space": space,
     }
 
 

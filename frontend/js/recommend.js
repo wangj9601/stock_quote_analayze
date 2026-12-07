@@ -232,6 +232,10 @@
     board_weak: "板块短窗斜率过弱",
     e_slope_floor: "环境乘数触及地板",
     theme_board_cap: "同一主题板块名额已满",
+    volume_quiet: "截至日量能未放大到 1.5 倍均量",
+    volume_heavy: "回踩日放量且收盘低于开盘",
+    volume_chase: "没有结构事件却放量，视为追高",
+    room_tight: "现价距离此前 20 日高点不足 5%",
   };
   const ZONE_ZH = {
     smc_ob: "看涨订单块（OB）",
@@ -426,7 +430,7 @@
     return bits.join("。") + "。";
   }
 
-  const DETAIL_GROUP_ORDER = ["思路", "策略", "得分", "行业", "强度", "结构", "价位", "周期", "环境", "板块", "结论"];
+  const DETAIL_GROUP_ORDER = ["思路", "策略", "得分", "行业", "强度", "结构", "价位", "量能", "空间", "周期", "环境", "板块", "结论"];
 
   function renderDetailBody(it, rows) {
     const visible = rows.filter((row) => {

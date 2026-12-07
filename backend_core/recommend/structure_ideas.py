@@ -73,11 +73,9 @@ def generate_structure_ideas(
         list(_union_codes(roles, bull_events, turn_events, high_rs, weekly_events)),
     )
     strategy_codes = _strategy_buy_codes(db, asof)
-    quotes = load_quotes_snapshot(
-        db,
-        list(_union_codes(roles, bull_events, turn_events, high_rs, weekly_events)),
-        asof,
-    )
+    codes = list(_union_codes(roles, bull_events, turn_events, high_rs, weekly_events))
+    quotes = load_quotes_snapshot(db, codes, asof)
+    price_volume = _load_price_volume(db, codes, asof)
     factors = _load_factors(
         db,
         asof,
@@ -102,6 +100,7 @@ def generate_structure_ideas(
         quotes=quotes,
         factors=factors,
         strategy_codes=strategy_codes,
+        price_volume=price_volume,
     )
     names = load_stock_names(db, [row["code"] for row in rows])
     context = _safe_context(db, [row["code"] for row in rows], [row.get("board_code") or "" for row in rows], asof)
@@ -199,6 +198,8 @@ def _finish_idea(idea_key, rows, names, quotes, context) -> List[Dict[str, Any]]
             "position_hint": row_position,
             "strategy_overlap": bool(row.get("strategy_overlap")),
             "constraint_reasons": reasons,
+            "volume": screened.get("volume"),
+            "space": screened.get("space"),
             "summary": _summary(IDEA_NAMES[idea_key], row, reasons, row.get("strategy_overlap")),
             "quote": {
                 "close": quote.get("close"),
@@ -232,7 +233,9 @@ def _summary(name: str, row: Dict[str, Any], reasons: Sequence[str], overlap: bo
     if overlap:
         bits.append("同时有策略买点")
     if reasons:
-        bits.append("、".join(reasons[:4]))
+        from backend_core.recommend.indicator_detail import REASON_ZH
+
+        bits.append("、".join(REASON_ZH.get(str(reason), str(reason)) for reason in list(reasons)[:4]))
     return "；".join(bits)
 
 
@@ -270,6 +273,7 @@ def _assemble_rows(**kwargs) -> List[Dict[str, Any]]:
                 "strategy_overlap": code in strategy_codes,
                 "raw_close": quote.get("close"),
             }
+            _copy_price_volume(slot, (kwargs.get("price_volume") or {}).get(code))
             merged[code] = slot
         if event:
             _copy_event(slot, event, prefix="")
@@ -345,6 +349,80 @@ def _compare_close(asof: str, *, quote_close: Any, event: Dict[str, Any], factor
     except (TypeError, ValueError):
         pass
     return quote_close
+
+
+def _copy_price_volume(slot: Dict[str, Any], payload: Optional[Dict[str, Any]]) -> None:
+    payload = payload or {}
+    slot["open"] = payload.get("open")
+    slot["asof_volume"] = payload.get("volume")
+    slot["prior_volumes"] = list(payload.get("prior_volumes") or [])
+    slot["prior_highs"] = list(payload.get("prior_highs") or [])
+    if slot.get("raw_close") is None and payload.get("close") is not None:
+        slot["raw_close"] = payload.get("close")
+
+
+def _load_price_volume(db: Session, codes: Sequence[str], asof: str) -> Dict[str, Dict[str, Any]]:
+    """截至日未复权开收与成交量，以及此前最多 20 个交易日的成交量和最高价。"""
+    if not codes:
+        return {}
+    try:
+        rows = db.execute(
+            text(
+                """
+                SELECT code, date::text, open, high, close, volume
+                FROM (
+                    SELECT code, date, open, high, close, volume,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY code ORDER BY CAST(date AS TEXT) DESC
+                           ) AS rn
+                    FROM historical_quotes
+                    WHERE code IN :codes
+                      AND CAST(date AS TEXT) <= :asof
+                ) q
+                WHERE rn <= 21
+                """
+            ).bindparams(bindparam("codes", expanding=True)),
+            {"codes": list(set(codes)), "asof": asof},
+        ).fetchall()
+    except Exception:
+        logger.exception("结构资金：量能与空间行情加载失败")
+        _rollback(db)
+        return {}
+
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        code = normalize_stock_code(row[0])
+        if not code:
+            continue
+        grouped.setdefault(code, []).append(
+            {
+                "date": str(row[1])[:10] if row[1] else "",
+                "open": _num(row[2]),
+                "high": _num(row[3]),
+                "close": _num(row[4]),
+                "volume": _num(row[5]),
+            }
+        )
+    out: Dict[str, Dict[str, Any]] = {}
+    for code, bars in grouped.items():
+        bars.sort(key=lambda item: item["date"])
+        prior = [item for item in bars if item["date"] < asof][-20:]
+        today = next((item for item in bars if item["date"] == asof), None)
+        out[code] = {
+            "open": None if today is None else today.get("open"),
+            "close": None if today is None else today.get("close"),
+            "volume": None if today is None else today.get("volume"),
+            "prior_volumes": [item.get("volume") for item in prior],
+            "prior_highs": [item.get("high") for item in prior],
+        }
+    return out
+
+
+def _num(value: Any) -> Optional[float]:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _union_codes(*maps: Dict[str, Any]) -> set:
