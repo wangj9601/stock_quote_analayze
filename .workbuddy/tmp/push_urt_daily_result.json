@@ -1,14 +1,14 @@
 {
-  "run_at": "2026-12-02T13:08:05",
+  "run_at": "2026-12-04T13:17:32",
   "targets": [
     {
       "config_id": 13,
       "user_id": 7,
       "username": "wangxw1",
       "wechat_userid": "WangXueWu",
-      "push_time": "M13:08:06",
+      "push_time": "M13:17:33",
       "success": true,
-      "record_id": 255,
+      "record_id": 259,
       "error_message": null,
       "channels": [
         {
@@ -22,7 +22,7 @@
           "error": null
         }
       ],
-      "report_file_path": "reports/csv\\urt_7_20261201_130818.xlsx",
+      "report_file_path": "reports/csv\\urt_7_20261203_131742.xlsx",
       "record_status": "success",
       "channel_status": {
         "email": "success",
@@ -34,9 +34,9 @@
       "user_id": 6,
       "username": "wangxw",
       "wechat_userid": "WangXueWu",
-      "push_time": "M13:08:26",
+      "push_time": "M13:17:49",
       "success": true,
-      "record_id": 256,
+      "record_id": 260,
       "error_message": null,
       "channels": [
         {
@@ -45,7 +45,7 @@
           "error": null
         }
       ],
-      "report_file_path": "reports/csv\\urt_6_20261201_130903.xlsx",
+      "report_file_path": "reports/csv\\urt_6_20261203_131815.xlsx",
       "record_status": "success",
       "channel_status": {
         "wechat": "success"

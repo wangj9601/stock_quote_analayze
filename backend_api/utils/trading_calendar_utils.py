@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
-from typing import AbstractSet, Iterable, Optional, Tuple
+from datetime import date, timedelta
+from typing import AbstractSet, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,32 @@ def is_market_session_closed(db: Session, market: str, d: date) -> bool:
     if is_weekend(d):
         return True
     return is_market_holiday_on_date(db, market, d)
+
+
+def recent_trading_days(
+    db: Session,
+    market: str,
+    n: int,
+    *,
+    asof: Optional[date] = None,
+) -> List[date]:
+    """
+    从 asof（默认今天，含当日若为交易日）往前取 n 个交易日，按升序返回。
+
+    周末与 trading_calendar 节假日跳过；安全上限约 n*4+40 个自然日。
+    """
+    count = max(1, min(60, int(n or 1)))
+    cur = asof or date.today()
+    found: List[date] = []
+    guard = 0
+    max_guard = count * 4 + 40
+    while len(found) < count and guard < max_guard:
+        if not is_market_session_closed(db, market, cur):
+            found.append(cur)
+        cur = cur - timedelta(days=1)
+        guard += 1
+    found.reverse()
+    return found
 
 
 def is_holiday_in_trading_calendar(db: Session, d: date) -> bool:

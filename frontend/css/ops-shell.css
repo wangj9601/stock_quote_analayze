@@ -100,3 +100,8 @@ body.ops-map[data-channel="profile"] .ops-overlay-bar,
 body.ops-map:has(.login-container) .ops-overlay-bar {
     display: none !important;
 }
+
+/* 登录页不展示 SMC 通知条 */
+body.ops-map:has(.login-container) .ops-notice-bar {
+    display: none !important;
+}

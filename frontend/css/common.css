@@ -413,7 +413,10 @@ body {
     box-shadow: 0 0 0 2px rgba(24, 144, 255, 0.2);
 }
 
-.search-icon {
+/* 仅作用于搜索输入框内的装饰图标，避免误伤顶栏 .search-btn > svg.search-icon */
+.search-input-wrapper .search-icon,
+.search-box .search-icon,
+.stock-search-input-wrapper .search-icon {
     position: absolute;
     right: 10px;
     top: 50%;

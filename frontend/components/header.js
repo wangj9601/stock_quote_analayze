@@ -96,6 +96,7 @@ async function loadHeader(activePage) {
             initMobileNav();
             initOpsOverlayBar();
             initOpsMoreSheet();
+            initOpsNoticeBar();
         }, 100);
 
         await loadPermissionEngine();
@@ -148,6 +149,114 @@ function initOpsMoreSheet() {
 }
 
 // 策略叠层开关（作战标图台 signature interaction）
+function escapeHtml(text) {
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function buildSmcNoticeHref(code, name) {
+    if (window.StockTradeLink && typeof StockTradeLink.buildHref === 'function') {
+        return StockTradeLink.buildHref(code, name, { tab: 'analysis' });
+    }
+    const q = new URLSearchParams();
+    if (code) q.set('code', code);
+    if (name) q.set('name', name);
+    q.set('tab', 'analysis');
+    return `stock.html?${q.toString()}`;
+}
+
+function renderOpsNoticeItems(items) {
+    return (items || []).map((it) => {
+        const code = String(it.code || '').trim();
+        const name = String(it.name || code).trim();
+        const label = String(it.event_key_label || it.event_key || 'SMC事件').trim();
+        const tradeDate = String(it.trade_date || '').trim().slice(0, 10);
+        const dir = String(it.direction || '').toLowerCase();
+        const dirClass = dir === 'bullish'
+            ? 'ops-notice-dir-bullish'
+            : (dir === 'bearish' ? 'ops-notice-dir-bearish' : '');
+        const href = buildSmcNoticeHref(code, name);
+        return (
+            `<a class="ops-notice-item" href="${escapeHtml(href)}"` +
+            ` title="${escapeHtml(`${code} ${name} ${label} ${tradeDate}`)}">` +
+            `<span class="ops-notice-code">${escapeHtml(code)}</span>` +
+            `<span>${escapeHtml(name)}</span>` +
+            `<span class="ops-notice-sep">·</span>` +
+            `<span class="${dirClass}">${escapeHtml(label)}</span>` +
+            `<span class="ops-notice-sep">·</span>` +
+            `<span>${escapeHtml(tradeDate)}</span>` +
+            `</a>`
+        );
+    }).join('');
+}
+
+async function initOpsNoticeBar() {
+    const bar = document.getElementById('opsNoticeBar');
+    const track = document.getElementById('opsNoticeTrack');
+    if (!bar || !track || bar.dataset.bound === '1') return;
+    bar.dataset.bound = '1';
+
+    const hide = () => {
+        bar.hidden = true;
+        track.innerHTML = '';
+        track.classList.remove('is-scrolling');
+        document.documentElement.style.removeProperty('--ops-notice-h');
+    };
+
+    const token = localStorage.getItem('access_token');
+    if (!token) {
+        hide();
+        return;
+    }
+
+    try {
+        const apiBase = (typeof Config !== 'undefined' && Config.getApiBaseUrl)
+            ? Config.getApiBaseUrl()
+            : (typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '');
+        const url = `${apiBase}/api/analysis/smc-events/watchlist-recent?trading_days=5&period=daily`;
+        const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+        const resp = await fetchFn(url, { skipRedirect: true });
+        if (!resp || !resp.ok) {
+            hide();
+            return;
+        }
+        const body = await resp.json();
+        const items = (body && body.success && body.data && Array.isArray(body.data.items))
+            ? body.data.items
+            : [];
+        if (!items.length) {
+            hide();
+            return;
+        }
+
+        const html = renderOpsNoticeItems(items);
+        track.innerHTML = html;
+        bar.hidden = false;
+        document.documentElement.style.setProperty('--ops-notice-h', '30px');
+
+        requestAnimationFrame(() => {
+            const viewport = bar.querySelector('.ops-notice-viewport');
+            const needScroll = viewport && track.scrollWidth > viewport.clientWidth * 1.15;
+            if (needScroll) {
+                // 复制一份做无缝环形滚动
+                track.innerHTML = html + html;
+                track.classList.add('is-scrolling');
+                const duration = Math.max(18, Math.min(60, Math.round(track.scrollWidth / 40)));
+                track.style.setProperty('--ops-notice-duration', `${duration}s`);
+            } else {
+                track.classList.remove('is-scrolling');
+            }
+        });
+    } catch (err) {
+        console.warn('加载 SMC 通知失败', err);
+        hide();
+    }
+}
+
 function initOpsOverlayBar() {
     const bar = document.getElementById('opsOverlayBar');
     if (!bar || bar.dataset.bound === '1') return;

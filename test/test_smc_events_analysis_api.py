@@ -242,3 +242,83 @@ def test_recompute_today_mode_calls_for_date():
     assert kwargs["stock_codes"] == ["881101"]
     assert kwargs["trade_date"] == "2026-12-01"
     assert kwargs["market_type"] == "CN_IND"
+
+
+class _FakeUser:
+    id = 1
+    username = "tester"
+
+
+class _FakeWatchlistQuery:
+    def filter(self, *args, **kwargs):
+        return self
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+    def all(self):
+        return [("600519", "贵州茅台")]
+
+
+def _client_with_user(db):
+    app = FastAPI()
+    app.include_router(smc_analysis_router)
+
+    def _override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    from backend_api.stock import smc_events_analysis_routes as mod
+
+    app.dependency_overrides[mod._require_analyze_perm] = lambda: None
+    app.dependency_overrides[mod.get_current_user] = lambda: _FakeUser()
+    return TestClient(app)
+
+
+def test_watchlist_recent_returns_events_in_trading_window():
+    from datetime import date as date_cls
+
+    db = _make_sqlite_session()
+    _seed(db)
+    db.query = lambda *args, **kwargs: _FakeWatchlistQuery()
+    client = _client_with_user(db)
+
+    with patch(
+        "backend_api.stock.smc_events_analysis_routes.recent_trading_days",
+        return_value=[
+            date_cls(2026, 11, 26),
+            date_cls(2026, 11, 27),
+            date_cls(2026, 11, 28),
+            date_cls(2026, 11, 30),
+            date_cls(2026, 12, 1),
+        ],
+    ):
+        r = client.get(
+            "/api/analysis/smc-events/watchlist-recent",
+            params={"trading_days": 5, "period": "daily", "asof": "2026-12-01"},
+        )
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["success"] is True
+    items = body["data"]["items"]
+    assert any(it["code"] == "600519" and it["trade_date"] == "2026-11-30" for it in items)
+    assert all(it["trade_date"] >= "2026-11-26" for it in items)
+    # 11-20 的事件应被交易日窗口排除
+    assert all(it["trade_date"] != "2026-11-20" for it in items)
+
+
+def test_watchlist_recent_empty_watchlist():
+    db = _make_sqlite_session()
+    _seed(db)
+
+    class _EmptyQ(_FakeWatchlistQuery):
+        def all(self):
+            return []
+
+    db.query = lambda *args, **kwargs: _EmptyQ()
+    client = _client_with_user(db)
+    r = client.get("/api/analysis/smc-events/watchlist-recent", params={"trading_days": 5})
+    assert r.status_code == 200
+    assert r.json()["data"]["items"] == []
+    assert r.json()["data"]["count"] == 0

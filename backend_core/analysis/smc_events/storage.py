@@ -765,3 +765,71 @@ def export_smc_events_rows(
         stmt = stmt.bindparams(*binds)
     rows = db.execute(stmt, {**params, "lim": max(1, min(10000, int(limit)))}).fetchall()
     return [_row_to_item(r, include_detail=False) for r in rows]
+
+
+def list_smc_events_for_codes(
+    db: Session,
+    *,
+    codes: Sequence[str],
+    market_types: Sequence[str] = ("CN", "HK"),
+    period: str = "daily",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 200,
+) -> List[Dict[str, Any]]:
+    """按代码列表批量查询 SMC 事件（顶栏通知等场景）。"""
+    code_list = [str(c).strip() for c in (codes or []) if str(c).strip()]
+    if not code_list:
+        return []
+
+    mkt_list = [
+        str(m).strip().upper()
+        for m in (market_types or ("CN", "HK"))
+        if str(m).strip()
+    ] or ["CN", "HK"]
+    prd = str(period or "daily").strip().lower() or "daily"
+    start_s = _as_iso_date(start_date)
+    end_s = _as_iso_date(end_date)
+    lim = max(1, min(500, int(limit or 200)))
+    is_pg = _is_postgres(db)
+
+    clauses = [
+        "period = :prd",
+        "market_type IN :mkts",
+        "code IN :codes",
+    ]
+    params: Dict[str, Any] = {
+        "prd": prd,
+        "mkts": tuple(mkt_list),
+        "codes": tuple(code_list),
+        "lim": lim,
+    }
+    if start_s:
+        clauses.append("trade_date >= :start_date")
+        params["start_date"] = _as_date_obj(start_s) if is_pg else start_s
+    if end_s:
+        clauses.append("trade_date <= :end_date")
+        params["end_date"] = _as_date_obj(end_s) if is_pg else end_s
+
+    stmt = text(
+        f"""
+        SELECT
+            id, code, name, market_type, period, trade_date,
+            event_type, direction, event_key, event_key_label,
+            level, level_date, close, excess_pct, buffer_mult, atr,
+            trend, trend_label, structure_bias, structure_bias_label, price_adjust,
+            active_ob_count, open_fvg_count,
+            nearest_ob_direction, nearest_ob_low, nearest_ob_high,
+            nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            smc_summary, updated_at
+        FROM smc_structure_events
+        WHERE {" AND ".join(clauses)}
+        ORDER BY trade_date DESC, id DESC
+        LIMIT :lim
+        """
+    ).bindparams(
+        bindparam("mkts", expanding=True),
+        bindparam("codes", expanding=True),
+    )
+    rows = db.execute(stmt, params).fetchall()
+    return [_row_to_item(r, include_detail=False) for r in rows]

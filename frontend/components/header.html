@@ -41,6 +41,12 @@
     </div>
 </div>
 <div class="nav-overlay" id="navOverlay" hidden></div>
+<div class="ops-notice-bar" id="opsNoticeBar" hidden role="region" aria-label="自选股 SMC 通知">
+    <span class="ops-notice-label">SMC</span>
+    <div class="ops-notice-viewport">
+        <div class="ops-notice-track" id="opsNoticeTrack"></div>
+    </div>
+</div>
 <div class="ops-overlay-bar" id="opsOverlayBar" role="radiogroup" aria-label="策略叠层">
     <span class="ops-overlay-label">叠层</span>
     <button type="button" class="ops-overlay-chip is-on" data-strategy="GMS" aria-pressed="true" aria-checked="true" role="radio">GMS</button>
@@ -248,6 +254,124 @@
     box-shadow: var(--ops-focus, 0 0 0 2px #0f1419, 0 0 0 4px #c9a227) !important;
 }
 
+.ops-notice-bar {
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    height: var(--ops-notice-h, 30px) !important;
+    padding: 0 28px !important;
+    background: var(--ops-ground-elevated, #161c24) !important;
+    border-bottom: 1px solid rgba(217, 226, 236, 0.1) !important;
+    position: sticky !important;
+    top: var(--header-h, 64px) !important;
+    z-index: 8996 !important;
+    overflow: hidden !important;
+}
+
+.ops-notice-bar[hidden] {
+    display: none !important;
+}
+
+body:has(#opsNoticeBar:not([hidden])) {
+    --ops-notice-h: 30px;
+}
+
+.ops-notice-label {
+    flex-shrink: 0 !important;
+    font-family: var(--font-mark, "Barlow Condensed", "Noto Sans SC", sans-serif) !important;
+    font-size: 0.75rem !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.14em !important;
+    color: var(--ops-gold, #c9a227) !important;
+    border: 1px solid rgba(201, 162, 39, 0.45) !important;
+    background: rgba(201, 162, 39, 0.12) !important;
+    border-radius: 1px !important;
+    padding: 1px 7px !important;
+}
+
+.ops-notice-viewport {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+    mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent) !important;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent) !important;
+}
+
+.ops-notice-track {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 0 !important;
+    white-space: nowrap !important;
+    width: max-content !important;
+    will-change: transform !important;
+}
+
+.ops-notice-track.is-scrolling {
+    animation: ops-notice-marquee var(--ops-notice-duration, 28s) linear infinite !important;
+}
+
+.ops-notice-track:hover,
+.ops-notice-track:focus-within {
+    animation-play-state: paused !important;
+}
+
+@keyframes ops-notice-marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ops-notice-track.is-scrolling {
+        animation: none !important;
+    }
+}
+
+.ops-notice-item {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    margin-right: 28px !important;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    color: var(--ops-ink, #d9e2ec) !important;
+    font-family: var(--font-body, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif) !important;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+    cursor: pointer !important;
+    text-decoration: none !important;
+}
+
+.ops-notice-item:hover,
+.ops-notice-item:focus-visible {
+    color: var(--ops-gold, #c9a227) !important;
+}
+
+.ops-notice-item:focus-visible {
+    outline: none !important;
+    box-shadow: var(--ops-focus, 0 0 0 2px #0f1419, 0 0 0 4px #c9a227) !important;
+    border-radius: 1px !important;
+}
+
+.ops-notice-item .ops-notice-code {
+    font-family: var(--font-mark, "Barlow Condensed", "Noto Sans SC", sans-serif) !important;
+    letter-spacing: 0.04em !important;
+    color: var(--ops-ink-muted, #8b9aab) !important;
+}
+
+.ops-notice-item .ops-notice-dir-bullish {
+    color: var(--color-rise, #c23b3b) !important;
+}
+
+.ops-notice-item .ops-notice-dir-bearish {
+    color: var(--color-fall, #2f9e6b) !important;
+}
+
+.ops-notice-sep {
+    color: rgba(217, 226, 236, 0.28) !important;
+    margin: 0 2px !important;
+}
+
 .ops-overlay-bar {
     display: flex !important;
     align-items: center !important;
@@ -258,7 +382,7 @@
     background: var(--ops-ground-elevated, #161c24) !important;
     border-bottom: 1px solid rgba(217, 226, 236, 0.1) !important;
     position: sticky !important;
-    top: var(--header-h, 64px) !important;
+    top: calc(var(--header-h, 64px) + var(--ops-notice-h, 0px)) !important;
     z-index: 8995 !important;
 }
 
@@ -332,8 +456,15 @@
     background: rgba(47, 111, 237, 0.15) !important;
 }
 
-.search-icon {
+.search-btn .search-icon {
     display: block !important;
+    position: static !important;
+    right: auto !important;
+    top: auto !important;
+    transform: none !important;
+    width: 16px !important;
+    height: 16px !important;
+    color: inherit !important;
 }
 
 .user-menu {
@@ -674,6 +805,9 @@
     }
     .nav-bar {
         display: none !important;
+    }
+    .ops-notice-bar {
+        padding: 0 12px !important;
     }
     .ops-overlay-bar {
         padding: 8px 12px !important;
