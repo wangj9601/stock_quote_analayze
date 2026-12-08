@@ -24,7 +24,7 @@ from backend_core.analysis.rotation_flow_signal import (
 logger = logging.getLogger(__name__)
 
 ROTATION_WINDOW = 10
-ROTATION_LOOKBACK = 120
+ROTATION_LOOKBACK = 250
 
 
 def _float(value: Any) -> Optional[float]:

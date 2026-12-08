@@ -505,7 +505,8 @@
             try {
                 if (typeof ensureEchartsLoaded === 'function') await ensureEchartsLoaded();
                 if (typeof echarts === 'undefined') throw new Error('图表组件未加载');
-                const response = await fetch(`${this.API_BASE_URL}/api/market/rotation?window=10&lookback=120&board_kind=${this._boardKindQuery()}`);
+                // lookback=250：约一年交易日；前 window×2 根用于双 SMA 预热，回放起点才会落在有效点上
+                const response = await fetch(`${this.API_BASE_URL}/api/market/rotation?window=10&lookback=250&board_kind=${this._boardKindQuery()}`);
                 const result = await response.json();
                 if (!response.ok || !result.success) {
                     throw new Error(result.message || '获取相对轮动失败');

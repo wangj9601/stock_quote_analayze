@@ -580,7 +580,7 @@ def get_industry_fund_bubbles(
 def get_industry_rotation(
     benchmark: str = Query("000300", description="基准指数，默认沪深300"),
     window: int = Query(10, ge=5, le=30, description="RS 与 RS-Ratio 的平滑窗口"),
-    lookback: int = Query(120, ge=40, le=250, description="基准交易日根数"),
+    lookback: int = Query(250, ge=40, le=500, description="基准交易日根数（含平滑预热）"),
     board_kind: str = Query("industry", description="industry 行业 | concept 概念"),
     db: Session = Depends(get_db),
 ):

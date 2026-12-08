@@ -192,7 +192,7 @@ def fetch_industry_rotation(
     *,
     benchmark: str = "000300",
     window: int = 10,
-    lookback: int = 120,
+    lookback: int = 250,
     board_kind: str = "industry",
     asof: Optional[str] = None,
 ) -> Dict[str, Any]:

@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 TRAIL_LIMIT = 15
 ROTATION_WINDOW = 10
-ROTATION_LOOKBACK = 120
+ROTATION_LOOKBACK = 250
 
 
 def _date_text(value: Any) -> str:

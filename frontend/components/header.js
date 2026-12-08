@@ -245,7 +245,8 @@ async function initOpsNoticeBar() {
                 // 复制一份做无缝环形滚动
                 track.innerHTML = html + html;
                 track.classList.add('is-scrolling');
-                const duration = Math.max(18, Math.min(60, Math.round(track.scrollWidth / 40)));
+                // 基准时长 ×2：滚动速度约为原先一半
+                const duration = Math.max(36, Math.min(120, Math.round(track.scrollWidth / 20)));
                 track.style.setProperty('--ops-notice-duration', `${duration}s`);
             } else {
                 track.classList.remove('is-scrolling');
