@@ -291,6 +291,9 @@ const MarketsPage = {
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
         this.heatmapBoardCode = null;
+        if (typeof this.clearRotationFocus === 'function') {
+            this.clearRotationFocus({ rerender: false });
+        }
         if (this.currentTab === 'heatmap') this.loadHeatmap();
         else if (this.currentTab === 'fund-bubbles' && this.loadFundBubbles) this.loadFundBubbles();
         else if (this.currentTab === 'rotation' && this.loadRotation) this.loadRotation();

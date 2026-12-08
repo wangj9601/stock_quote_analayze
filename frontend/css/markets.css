@@ -2471,6 +2471,91 @@ body.ops-map #heatmap.heatmap--fs .heatmap-chart {
     font-size: 13px;
 }
 
+.rotation-board-pick {
+    width: min(220px, 46vw);
+    min-width: 140px;
+}
+
+/* 相对轮动工具条：开关 / 输入 / 按钮 / 下拉同一高度 */
+#rotation .heatmap-toolbar {
+    --rotation-ctrl-h: 32px;
+    align-items: center;
+}
+
+#rotation .rotation-controls,
+#rotation .heatmap-toolbar-right {
+    align-items: center;
+    min-height: var(--rotation-ctrl-h);
+}
+
+#rotation .rotation-controls > label {
+    display: inline-flex;
+    align-items: center;
+    height: var(--rotation-ctrl-h);
+    margin: 0;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+#rotation .board-kind-switch {
+    height: var(--rotation-ctrl-h);
+    box-sizing: border-box;
+}
+
+#rotation .board-kind-btn {
+    box-sizing: border-box;
+    height: 100%;
+    min-height: var(--rotation-ctrl-h);
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+#rotation .rotation-controls .btn,
+#rotation .heatmap-toolbar-right .btn,
+#rotation .rotation-controls .filter-select,
+#rotation .rotation-board-pick {
+    box-sizing: border-box;
+    height: var(--rotation-ctrl-h);
+    min-height: var(--rotation-ctrl-h);
+    max-height: var(--rotation-ctrl-h);
+    margin: 0;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1;
+    border-radius: 1px;
+    vertical-align: middle;
+}
+
+#rotation .rotation-controls .btn,
+#rotation .heatmap-toolbar-right .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#rotation .rotation-controls .filter-select {
+    display: inline-block;
+    padding-right: 28px;
+    line-height: calc(var(--rotation-ctrl-h) - 2px);
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+#rotation .rotation-board-pick {
+    display: inline-block;
+    line-height: calc(var(--rotation-ctrl-h) - 2px);
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+#rotation .rotation-board-pick::-webkit-search-decoration,
+#rotation .rotation-board-pick::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+}
+
 .rotation-legend {
     display: flex;
     flex-wrap: wrap;

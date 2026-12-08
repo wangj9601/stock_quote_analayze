@@ -371,6 +371,30 @@
     return value;
   }
 
+  function factValueTone(row, shown) {
+    const en = String(row.en || "");
+    const text = String(shown || "").trim();
+    if (en === "volume_judge" || en === "space_judge") {
+      return text === "通过" ? "is-pass" : "";
+    }
+    if (en === "action" || en === "stance" || text === "可执行" || text === "买入") {
+      if (text === "可执行" || text === "买入") return "is-buy";
+      if (text === "观察") return "is-watch";
+      if (text === "回避") return "is-avoid";
+    }
+    if (text === "可执行") return "is-buy";
+    if (text === "观察") return "is-watch";
+    if (text === "回避") return "is-avoid";
+    if (text === "通过") return "is-pass";
+    return "";
+  }
+
+  function stanceChipClass(action) {
+    if (action === "buy") return "is-buy";
+    if (action === "avoid") return "is-avoid";
+    return "is-watch";
+  }
+
   function factHint(row, shown) {
     const param = String(row.param || "").trim();
     const zh = String(row.zh || "").trim();
@@ -462,9 +486,10 @@
         const hint = factHint(row, shown);
         const en = String(row.en || "");
         const showEn = en && en !== shown && en !== row.zh;
+        const tone = factValueTone(row, shown);
         return `<div class="detail-fact">
           <div class="detail-fact-name">${esc(row.zh || en)}${showEn ? `<code>${esc(en)}</code>` : ""}</div>
-          <div class="detail-fact-value">${esc(shown)}</div>
+          <div class="detail-fact-value${tone ? ` ${tone}` : ""}">${esc(shown)}</div>
           ${hint ? `<p>${esc(hint)}</p>` : ""}
         </div>`;
       }).join("");
@@ -480,6 +505,7 @@
     const dialog = document.getElementById("recommendDetail");
     const title = document.getElementById("recommendDetailTitle");
     const sub = document.getElementById("recommendDetailSub");
+    const meta = document.getElementById("recommendDetailMeta");
     const body = document.getElementById("recommendDetailBody");
     if (!it || !dialog || !body) return;
     if (title) title.textContent = `${it.name || ""} ${it.code || ""}`.trim() || "推导明细";
@@ -489,8 +515,23 @@
       if (it.role_label) bits.push(it.role_label);
       sub.textContent = bits.join(" · ");
     }
+    if (meta) {
+      const chips = [];
+      const stance = it.stance || (it.action === "buy" ? "买入" : it.action === "avoid" ? "回避" : "观察");
+      chips.push(`<span class="recommend-detail-chip ${stanceChipClass(it.action)}">${esc(stance)}</span>`);
+      if (it.position_hint && it.position_hint !== stance) {
+        chips.push(`<span class="recommend-detail-chip">${esc(it.position_hint)}</span>`);
+      }
+      meta.innerHTML = chips.join("");
+      meta.hidden = chips.length === 0;
+    }
     body.innerHTML = renderDetailBody(it, detailRowsFor(it));
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
+    try {
+      body.focus({ preventScroll: true });
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   function zoneText(z) {

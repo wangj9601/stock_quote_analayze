@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="css/ops-shell.css">
     <link rel="stylesheet" href="css/ops-data.css?v=20261008b">
     <link rel="stylesheet" href="css/ops-responsive.css">
-    <link rel="stylesheet" href="css/markets.css?v=20261129-chart-guides">
+    <link rel="stylesheet" href="css/markets.css?v=20261208-rotation-ctrl-h">
     <link rel="stylesheet" href="css/markets-ops.css?v=20260930-bd">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261030-margin">
     <link rel="stylesheet" href="css/ops-surfaces.css?v=20261030-echarts-tip">
@@ -318,6 +318,20 @@
                                     <button type="button" class="board-kind-btn active" data-board-view-kind="industry" aria-pressed="true">行业</button>
                                     <button type="button" class="board-kind-btn" data-board-view-kind="concept" aria-pressed="false">概念</button>
                                 </div>
+                                <label for="rotationBoardPick">板块</label>
+                                <input
+                                    type="search"
+                                    id="rotationBoardPick"
+                                    class="filter-select rotation-board-pick"
+                                    list="rotationBoardList"
+                                    placeholder="输入名称，如 AI PC"
+                                    autocomplete="off"
+                                    aria-label="选择要回放的行业或概念板块"
+                                >
+                                <datalist id="rotationBoardList"></datalist>
+                                <button type="button" class="btn btn-secondary" id="rotationPlayBtn" title="有选中板块时只回放该板块，否则回放全景">回放</button>
+                                <button type="button" class="btn btn-secondary" id="rotationShowAllBtn" hidden>显示全部</button>
+                                <button type="button" class="btn btn-secondary" id="rotationFocusDetailBtn" hidden>详情</button>
                                 <label for="rotationTrail">拖尾</label>
                                 <select id="rotationTrail" class="filter-select">
                                     <option value="3">3日</option>
@@ -331,7 +345,6 @@
                                     <option value="1" selected>1×</option>
                                     <option value="2">2×</option>
                                 </select>
-                                <button type="button" class="btn btn-secondary" id="rotationPlayBtn">回放</button>
                             </div>
                             <div class="heatmap-toolbar-right">
                                 <span class="heatmap-meta" id="rotationMeta"></span>
@@ -346,7 +359,7 @@
                         </div>
                         <input type="range" id="rotationSlider" min="0" max="0" value="0" aria-label="相对轮动回放进度">
                         <div id="rotationChart" class="heatmap-chart" role="img" aria-label="行业相对轮动"></div>
-                        <p class="heatmap-status" id="rotationStatus">打开后按行业日 K 相对沪深300计算。右上领先，左上改善。</p>
+                        <p class="heatmap-status" id="rotationStatus">用法：在「板块」框输入或选择名称，再点「回放」。点「显示全部」回到全景。</p>
                     </div>
 
                     <!-- 概念板块（布局/功能与行业板块一致） -->
@@ -857,9 +870,9 @@
     <script src="js/margin_ui.js?v=20261031-margin-read"></script>
     <script src="js/stock_trade_link.js"></script>
     <script src="js/board_gate_ui.js?v=20261113-bgate1"></script>
-    <script src="js/markets_chart_guides.js?v=20261129-chart-guides"></script>
-    <script src="js/markets.js?v=20261129-chart-guides"></script>
-    <script src="js/board_flow_rotation.js?v=20261129-chart-guides"></script>
+    <script src="js/markets_chart_guides.js?v=20261208-rotation-pick"></script>
+    <script src="js/markets.js?v=20261208-rotation-pick"></script>
+    <script src="js/board_flow_rotation.js?v=20261208-rotation-quad-label"></script>
     <script src="js/hk_markets.js"></script>
     <script>
         // 市场标签页切换逻辑

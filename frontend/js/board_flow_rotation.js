@@ -49,6 +49,8 @@
         _rotationIndex: 0,
         _rotationPlaying: false,
         _rotationTimer: null,
+        _rotationFocusCode: null,
+        _rotationFocusName: null,
         _flowBound: false,
         _bubbleOverlay: true,
 
@@ -73,11 +75,39 @@
             }
             const play = document.getElementById('rotationPlayBtn');
             if (play) {
-                play.addEventListener('click', () => this.toggleRotationPlayback());
+                play.addEventListener('click', () => this.handleRotationPlayClick());
+            }
+            const showAll = document.getElementById('rotationShowAllBtn');
+            if (showAll) {
+                showAll.addEventListener('click', () => this.clearRotationFocus({ jumpLatest: true }));
+            }
+            const focusDetail = document.getElementById('rotationFocusDetailBtn');
+            if (focusDetail) {
+                focusDetail.addEventListener('click', () => this.openRotationFocusDetail());
+            }
+            const boardPick = document.getElementById('rotationBoardPick');
+            if (boardPick) {
+                const applyPick = () => this.applyRotationBoardPick({ play: false });
+                boardPick.addEventListener('change', applyPick);
+                boardPick.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        this.applyRotationBoardPick({ play: true });
+                    }
+                });
             }
             const trail = document.getElementById('rotationTrail');
             if (trail) {
                 trail.addEventListener('change', () => this.renderRotationFrame());
+            }
+            const speed = document.getElementById('rotationSpeed');
+            if (speed) {
+                speed.addEventListener('change', () => {
+                    if (this._rotationPlaying) {
+                        this.stopRotationPlayback();
+                        this.handleRotationPlayClick();
+                    }
+                });
             }
             const slider = document.getElementById('rotationSlider');
             if (slider) {
@@ -92,6 +122,118 @@
                 if (this.fundBubbleChart) this.fundBubbleChart.resize();
                 if (this.rotationChart) this.rotationChart.resize();
             });
+        },
+
+        clearRotationFocus(options) {
+            const rerender = !(options && options.rerender === false);
+            this.stopRotationPlayback();
+            this._rotationFocusCode = null;
+            this._rotationFocusName = null;
+            const pick = document.getElementById('rotationBoardPick');
+            if (pick && !(options && options.keepPick)) pick.value = '';
+            this._syncRotationFocusBar();
+            if (options && options.jumpLatest) {
+                this._rotationIndex = Math.max(0, (this._rotationDates || []).length - 1);
+            }
+            if (rerender && this.currentTab === 'rotation') this.renderRotationFrame();
+        },
+
+        setRotationFocus(code, name, options) {
+            const boardCode = String(code || '').trim();
+            if (!boardCode) return;
+            this._rotationFocusCode = boardCode;
+            this._rotationFocusName = String(name || boardCode).trim() || boardCode;
+            const pick = document.getElementById('rotationBoardPick');
+            if (pick) pick.value = this._rotationFocusName;
+            this._syncRotationFocusBar();
+            if (options && options.play) this.playRotationFocus();
+            else if (this.currentTab === 'rotation') this.renderRotationFrame();
+        },
+
+        _syncRotationFocusBar() {
+            const focused = Boolean(this._rotationFocusCode);
+            const showAll = document.getElementById('rotationShowAllBtn');
+            const detail = document.getElementById('rotationFocusDetailBtn');
+            if (showAll) showAll.hidden = !focused;
+            if (detail) detail.hidden = !focused;
+            const pick = document.getElementById('rotationBoardPick');
+            if (pick && focused && !pick.value) pick.value = this._rotationFocusName || this._rotationFocusCode;
+        },
+
+        _fillRotationBoardPicker() {
+            const list = document.getElementById('rotationBoardList');
+            if (!list) return;
+            const boards = ((this.rotationPayload || {}).boards || [])
+                .slice()
+                .sort((a, b) => String(a.board_name || '').localeCompare(String(b.board_name || ''), 'zh'));
+            list.innerHTML = boards.map((board) => {
+                const name = String(board.board_name || board.board_code || '').replace(/"/g, '');
+                const code = String(board.board_code || '').replace(/"/g, '');
+                return `<option value="${name}" data-code="${code}"></option>`;
+            }).join('');
+        },
+
+        _resolveRotationBoardPick(raw) {
+            const text = String(raw || '').trim();
+            if (!text) return null;
+            const boards = (this.rotationPayload || {}).boards || [];
+            const exact = boards.find((board) => board.board_name === text || board.board_code === text);
+            if (exact) return exact;
+            const lower = text.toLowerCase();
+            const fuzzy = boards.find((board) => {
+                const name = String(board.board_name || '').toLowerCase();
+                const code = String(board.board_code || '').toLowerCase();
+                return name.includes(lower) || code.includes(lower);
+            });
+            return fuzzy || null;
+        },
+
+        applyRotationBoardPick(options) {
+            const pick = document.getElementById('rotationBoardPick');
+            const board = this._resolveRotationBoardPick(pick && pick.value);
+            if (!board) {
+                if (pick && String(pick.value || '').trim()) {
+                    const status = document.getElementById('rotationStatus');
+                    if (status) status.textContent = `未找到「${String(pick.value).trim()}」，请从下拉列表里选一个完整名称。`;
+                }
+                return false;
+            }
+            this.setRotationFocus(board.board_code, board.board_name, { play: Boolean(options && options.play) });
+            return true;
+        },
+
+        handleRotationPlayClick() {
+            const pick = document.getElementById('rotationBoardPick');
+            const typed = String((pick && pick.value) || '').trim();
+            if (typed) {
+                const ok = this.applyRotationBoardPick({ play: true });
+                if (ok) return;
+            }
+            if (this._rotationFocusCode) {
+                this.playRotationFocus();
+                return;
+            }
+            this.toggleRotationPlayback();
+        },
+
+        playRotationFocus() {
+            const dates = this._rotationDates || [];
+            if (!dates.length || !this._rotationFocusCode) return;
+            this.stopRotationPlayback();
+            this._rotationIndex = 0;
+            this.renderRotationFrame();
+            this.toggleRotationPlayback();
+        },
+
+        openRotationFocusDetail() {
+            if (!this._rotationFocusCode) return;
+            const kind = (this.rotationPayload && this.rotationPayload.board_kind) || this._boardKindQuery();
+            this.showSectorDetail(
+                this._rotationFocusName || this._rotationFocusCode,
+                this._rotationFocusCode,
+                'tonghuashun',
+                kind
+            );
         },
 
         async loadFundBubbles() {
@@ -357,6 +499,7 @@
             const status = document.getElementById('rotationStatus');
             const meta = document.getElementById('rotationMeta');
             this.stopRotationPlayback();
+            this.clearRotationFocus({ rerender: false });
             if (status) status.textContent = '正在计算行业相对沪深300的轮动…';
             if (meta) meta.textContent = '';
             try {
@@ -370,6 +513,7 @@
                 this.rotationPayload = result.data || { dates: [], boards: [] };
                 this._rotationDates = (this.rotationPayload.dates || []).slice();
                 this._rotationIndex = Math.max(0, this._rotationDates.length - 1);
+                this._fillRotationBoardPicker();
                 if (this.currentTab === 'rotation') this.renderRotationFrame();
             } catch (error) {
                 console.error('相对轮动加载失败:', error);
@@ -469,24 +613,37 @@
             this._rotationIndex = index;
             const cursor = dates[index];
             const trail = this._rotationTrailLength();
+            const focusCode = this._rotationFocusCode;
+            if (focusCode) {
+                const stillThere = (payload.boards || []).some((board) => board.board_code === focusCode);
+                if (!stillThere) this.clearRotationFocus({ rerender: false });
+            }
+            const activeFocus = this._rotationFocusCode;
             const visible = [];
             (payload.boards || []).forEach((board) => {
+                if (activeFocus && board.board_code !== activeFocus) return;
                 const points = (board.points || []).filter((point) => point.trade_date <= cursor);
-                const slice = points.slice(-trail);
+                const isFocus = Boolean(activeFocus && board.board_code === activeFocus);
+                // 锁定单板块时画出截至当前帧的完整路径；全景模式仍用拖尾。
+                const slice = isFocus || activeFocus ? points : points.slice(-trail);
                 if (!slice.length) return;
-                visible.push({ board, slice });
+                visible.push({ board, slice, isFocus });
             });
             let minX = 100;
             let maxX = 100;
             let minY = 100;
             let maxY = 100;
-            visible.forEach(({ slice }) => {
-                slice.forEach((point) => {
-                    minX = Math.min(minX, point.rs_ratio);
-                    maxX = Math.max(maxX, point.rs_ratio);
-                    minY = Math.min(minY, point.rs_momentum);
-                    maxY = Math.max(maxY, point.rs_momentum);
-                });
+            const boundsSource = activeFocus
+                ? (((payload.boards || []).find((board) => board.board_code === activeFocus) || {}).points || [])
+                : null;
+            const boundPoints = boundsSource && boundsSource.length
+                ? boundsSource
+                : visible.flatMap((item) => item.slice);
+            boundPoints.forEach((point) => {
+                minX = Math.min(minX, point.rs_ratio);
+                maxX = Math.max(maxX, point.rs_ratio);
+                minY = Math.min(minY, point.rs_momentum);
+                maxY = Math.max(maxY, point.rs_momentum);
             });
             const padX = Math.max(0.8, (maxX - minX) * 0.12);
             const padY = Math.max(0.8, (maxY - minY) * 0.12);
@@ -501,14 +658,23 @@
             if (meta) {
                 const bench = payload.benchmark_name || '沪深300';
                 const label = this._boardKindLabel(payload.board_kind);
-                meta.textContent = `${cursor} · 相对${bench} · 平滑${payload.window || 10}日 · 拖尾${trail}日 · ${visible.length}个${label}`;
+                const focusTag = activeFocus
+                    ? ` · 锁定 ${this._rotationFocusName || activeFocus}`
+                    : ` · ${visible.length}个${label}`;
+                meta.textContent = `${cursor} · 相对${bench} · 平滑${payload.window || 10}日 · 拖尾${trail}日${focusTag}`;
             }
+            this._syncRotationFocusBar();
             if (!this.rotationChart) {
                 this.rotationChart = echarts.init(el);
                 this.rotationChart.on('click', (params) => {
                     if (!params || !params.seriesId || params.seriesId === 'guides') return;
-                    const kind = (this.rotationPayload && this.rotationPayload.board_kind) || this._boardKindQuery();
-                    this.showSectorDetail(params.seriesName, params.seriesId, 'tonghuashun', kind);
+                    const code = String(params.seriesId);
+                    const name = params.seriesName || code;
+                    if (this._rotationFocusCode === code) {
+                        this.openRotationFocusDetail();
+                        return;
+                    }
+                    this.setRotationFocus(code, name, { play: true });
                 });
             }
             const axis = {
@@ -538,45 +704,87 @@
                 },
                 markArea: {
                     silent: true,
-                    label: { color: 'rgba(217,226,236,0.45)', fontSize: 12 },
+                    label: {
+                        color: 'rgba(217,226,236,0.45)',
+                        fontSize: 12,
+                        distance: 8,
+                    },
                     data: [
                         [
-                            { name: '改善', xAxis: minX, yAxis: 100, itemStyle: { color: 'rgba(111,140,255,0.08)' } },
+                            {
+                                name: '改善',
+                                xAxis: minX,
+                                yAxis: 100,
+                                itemStyle: { color: 'rgba(111,140,255,0.08)' },
+                                label: { position: 'insideTopLeft' },
+                            },
                             { xAxis: 100, yAxis: maxY },
                         ],
                         [
-                            { name: '领先', xAxis: 100, yAxis: 100, itemStyle: { color: 'rgba(214,31,40,0.08)' } },
+                            {
+                                name: '领先',
+                                xAxis: 100,
+                                yAxis: 100,
+                                itemStyle: { color: 'rgba(214,31,40,0.08)' },
+                                label: { position: 'insideTopLeft' },
+                            },
                             { xAxis: maxX, yAxis: maxY },
                         ],
                         [
-                            { name: '落后', xAxis: minX, yAxis: minY, itemStyle: { color: 'rgba(15,157,92,0.08)' } },
+                            {
+                                name: '落后',
+                                xAxis: minX,
+                                yAxis: minY,
+                                itemStyle: { color: 'rgba(15,157,92,0.08)' },
+                                // 贴在下半区底部，避免贴着 y=100 看起来像在「改善」里
+                                label: { position: 'insideBottomLeft' },
+                            },
                             { xAxis: 100, yAxis: 100 },
                         ],
                         [
-                            { name: '转弱', xAxis: 100, yAxis: minY, itemStyle: { color: 'rgba(201,162,39,0.08)' } },
+                            {
+                                name: '转弱',
+                                xAxis: 100,
+                                yAxis: minY,
+                                itemStyle: { color: 'rgba(201,162,39,0.08)' },
+                                label: { position: 'insideBottomLeft' },
+                            },
                             { xAxis: maxX, yAxis: 100 },
                         ],
                     ],
                 },
             }];
-            visible.forEach(({ board, slice }) => {
+            visible.forEach(({ board, slice, isFocus }) => {
                 const head = slice[slice.length - 1];
                 const tone = QUADRANTS[head.quadrant] || QUADRANTS.neutral;
                 series.push({
                     id: board.board_code,
                     name: board.board_name,
                     type: 'line',
-                    data: slice.map((point) => [point.rs_ratio, point.rs_momentum, point.quadrant]),
+                    z: isFocus ? 12 : 2,
+                    data: slice.map((point) => [
+                        point.rs_ratio,
+                        point.rs_momentum,
+                        point.quadrant,
+                        point.trade_date || '',
+                    ]),
                     showSymbol: true,
                     symbol: 'circle',
-                    symbolSize: (value, params) => (params.dataIndex === slice.length - 1 ? 11 : 5),
-                    lineStyle: { width: 1.6, color: tone.color },
+                    symbolSize: (value, params) => {
+                        if (params.dataIndex !== slice.length - 1) return isFocus ? 6 : 5;
+                        return isFocus ? 13 : 11;
+                    },
+                    lineStyle: {
+                        width: isFocus ? 2.6 : 1.6,
+                        color: tone.color,
+                    },
                     itemStyle: { color: tone.color },
                     endLabel: {
                         show: true,
                         formatter: () => board.board_name,
                         color: '#d9e2ec',
-                        fontSize: 11,
+                        fontSize: isFocus ? 12 : 11,
+                        fontWeight: isFocus ? 600 : 400,
                     },
                     labelLayout: { hideOverlap: true },
                     tooltip: {
@@ -584,13 +792,19 @@
                             const ratio = (params.value || [])[0];
                             const momentum = (params.value || [])[1];
                             const key = (params.value || [])[2];
+                            const tradeDate = (params.value || [])[3] || '';
                             const name = (QUADRANTS[key] || QUADRANTS.neutral).name;
+                            const hint = activeFocus === board.board_code
+                                ? '再次点击打开板块详情'
+                                : '点击锁定并回放该板块';
                             return [
                                 params.seriesName,
+                                tradeDate ? `交易日 ${tradeDate}` : '',
                                 `相对强弱 ${ratio}`,
                                 `相对动量 ${momentum}`,
                                 name,
-                            ].join('<br/>');
+                                hint,
+                            ].filter(Boolean).join('<br/>');
                         },
                     },
                 });
@@ -621,7 +835,9 @@
             }, true);
             this.rotationChart.resize();
             if (status) {
-                status.textContent = '拖尾是最近几个交易日的路径。回放从这段行情的起点走到最新收盘。点击线条看板块详情。';
+                status.textContent = activeFocus
+                    ? `正在看「${this._rotationFocusName || activeFocus}」：点「回放」看它怎么走，点「显示全部」回到全景，点「详情」打开板块页。`
+                    : '用法：在上方「板块」框输入名称（可下拉选），再点「回放」。不选板块时，「回放」是全景动画。';
             }
             if (window.MarketsChartGuides) {
                 MarketsChartGuides.mountGuide('rotation', 'rotation');
