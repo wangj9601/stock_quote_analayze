@@ -89,8 +89,8 @@ def main() -> int:
     parser.add_argument(
         "--period",
         default="daily",
-        choices=["daily", "weekly"],
-        help="周期：daily 按交易日；weekly 按已收盘周五标签",
+        choices=["daily", "weekly", "monthly"],
+        help="周期：daily 按交易日；weekly 按已收盘周五；monthly 按已收盘月末交易日",
     )
     parser.add_argument("--codes", default=None, help="可选，逗号分隔代码（调试用）")
     parser.add_argument("--workers", type=int, default=None, help="并行进程数，默认自动（最多4）")

@@ -71,7 +71,8 @@
 | `CN_IND` | A 股行业板块指数 | `industry_board_historical_quotes` | **`board_code`** | `board_name` |
 | `CN_CON` | A 股概念板块指数 | `concept_board_historical_quotes` | **`board_code`** | `board_name` |
 
-唯一键不变：`(code, trade_date, market_type, period)`。  
+唯一键不变：`(code, trade_date, market_type, period)`。
+`period` 除日线 / 周线外，支持月线 `monthly`（月末交易日标签，仅已收盘月）；工作流节点为 `smc_events_monthly_cn_idx` / `smc_events_monthly_cn_board`。  
 **禁止** 在 `market_type='CN'` 下用 6 位展示码存上证综指，以免与平安银行等个股撞码。
 
 ### 2.2 扫描池（Q3、Q4）

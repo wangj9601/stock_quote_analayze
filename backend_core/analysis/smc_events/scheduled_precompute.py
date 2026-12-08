@@ -99,3 +99,26 @@ def scheduled_smc_events_weekly_cn() -> Dict[str, Any]:
         logger.info("SMC 结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
         return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
     return run_smc_events_precompute(market_type="CN", period="weekly")
+
+
+def scheduled_smc_events_monthly_cn() -> Dict[str, Any]:
+    """A 股月线 SMC 定时入口（解析最近已收盘月末；受同一开关控制）。"""
+    if not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        logger.info("SMC 结构事件预计算已禁用（ENABLE_SMC_EVENTS_PRECOMPUTE=false）")
+        return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
+    return run_smc_events_precompute(market_type="CN", period="monthly")
+
+
+def scheduled_smc_events_monthly_cn_idx() -> Dict[str, Any]:
+    if not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
+    return run_smc_events_precompute(market_type="CN_IDX", period="monthly")
+
+
+def scheduled_smc_events_monthly_cn_board() -> Dict[str, Any]:
+    """行业+概念：分别算 CN_IND / CN_CON。"""
+    if not _env_bool("ENABLE_SMC_EVENTS_PRECOMPUTE", True):
+        return {"skipped": True, "reason": "ENABLE_SMC_EVENTS_PRECOMPUTE=false"}
+    ind = run_smc_events_precompute(market_type="CN_IND", period="monthly")
+    con = run_smc_events_precompute(market_type="CN_CON", period="monthly")
+    return {"CN_IND": ind, "CN_CON": con}

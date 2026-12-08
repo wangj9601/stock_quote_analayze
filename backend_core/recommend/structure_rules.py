@@ -34,11 +34,6 @@ VOL_HEAVY_MAX = 1.5
 ROOM_MIN = 0.05
 SAMPLE_MIN = 10
 SAMPLE_MAX = 20
-VOL_BREAKOUT_MIN = 1.5
-VOL_HEAVY_MAX = 1.5
-ROOM_MIN = 0.05
-SAMPLE_MIN = 10
-SAMPLE_MAX = 20
 
 
 def price_in_band(close: Any, low: Any, high: Any) -> bool:

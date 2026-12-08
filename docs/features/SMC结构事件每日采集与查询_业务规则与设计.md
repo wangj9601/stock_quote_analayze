@@ -41,8 +41,8 @@
 
 ### 2.2 市场、周期与股票池范围（Q3、Q9）
 1. **市场与周期**：
-   - 一期定时采集范围：**A 股（`market_type='CN'`）+ 日线（`period='daily'`）**；
-   - 数据库表结构与查询接口**预留** `market_type`（`CN`/`HK`）与 `period`（`daily`/`weekly`）字段，方便二期平滑扩展港股与已收盘周线。
+   - 定时采集范围：A 股个股 / 指数 / 板块，周期含日线（`daily`）、已收盘周线（`weekly`，周五标签）、已收盘月线（`monthly`，月末交易日标签）；
+   - 数据库表结构与查询接口的 `market_type`、`period` 为字符串字段；港股 SMC 仍可后置扩展。
 2. **扫描股票池**：
    - 取 `historical_quotes` 在目标交易日 `T` 有有效收盘行情（`high/low/close IS NOT NULL`）的全部 A 股；
    - 满足算法最低 K 线根数要求（`len(bars) >= fractal_left + fractal_right + 5 = 9`）；
@@ -232,7 +232,7 @@ CREATE INDEX IF NOT EXISTS ix_smc_events_code_date
 2. `GET /api/admin/smc-events/{event_id}` — **单条事件完整明细**（含完整 `detail` JSONB：OB/FVG 列表、摆动点、参数）。
 3. `GET /api/admin/smc-events/dates` — **已入库可用交易日列表**（最近 60 个有事件的交易日及当日触发总数，供前端快速切换日期）。
 4. `POST /api/admin/smc-events/recompute` — **手动按单日或区间补算/重跑**
-   - 请求体：`{ trade_date?, start_date?, end_date?, stock_codes?, market_type='CN', period='daily' }`
+   - 请求体：`{ trade_date?, start_date?, end_date?, stock_codes?, market_type='CN', period='daily'|'weekly'|'monthly' }`
    - 同步执行并返回 `screened`、`hit_count`、`saved`、`deleted_stale`、`elapsed_sec`、`dates`。
 5. `GET /api/admin/smc-events/export` — **按当前筛选条件导出 CSV**（UTF-8 BOM，Excel 直接打开不乱码，上限 10,000 行）。
 

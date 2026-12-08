@@ -62,7 +62,7 @@ class SmcRecomputeRequest(BaseModel):
     market_types: Optional[List[str]] = Field(
         None, description="多类型重算；优先于 market_type；默认 ['CN']"
     )
-    period: str = Field("daily", description="daily | weekly")
+    period: str = Field("daily", description="daily | weekly | monthly")
     full_history: bool = Field(
         False,
         description="为 true 时忽略日期，以指定个股或指数的全部历史日线为计算基础",
@@ -292,8 +292,8 @@ def recompute_smc_events(
         else None
     )
     prd = str(body.period or "daily").strip().lower()
-    if prd not in ("daily", "weekly"):
-        raise HTTPException(400, f"仅支持 period=daily|weekly，收到: {prd}")
+    if prd not in ("daily", "weekly", "monthly"):
+        raise HTTPException(400, f"仅支持 period=daily|weekly|monthly，收到: {prd}")
 
     raw_types: List[str] = []
     if body.market_types:

@@ -72,7 +72,7 @@ class SmcAnalysisRecomputeRequest(BaseModel):
     mode: str = Field("days", description="days | today")
     days: int = Field(60, ge=1, le=400, description="mode=days 时回看交易日近似日历跨度")
     trade_date: Optional[str] = Field(None, description="mode=today 时的交易日；空则取最新")
-    period: str = Field("daily", description="daily | weekly")
+    period: str = Field("daily", description="daily | weekly | monthly")
 
 
 def _api_workers() -> int:
@@ -93,15 +93,15 @@ def _norm_market(raw: str) -> str:
 @router.get("/watchlist-recent")
 async def get_watchlist_recent_smc_events(
     trading_days: int = Query(5, ge=1, le=20, description="最近 N 个交易日"),
-    period: str = Query("daily", description="daily | weekly"),
+    period: str = Query("daily", description="daily | weekly | monthly"),
     asof: Optional[str] = Query(None, description="基准日 YYYY-MM-DD，默认今天"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """当前用户自选股在最近 N 个交易日内的 SMC 事件（顶栏滚动通知）。"""
     prd = str(period or "daily").strip().lower()
-    if prd not in ("daily", "weekly"):
-        raise HTTPException(400, "仅支持 period=daily|weekly")
+    if prd not in ("daily", "weekly", "monthly"):
+        raise HTTPException(400, "仅支持 period=daily|weekly|monthly")
 
     asof_s = (asof or "").strip()[:10] or None
     try:
@@ -240,13 +240,18 @@ async def get_symbol_smc_events(
         raise HTTPException(400, "code 不能为空")
     mkt = _norm_market(market_type)
     prd = str(period or "daily").strip().lower()
-    if prd not in ("daily", "weekly"):
-        raise HTTPException(400, "仅支持 period=daily|weekly")
+    if prd not in ("daily", "weekly", "monthly"):
+        raise HTTPException(400, "仅支持 period=daily|weekly|monthly")
 
     asof_s = (asof or "").strip()[:10] or None
     end_d = date.fromisoformat(asof_s) if asof_s else date.today()
-    # 日线约 days 个交易日用 2x 日历；周线约 days 周用 8x 日历天
-    cal_mult = 8 if prd == "weekly" else 2
+    # 日线约 days 个交易日用 2x 日历；周线约 days 周用 8x；月线约 days 月用 32x
+    if prd == "weekly":
+        cal_mult = 8
+    elif prd == "monthly":
+        cal_mult = 32
+    else:
+        cal_mult = 2
     start_d = end_d - timedelta(days=max(1, int(days)) * cal_mult)
     data = list_smc_events_for_symbol(
         db,
@@ -277,8 +282,8 @@ def recompute_symbol_smc_events(
         raise HTTPException(400, "code 不能为空")
     mkt = _norm_market(body.market_type)
     prd = str(body.period or "daily").strip().lower()
-    if prd not in ("daily", "weekly"):
-        raise HTTPException(400, "仅支持 period=daily|weekly")
+    if prd not in ("daily", "weekly", "monthly"):
+        raise HTTPException(400, "仅支持 period=daily|weekly|monthly")
 
     mode = str(body.mode or "days").strip().lower()
     workers = _api_workers()
@@ -302,8 +307,13 @@ def recompute_symbol_smc_events(
                 end_d = date.fromisoformat(str(body.trade_date).strip()[:10])
             except ValueError as e:
                 raise HTTPException(400, f"trade_date 无效: {body.trade_date}") from e
-        # 日线约 days 根用 2x 日历；周线约 days 周用 8x 日历
-        cal_mult = 8 if prd == "weekly" else 2
+        # 日线约 days 根用 2x 日历；周线约 days 周用 8x；月线约 days 月用 32x
+        if prd == "weekly":
+            cal_mult = 8
+        elif prd == "monthly":
+            cal_mult = 32
+        else:
+            cal_mult = 2
         start_d = end_d - timedelta(days=max(1, int(body.days)) * cal_mult)
         result = compute_smc_events_for_range(
             db,

@@ -590,21 +590,31 @@ const MarketStructureTool = {
             ctx.liveWeeklyLastEvent ||
             (ctx.weeklySmc && ctx.weeklySmc.last_event) ||
             null;
-        let period = String(ctx.period || 'daily').toLowerCase() === 'weekly' ? 'weekly' : 'daily';
+        const normalizePeriod = (raw) => {
+            const p = String(raw || 'daily').toLowerCase();
+            if (p === 'weekly' || p === 'monthly') return p;
+            return 'daily';
+        };
+        let period = normalizePeriod(ctx.period);
+        const periodUnit = (prd) => (prd === 'weekly' ? '周' : prd === 'monthly' ? '月' : '日');
+        const periodLabelZh = (prd) => (prd === 'weekly' ? '周线' : prd === 'monthly' ? '月线' : '日线');
         const daysFor = (prd) => {
             if (ctx.days != null) return ctx.days;
-            return prd === 'weekly' ? 26 : 60;
+            if (prd === 'weekly') return 26;
+            if (prd === 'monthly') return 24;
+            return 60;
         };
 
         const renderToolbar = () => {
             const days = daysFor(period);
-            const unit = period === 'weekly' ? '周' : '日';
+            const unit = periodUnit(period);
             panel.innerHTML =
                 `<div class="ms-smc-events-toolbar">` +
                 `<div class="ms-subtitle">SMC 事件记录</div>` +
                 `<div class="ms-smc-period-tabs">` +
                 `<button type="button" class="ms-btn ${period === 'daily' ? 'ms-btn--primary' : ''}" data-ms-smc-period="daily">日线</button>` +
                 `<button type="button" class="ms-btn ${period === 'weekly' ? 'ms-btn--primary' : ''}" data-ms-smc-period="weekly">周线</button>` +
+                `<button type="button" class="ms-btn ${period === 'monthly' ? 'ms-btn--primary' : ''}" data-ms-smc-period="monthly">月线</button>` +
                 `</div>` +
                 `<div class="ms-smc-events-actions">` +
                 `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-recompute="days">补算近 ${days} ${unit}</button>` +
@@ -618,9 +628,9 @@ const MarketStructureTool = {
         const bindActions = () => {
             panel.querySelectorAll('[data-ms-smc-period]').forEach((btn) => {
                 btn.addEventListener('click', () => {
-                    const next = btn.getAttribute('data-ms-smc-period') || 'daily';
+                    const next = normalizePeriod(btn.getAttribute('data-ms-smc-period') || 'daily');
                     if (next === period) return;
-                    period = next === 'weekly' ? 'weekly' : 'daily';
+                    period = next;
                     renderToolbar();
                     bindActions();
                     load();
@@ -645,7 +655,7 @@ const MarketStructureTool = {
 
         const load = async () => {
             const days = daysFor(period);
-            setStatus(`加载${period === 'weekly' ? '周线' : '日线'}落库事件…`);
+            setStatus(`加载${periodLabelZh(period)}落库事件…`);
             try {
                 const data = await this.fetchSymbolSmcEvents({
                     code: ctx.code,
@@ -679,7 +689,7 @@ const MarketStructureTool = {
 
         const runRecompute = async (mode) => {
             const days = daysFor(period);
-            const unit = period === 'weekly' ? '周' : '日';
+            const unit = periodUnit(period);
             const btns = panel.querySelectorAll('[data-ms-smc-recompute], [data-ms-smc-period]');
             btns.forEach((b) => {
                 b.disabled = true;

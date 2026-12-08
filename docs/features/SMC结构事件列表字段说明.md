@@ -12,7 +12,7 @@
 
 | 列表列名 | 展示内容 | 底层字段 | 说明 |
 | :--- | :--- | :--- | :--- |
-| 交易日 | 日期 | `trade_date` | 结构事件触发日（日线=该交易日；周线=已收盘周的周五标签日） |
+| 交易日 | 日期 | `trade_date` | 结构事件触发日（日线=该交易日；周线=已收盘周的周五标签日；月线=该自然月最后一个交易日） |
 | 股票 | 代码 + 名称 | `code`、`name` | `market_type` 决定标的池（见筛选栏），列表本身不单独显示市场类型 |
 | 结构事件 | 色标标签 + 中文副标 | `event_type`、`direction`、`event_key`、`event_key_label` | 上：`CHOCH/BOS · 看涨/看跌`；下：五类中文标签 |
 | 趋势 / 偏向 | 趋势色标 + 偏向文案 | `trend`、`trend_label`、`structure_bias`、`structure_bias_label` | 趋势来自 HH/HL；偏向由其映射，单次 CHOCH/BOS **不立刻改写**偏向 |
@@ -144,7 +144,7 @@
 
 | 筛选项 | 请求参数 | 取值 |
 | :--- | :--- | :--- |
-| 周期 | `period` | `daily`（日线）/ `weekly`（周线，周五标签） |
+| 周期 | `period` | `daily`（日线）/ `weekly`（周线，周五标签）/ `monthly`（月线，月末交易日标签） |
 | 日期模式 | `trade_date` 或 `start_date`+`end_date` | 单日 / 区间 |
 | 标的类型 | `market_type` | `CN` 个股、`CN_IDX` 指数、`CN_IND` 行业、`CN_CON` 概念、`HK` 港股 |
 | 代码/名称 | `keyword` 等 | 模糊匹配代码或名称 |

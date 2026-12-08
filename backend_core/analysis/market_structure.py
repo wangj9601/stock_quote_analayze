@@ -443,6 +443,70 @@ def aggregate_daily_to_weekly(
     return [buckets[k] for k in order]
 
 
+def aggregate_daily_to_monthly(bars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """日线升序 OHLC → 自然月聚合月线。
+
+    月 K 的 ``date`` = 该自然月内最后一根日线的交易日（月末交易日标签）。
+    """
+    from datetime import date, datetime
+
+    buckets: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for b in bars or []:
+        if not isinstance(b, dict):
+            continue
+        raw = b.get("date") or b.get("trade_date")
+        if raw is None:
+            continue
+        try:
+            if hasattr(raw, "date") and callable(raw.date):
+                ds = raw.date()
+            elif isinstance(raw, date):
+                ds = raw
+            else:
+                ds = datetime.strptime(str(raw)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            continue
+        ym = f"{ds.year:04d}-{ds.month:02d}"
+        day_s = ds.isoformat()
+        o = _round_price(b.get("open"))
+        h = _round_price(b.get("high"))
+        lo = _round_price(b.get("low"))
+        c = _round_price(b.get("close"))
+        if c is None and h is None and lo is None:
+            continue
+        if ym not in buckets:
+            order.append(ym)
+            buckets[ym] = {
+                "date": day_s,
+                "open": o if o is not None else c,
+                "high": h if h is not None else c,
+                "low": lo if lo is not None else c,
+                "close": c if c is not None else h or lo or o,
+                "volume": 0.0,
+            }
+        w = buckets[ym]
+        if day_s >= str(w.get("date") or ""):
+            w["date"] = day_s
+        if o is not None and w.get("open") is None:
+            w["open"] = o
+        if h is not None:
+            prev_h = w.get("high")
+            w["high"] = h if prev_h is None else max(float(prev_h), float(h))
+        if lo is not None:
+            prev_l = w.get("low")
+            w["low"] = lo if prev_l is None else min(float(prev_l), float(lo))
+        if c is not None:
+            w["close"] = c
+        vol = b.get("volume")
+        try:
+            if vol is not None:
+                w["volume"] = float(w.get("volume") or 0) + float(vol)
+        except (TypeError, ValueError):
+            pass
+    return [buckets[k] for k in order]
+
+
 def analyze_market_structure(
     bars: Sequence[Dict[str, Any]],
     *,
@@ -453,7 +517,7 @@ def analyze_market_structure(
     max_points: int = 12,
     period: str = "daily",
 ) -> Dict[str, Any]:
-    """从 OHLC（升序）计算波段与趋势结构；period=daily|weekly 仅影响文案前缀。"""
+    """从 OHLC（升序）计算波段与趋势结构；period=daily|weekly|monthly 仅影响文案前缀。"""
     parsed = _parse_bars(bars)
     mb = max(40, int(max_bars or DEFAULT_MAX_BARS))
     if len(parsed) > mb:
@@ -461,7 +525,7 @@ def analyze_market_structure(
     min_n = max(1, int(min_swing_bars or DEFAULT_MIN_SWING_BARS))
     max_pts = max(4, min(24, int(max_points or 12)))
     period_n = str(period or "daily").strip().lower()
-    period_zh = "周线" if period_n == "weekly" else "日线"
+    period_zh = {"weekly": "周线", "monthly": "月线"}.get(period_n, "日线")
 
     empty: Dict[str, Any] = {
         "ok": False,

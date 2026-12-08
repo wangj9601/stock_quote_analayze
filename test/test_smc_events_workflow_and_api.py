@@ -12,12 +12,21 @@ from backend_api.admin.smc_events_admin_routes import _require_admin, router as 
 from backend_api.database import get_db
 from backend_core.data_collectors.workflow.adapters import (
     exec_smc_events_cn,
+    exec_smc_events_monthly_cn,
     exec_smc_events_weekly_cn,
 )
 from backend_core.data_collectors.workflow.context import WorkflowContext
 from backend_core.data_collectors.workflow.engine import _bypass_holiday_skip
 from backend_core.data_collectors.workflow.node_registry import get_node
-from test.test_smc_events_batch import _make_sqlite_session
+import importlib.util
+from pathlib import Path
+
+_batch_path = Path(__file__).resolve().with_name("test_smc_events_batch.py")
+_batch_spec = importlib.util.spec_from_file_location("smc_events_batch_helpers", _batch_path)
+_batch = importlib.util.module_from_spec(_batch_spec)
+assert _batch_spec and _batch_spec.loader
+_batch_spec.loader.exec_module(_batch)
+_make_sqlite_session = _batch._make_sqlite_session
 from backend_core.analysis.smc_events.storage import upsert_smc_events
 
 
@@ -33,6 +42,9 @@ def test_smc_events_node_registered_with_date_schema():
     weekly = get_node("smc_events_weekly_cn")
     assert weekly is not None
     assert weekly.category == "strategy"
+    monthly = get_node("smc_events_monthly_cn")
+    assert monthly is not None
+    assert monthly.category == "strategy"
 
 
 def test_workflow_bypass_holiday_skip_when_override_has_date():
@@ -115,6 +127,38 @@ def test_exec_smc_events_weekly_cn_passes_period_weekly():
     assert kwargs["period"] == "weekly"
     assert kwargs["trade_date"] == "2026-11-28"
     assert res.data.get("period") == "weekly"
+
+
+def test_exec_smc_events_monthly_cn_passes_period_monthly():
+    ctx = WorkflowContext(
+        run_id="r2m",
+        workflow_id=1,
+        trigger_source="manual",
+        node_params={"trade_date": "2026-11-28"},
+    )
+    fake_out = {
+        "ok": True,
+        "trade_date": "2026-10-31",
+        "period": "monthly",
+        "screened": 80,
+        "hit_count": 5,
+        "saved": 5,
+        "deleted_stale": 0,
+    }
+    with patch(
+        "backend_core.data_collectors.workflow.adapters.cn_session_closed_today",
+        return_value=True,
+    ), patch(
+        "backend_core.analysis.smc_events.scheduled_precompute.run_smc_events_precompute",
+        return_value=fake_out,
+    ) as mock_run:
+        res = exec_smc_events_monthly_cn(ctx)
+    assert res.success is True
+    assert res.skipped is False
+    kwargs = mock_run.call_args.kwargs
+    assert kwargs["period"] == "monthly"
+    assert kwargs["trade_date"] == "2026-11-28"
+    assert res.data.get("period") == "monthly"
 
 
 def test_exec_smc_events_cn_skip_count_does_not_skip_node():

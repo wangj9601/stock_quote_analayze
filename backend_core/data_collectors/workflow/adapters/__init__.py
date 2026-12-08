@@ -1359,3 +1359,33 @@ def exec_smc_events_weekly_cn_board(ctx: WorkflowContext) -> NodeResult:
         display_name="SMC结构事件周算(A股板块)",
         period="weekly",
     )
+
+
+def exec_smc_events_monthly_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件月算(A股个股)：仅已收盘月，月末交易日标签落库。"""
+    return _exec_smc_events_for_markets(
+        ctx,
+        market_types=["CN"],
+        display_name="SMC结构事件月算(A股)",
+        period="monthly",
+    )
+
+
+def exec_smc_events_monthly_cn_idx(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件月算(A股宽基指数)。"""
+    return _exec_smc_events_for_markets(
+        ctx,
+        market_types=["CN_IDX"],
+        display_name="SMC结构事件月算(A股指数)",
+        period="monthly",
+    )
+
+
+def exec_smc_events_monthly_cn_board(ctx: WorkflowContext) -> NodeResult:
+    """SMC 结构事件月算(A股行业+概念板块)。"""
+    return _exec_smc_events_for_markets(
+        ctx,
+        market_types=["CN_IND", "CN_CON"],
+        display_name="SMC结构事件月算(A股板块)",
+        period="monthly",
+    )

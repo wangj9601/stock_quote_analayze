@@ -24,7 +24,16 @@ from backend_core.analysis.smc_events.weekly_support import (
 )
 from backend_core.analysis.swing_zigzag import DEFAULT_FRACTAL
 from backend_core.data_collectors.workflow.node_registry import get_node
-from test.test_smc_events_batch import _make_breakout_bars, _make_sqlite_session
+import importlib.util
+from pathlib import Path
+
+_batch_path = Path(__file__).resolve().with_name("test_smc_events_batch.py")
+_batch_spec = importlib.util.spec_from_file_location("smc_events_batch_helpers", _batch_path)
+_batch = importlib.util.module_from_spec(_batch_spec)
+assert _batch_spec and _batch_spec.loader
+_batch_spec.loader.exec_module(_batch)
+_make_breakout_bars = _batch._make_breakout_bars
+_make_sqlite_session = _batch._make_sqlite_session
 
 
 def _seed_quotes(db, code: str, bars: List[Dict[str, Any]], name: str = "测试股") -> None:
@@ -244,7 +253,7 @@ def test_reject_unknown_period():
     db = _make_sqlite_session()
     try:
         compute_smc_events_for_date(
-            db, trade_date="2024-05-10", market_type="CN", period="monthly"
+            db, trade_date="2024-05-10", market_type="CN", period="yearly"
         )
         assert False, "should raise"
     except ValueError as e:

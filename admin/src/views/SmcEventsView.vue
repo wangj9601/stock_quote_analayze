@@ -6,6 +6,7 @@
         <p class="page-sub">
           {{ periodLabel }} CHOCH / BOS / 结构位移未确认 · Point-in-Time 收盘入库 · 本地复权因子前复权
           <template v-if="filters.period === 'weekly'"> · 周五标签 / 仅已收盘周</template>
+          <template v-else-if="filters.period === 'monthly'"> · 月末交易日标签 / 仅已收盘月</template>
         </p>
       </div>
       <div class="head-actions">
@@ -22,22 +23,23 @@
           <el-radio-group v-model="filters.period" @change="onPeriodChange">
             <el-radio-button value="daily">日线</el-radio-button>
             <el-radio-button value="weekly">周线</el-radio-button>
+            <el-radio-button value="monthly">月线</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
         <el-form-item label="日期模式">
           <el-radio-group v-model="dateMode" @change="onDateModeChange">
-            <el-radio-button value="single">{{ filters.period === 'weekly' ? '单周' : '单日' }}</el-radio-button>
+            <el-radio-button value="single">{{ singleDateModeLabel }}</el-radio-button>
             <el-radio-button value="range">区间</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item v-if="dateMode === 'single'" :label="filters.period === 'weekly' ? '周五标签' : '交易日'">
+        <el-form-item v-if="dateMode === 'single'" :label="singleDateFieldLabel">
           <el-date-picker
             v-model="filters.trade_date"
             type="date"
             value-format="YYYY-MM-DD"
-            :placeholder="filters.period === 'weekly' ? '默认最新已收盘周' : '默认最新事件日'"
+            :placeholder="singleDatePlaceholder"
             clearable
             style="width: 145px"
             @change="handleSearch"
@@ -109,7 +111,7 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item :label="filters.period === 'weekly' ? '周线趋势' : '日线趋势'">
+        <el-form-item :label="trendFilterLabel">
           <el-select v-model="filters.trend" clearable placeholder="全部" style="width: 120px" @change="handleSearch">
             <el-option label="上升趋势" value="uptrend" />
             <el-option label="下降趋势" value="downtrend" />
@@ -504,10 +506,26 @@ const filters = reactive({
   sort_by: 'trade_date',
   sort_order: 'desc',
   market_type: 'CN',
-  period: 'daily' as 'daily' | 'weekly',
+  period: 'daily' as 'daily' | 'weekly' | 'monthly',
 })
 
-const periodLabel = computed(() => (filters.period === 'weekly' ? '周线' : '日线'))
+const periodLabel = computed(() =>
+  filters.period === 'weekly' ? '周线' : filters.period === 'monthly' ? '月线' : '日线'
+)
+const singleDateModeLabel = computed(() =>
+  filters.period === 'weekly' ? '单周' : filters.period === 'monthly' ? '单月' : '单日'
+)
+const singleDateFieldLabel = computed(() =>
+  filters.period === 'weekly' ? '周五标签' : filters.period === 'monthly' ? '月末交易日' : '交易日'
+)
+const singleDatePlaceholder = computed(() =>
+  filters.period === 'weekly'
+    ? '默认最新已收盘周'
+    : filters.period === 'monthly'
+      ? '默认最新已收盘月'
+      : '默认最新事件日'
+)
+const trendFilterLabel = computed(() => `${periodLabel.value}趋势`)
 
 const codePlaceholder = computed(() => {
   if (filters.market_type === 'CN_IDX') return '如 000001.SH'
@@ -801,7 +819,9 @@ async function submitRecompute() {
   let loadingText =
     period === 'weekly'
       ? 'SMC 周线手动重算执行中，请稍候...'
-      : 'SMC 手动重算执行中（全市场可能需要 30~90 秒）...'
+      : period === 'monthly'
+        ? 'SMC 月线手动重算执行中，请稍候...'
+        : 'SMC 手动重算执行中（全市场可能需要 30~90 秒）...'
   if (recomputeForm.mode === 'full') {
     if (!codes.length) {
       ElMessage.warning('全部历史补算需要填写个股或指数代码')
@@ -815,7 +835,9 @@ async function submitRecompute() {
     loadingText =
       period === 'weekly'
         ? '正在按全部历史已收盘周补算，请稍候...'
-        : '正在按全部历史日线补算，请稍候...'
+        : period === 'monthly'
+          ? '正在按全部历史已收盘月补算，请稍候...'
+          : '正在按全部历史日线补算，请稍候...'
   } else if (recomputeForm.mode === 'single') {
     if (recomputeForm.trade_date) payload.trade_date = recomputeForm.trade_date
   } else {
@@ -834,15 +856,18 @@ async function submitRecompute() {
 async function backfillRow(row: SmcEventItem) {
   if (recomputing.value) return
   const mkt = row.market_type || filters.market_type || 'CN'
-  const period = (row.period as 'daily' | 'weekly') || filters.period || 'daily'
+  const period = (row.period as 'daily' | 'weekly' | 'monthly') || filters.period || 'daily'
   const label = `${row.code}${row.name ? ' ' + row.name : ''}`
+  const periodZh = period === 'weekly' ? '周线' : period === 'monthly' ? '月线' : '日线'
   const basisHint =
     period === 'weekly'
       ? '全部历史日线聚合成已收盘周，按周五标签逐周补算'
-      : '全部历史日线为计算基础，从首根 K 线逐日补算到最新交易日'
+      : period === 'monthly'
+        ? '全部历史日线聚合成已收盘月，按月末交易日逐月补算'
+        : '全部历史日线为计算基础，从首根 K 线逐日补算到最新交易日'
   try {
     await ElMessageBox.confirm(
-      `将以 ${label} 的${basisHint}，并覆盖该标的已入库的 ${period === 'weekly' ? '周线' : '日线'} SMC 事件。`,
+      `将以 ${label} 的${basisHint}，并覆盖该标的已入库的 ${periodZh} SMC 事件。`,
       '补算确认',
       { type: 'warning', confirmButtonText: '开始补算', cancelButtonText: '取消' }
     )
