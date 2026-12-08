@@ -254,19 +254,23 @@ try {
 from backend_core.database.db import engine
 from sqlalchemy import text
 with engine.begin() as conn:
-    v = conn.execute(text("select to_regclass('public.smc_structure_events')")).scalar()
-    print(v or "")
+    for name in ("smc_structure_events", "stock_structure_idea"):
+        v = conn.execute(text(f"select to_regclass('public.{name}')")).scalar()
+        print(f"{name}={v or ''}")
 '@
             $verifyTableCmd = "cd /d $currentRoot && $PythonExe -c ""$($verifyTableScript -replace '"','\"')"""
             $tableOut = & ssh @sshBase $sshTarget $verifyTableCmd 2>&1
             if ($LASTEXITCODE -ne 0) {
-                throw ("DB migration verify failed while checking smc_structure_events: {0}" -f ($tableOut -join "`n"))
+                throw ("DB migration verify failed while checking schema tables: {0}" -f ($tableOut -join "`n"))
             }
             $tableText = ($tableOut -join "`n").Trim()
-            if ($tableText -notmatch "smc_structure_events") {
+            if ($tableText -notmatch "smc_structure_events=") {
                 throw ("DB migration verify failed: smc_structure_events not found (output: {0})" -f $tableText)
             }
-            Write-Host ("DB migration verified: revision={0}, table={1}" -f $currRev, $tableText) -ForegroundColor Green
+            if ($tableText -notmatch "stock_structure_idea=stock_structure_idea") {
+                throw ("DB migration verify failed: stock_structure_idea not found (output: {0})" -f $tableText)
+            }
+            Write-Host ("DB migration verified: revision={0}, tables={1}" -f $currRev, ($tableText -replace "`n", "; ")) -ForegroundColor Green
         }
     }
 

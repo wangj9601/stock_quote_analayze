@@ -663,7 +663,14 @@
     renderMeta(rows.length);
     if (!rows.length) {
       const filtered = state.items.length > 0;
-      const msg = filtered ? "当前立场 / 角色筛选下无条目，可放宽筛选条件" : "该简报没有推荐条目";
+      let msg = "该简报没有推荐条目";
+      if (filtered) {
+        msg = state.source === "structure"
+          ? "当前思路 / 立场 / 角色筛选下无条目，可放宽筛选条件"
+          : "当前立场 / 角色筛选下无条目，可放宽筛选条件";
+      } else if (state.source === "structure") {
+        msg = "该日结构资金清单为空，请确认日终推荐已生成或在管理端重跑";
+      }
       tbody.innerHTML = `<tr><td colspan="13" class="empty">${msg}</td></tr>`;
       return;
     }

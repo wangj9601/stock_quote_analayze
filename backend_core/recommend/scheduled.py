@@ -56,8 +56,9 @@ def run_recommend_brief_job(
                             for idea in (ideas.get("ideas") or [])
                         ],
                     }
-                except Exception:
+                except Exception as exc:
                     logger.exception("结构资金清单生成失败")
+                    result["structure_ideas_error"] = str(exc)
                     try:
                         db.rollback()
                     except Exception:

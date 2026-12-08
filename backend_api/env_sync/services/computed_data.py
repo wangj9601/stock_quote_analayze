@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """预计算 / 复盘结果表 export·import（须日期范围）。
 
-含：RS、策略 signal_trace、指数日线、板块资金流、涨停池、复盘、推荐简报、SMC结构事件。
+含：RS、策略 signal_trace、指数日线、板块资金流、涨停池、复盘、推荐简报、结构资金、SMC结构事件。
 信号表带 config_name，导入时按配置名解析本地 config_id（建议先同步策略配置）。
 """
 
@@ -43,6 +43,7 @@ from backend_api.models import (
     SEPASignalScan,
     SEPASignalTrace,
     StockRecommendBrief,
+    StockStructureIdea,
     URTSignalTrace,
     URTStrategyConfig,
 )
@@ -68,6 +69,7 @@ COMPUTED_TABLES = (
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
+    "stock_structure_idea",
     "smc_structure_events",
 )
 
@@ -498,6 +500,17 @@ def export_computed_results(
         items["stock_recommend_brief"] = _export_orm_range(
             db,
             StockRecommendBrief,
+            date_attr="asof_date",
+            start=start,
+            end=end,
+            fields=fields,
+        )
+
+    if "stock_structure_idea" in want:
+        fields = _model_fields(StockStructureIdea)
+        items["stock_structure_idea"] = _export_orm_range(
+            db,
+            StockStructureIdea,
             date_attr="asof_date",
             start=start,
             end=end,
@@ -987,6 +1000,25 @@ def import_computed_results(
             db,
             StockRecommendBrief,
             pk_fields=("horizon", "asof_date"),
+            rows=prepared,
+            result=result,
+            skip_fields={"id"},
+        )
+        db.commit()
+
+    if "stock_structure_idea" in want:
+        prepared = []
+        for raw in items.get("stock_structure_idea") or []:
+            ad = parse_date(raw.get("asof_date"))
+            idea_key = str(raw.get("idea_key") or "").strip()
+            if not ad or not idea_key:
+                result["skipped"] += 1
+                continue
+            prepared.append({**raw, "asof_date": ad, "idea_key": idea_key})
+        _upsert_orm(
+            db,
+            StockStructureIdea,
+            pk_fields=("asof_date", "idea_key"),
             rows=prepared,
             result=result,
             skip_fields={"id"},

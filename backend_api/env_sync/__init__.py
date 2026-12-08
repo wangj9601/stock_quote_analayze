@@ -90,6 +90,7 @@ RESOURCE_COMPUTED = [
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
+    "stock_structure_idea",
     "smc_structure_events",
 ]
 
@@ -477,6 +478,12 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "code": "stock_recommend_brief",
                 "name": "个股推荐简报(日/周/月)",
                 "desc": "stock_recommend_brief，按 asof_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "stock_structure_idea",
+                "name": "结构资金清单",
+                "desc": "stock_structure_idea，按 asof_date；与推荐简报同批生成，同步时勿漏",
                 "requires_date_range": True,
             },
             {

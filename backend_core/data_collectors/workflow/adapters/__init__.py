@@ -755,6 +755,22 @@ exec_watchlist_history = _wrap_plain(_watchlist_history, "自选股历史")
 exec_triple_volume_scan = _wrap_plain(_triple_volume_scan, "3倍量扫描")
 
 
+def _structure_ideas_note(result: Any) -> str:
+    if not isinstance(result, dict):
+        return ""
+    err = result.get("structure_ideas_error")
+    if err:
+        return f"；结构资金失败: {err}"
+    ideas = ((result.get("structure_ideas") or {}).get("ideas")) or []
+    if not ideas:
+        return ""
+    total = 0
+    for idea in ideas:
+        counts = idea.get("counts") or {}
+        total += int(counts.get("executable") or 0) + int(counts.get("watch") or 0)
+    return f"；结构资金 {len(ideas)} 思路/{total} 条"
+
+
 def _stock_recommend_brief() -> Any:
     from backend_core.recommend.scheduled import run_recommend_brief_job
 
@@ -774,7 +790,23 @@ def _stock_recommend_brief_late() -> Any:
     return result
 
 
-exec_stock_recommend_brief = _wrap_plain(_stock_recommend_brief, "个股推荐简报")
+def exec_stock_recommend_brief(ctx: WorkflowContext) -> NodeResult:
+    try:
+        out = _stock_recommend_brief()
+        note = _structure_ideas_note(out)
+        if isinstance(out, dict) and out.get("structure_ideas_error"):
+            # 简报已落库，但结构资金失败：节点标红，避免监控误以为「结构资金也完成」。
+            return NodeResult.fail(
+                str(out.get("structure_ideas_error")),
+                message=f"个股推荐简报完成{note}",
+                data={"result": _safe(out)},
+            )
+        return NodeResult.ok(f"个股推荐简报完成{note}", data={"result": _safe(out)})
+    except Exception as e:
+        logger.exception("个股推荐简报 异常")
+        return NodeResult.fail(str(e), message="个股推荐简报失败")
+
+
 exec_stock_recommend_brief_late = _wrap_plain(
     _stock_recommend_brief_late, "个股推荐简报尾盘确认"
 )

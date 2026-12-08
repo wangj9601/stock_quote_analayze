@@ -96,6 +96,8 @@ def test_expand_modules_granular():
     assert expand_modules(["smc_structure_events"]) == ["smc_structure_events"]
     assert "cupb_strategy_configs" in expand_modules(["strategy_configs"])
     assert "stock_recommend_brief" in expand_modules(["computed_info"])
+    assert "stock_structure_idea" in expand_modules(["computed_info"])
+    assert expand_modules(["stock_structure_idea"]) == ["stock_structure_idea"]
     assert expand_modules(["rs_ratings"]) == ["rs_ratings"]
     assert expand_modules(["adj_factors"]) == ["stock_adj_factor"]
     assert expand_modules(["stock_adj_factor"]) == ["stock_adj_factor"]
