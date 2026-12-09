@@ -62,6 +62,69 @@ def admin_user(db):
     return u
 
 
+def test_format_remote_export_failure_uses_error_message():
+    from backend_api.env_sync.job_runner import format_remote_export_failure
+
+    text = format_remote_export_failure(
+        {
+            "status": "failed",
+            "stage": "failed",
+            "summary": None,
+            "error_message": "ProgrammingError: relation industry_board_constituents does not exist",
+            "message": "开始导出",
+        }
+    )
+    assert "status=failed" in text
+    assert "stage=failed" in text
+    assert "industry_board_constituents" in text
+    assert "err={}" not in text
+    assert "开始导出" not in text
+
+
+def test_format_remote_export_failure_omits_empty_summary():
+    from backend_api.env_sync.job_runner import format_remote_export_failure
+
+    text = format_remote_export_failure({"status": "failed", "stage": "failed", "summary": None})
+    assert text == "生产导出未成功: status=failed stage=failed"
+
+
+def test_pick_writable_dir_skips_missing_parent(tmp_path):
+    from backend_api.env_sync.artifacts import pick_writable_dir
+
+    missing = tmp_path / "no-such-parent" / "env_sync"
+    ok_parent = tmp_path / "ok"
+    ok_parent.mkdir()
+    chosen = pick_writable_dir([missing, ok_parent / "env_sync"])
+    assert chosen == ok_parent / "env_sync"
+
+
+def test_build_export_parts_fails_when_export_has_only_warnings(db, tmp_path, monkeypatch):
+    monkeypatch.setenv("ENV_SYNC_JOB_MAX_PARTS", "50")
+    dest = tmp_path / "job-warn"
+    dest.mkdir()
+    with patch(
+        "backend_api.env_sync.part_io.export_modules",
+        return_value={
+            "modules": ["industry_board_basic_info"],
+            "bundles": {
+                "board_data": {
+                    "module": "board_data",
+                    "items": {"industry_board_basic_info": []},
+                    "export_warnings": ["industry_board_basic_info export: no such table"],
+                }
+            },
+        },
+    ):
+        with pytest.raises(RuntimeError, match="导出无数据"):
+            build_export_parts(
+                db,
+                ["industry_board_basic_info"],
+                start_date=None,
+                end_date=None,
+                dest=dest,
+            )
+
+
 def test_resolve_artifact_root_env_override(tmp_path, monkeypatch):
     monkeypatch.setenv("ENV_SYNC_ARTIFACT_ROOT", str(tmp_path / "arts"))
     root = resolve_artifact_root()

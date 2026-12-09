@@ -1102,6 +1102,57 @@ def test_push_board_bundle_adaptive_splits_on_502(monkeypatch):
     assert len(batches) >= 2
 
 
+def test_export_modules_undated_board_does_not_raise(db):
+    """不带日期的板块导出不能在收尾引用未定义的 has_adj。"""
+    from backend_api.env_sync.services import export_modules
+
+    payload = export_modules(
+        db, ["industry_board_basic_info", "industry_board_constituents"]
+    )
+    assert "board_data" in (payload.get("bundles") or {})
+
+
+def test_export_board_keeps_constituents_when_basic_table_missing(db):
+    """基础信息表查询失败必须 rollback，不能让成分股导出整单失败。"""
+    from sqlalchemy import text
+
+    from backend_api.env_sync.services.market_data import export_board_data
+
+    db.execute(
+        text(
+            "INSERT INTO industry_board_constituents (board_code, stock_code, stock_name) "
+            "VALUES ('BK0001', '000001', '平安银行')"
+        )
+    )
+    db.commit()
+    bundle = export_board_data(
+        db,
+        tables={"industry_board_basic_info", "industry_board_constituents"},
+        env_label="test",
+    )
+    rows = bundle["items"]["industry_board_constituents"]
+    assert rows and rows[0]["stock_code"] == "000001"
+    warnings = bundle.get("export_warnings") or []
+    assert any("industry_board_basic_info" in w for w in warnings)
+
+
+def test_export_board_skips_missing_constituent_table(db):
+    from sqlalchemy import text
+
+    from backend_api.env_sync.services.market_data import export_board_data
+
+    # ORM 模型会建表；删掉后再导出，应记警告而不是抛异常。
+    db.execute(text("DROP TABLE index_board_constituents"))
+    db.commit()
+    bundle = export_board_data(
+        db,
+        tables={"index_board_constituents"},
+        env_label="test",
+    )
+    assert bundle["items"]["index_board_constituents"] == []
+    assert any("表不存在" in w for w in (bundle.get("export_warnings") or []))
+
+
 def test_import_board_preserves_tonghuashun_source(db):
     """同步必须写入 board_code_source；空值不得落成 NULL（UI 会显示成东方财富）。"""
     from sqlalchemy import text

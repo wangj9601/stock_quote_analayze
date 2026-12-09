@@ -32,6 +32,50 @@ def _prod_headers(key: str) -> Dict[str, str]:
     }
 
 
+def format_remote_export_failure(info: Optional[Dict[str, Any]]) -> str:
+    """把生产 job 的 error_message 带回来。summary 失败时通常为空，不能当成错误正文。"""
+    info = info or {}
+    status = info.get("status")
+    stage = (info.get("stage") or "").strip() if isinstance(info.get("stage"), str) else info.get("stage")
+    raw_err = info.get("error_message") or ""
+    if not raw_err:
+        raw_err = info.get("message") or ""
+    err = raw_err if isinstance(raw_err, str) else str(raw_err)
+    err = err.strip()
+    if len(err) > 1500:
+        err = err[:1500] + "…"
+    bits = [f"status={status}"]
+    if stage:
+        bits.append(f"stage={stage}")
+    if err:
+        bits.append(f"err={err}")
+    else:
+        summary = info.get("summary")
+        if isinstance(summary, dict) and summary:
+            bits.append(f"summary={summary}")
+        elif summary not in (None, {}, []):
+            bits.append(f"summary={summary}")
+    return "生产导出未成功: " + " ".join(bits)
+
+
+def _record_job_failure(db, job_id: str, exc: BaseException) -> None:
+    """失败事务先 rollback，否则 update_job 的 commit 会被 InFailedSqlTransaction 吃掉。"""
+    try:
+        db.rollback()
+    except Exception:
+        pass
+    try:
+        update_job(
+            db,
+            job_id,
+            status="failed",
+            stage="failed",
+            error_message=f"{type(exc).__name__}: {exc}",
+        )
+    except Exception:
+        logger.exception("failed to persist job error job=%s", job_id)
+
+
 def _merge_results(dst: Dict[str, Any], src: Dict[str, Any]) -> None:
     for k, v in (src or {}).items():
         if isinstance(v, dict) and isinstance(dst.get(k), dict):
@@ -84,27 +128,30 @@ def run_server_export_job(job_id: str) -> None:
             dest=dest,
             env_label="prod",
         )
+        warns = list(manifest.get("warnings") or [])
+        done_msg = f"导出完成，共 {manifest.get('part_count', 0)} 片"
+        if warns:
+            done_msg += f"（{len(warns)} 条导出警告）"
+        summary: Dict[str, Any] = {
+            "manifest": {
+                "part_count": manifest.get("part_count"),
+                "parts": manifest.get("parts"),
+            }
+        }
+        if warns:
+            summary["warnings"] = warns[:20]
         update_job(
             db,
             job_id,
             status="succeeded",
             stage="ready",
             progress=100,
-            message=f"导出完成，共 {manifest.get('part_count', 0)} 片",
-            summary={"manifest": {"part_count": manifest.get("part_count"), "parts": manifest.get("parts")}},
+            message=done_msg,
+            summary=summary,
         )
     except Exception as e:
         logger.exception("async_export failed job=%s", job_id)
-        try:
-            update_job(
-                db,
-                job_id,
-                status="failed",
-                stage="failed",
-                error_message=f"{type(e).__name__}: {e}",
-            )
-        except Exception:
-            pass
+        _record_job_failure(db, job_id, e)
     finally:
         release_running_slot(direction, job_id)
         db.close()
@@ -206,16 +253,7 @@ def run_admin_push_job(job_id: str, *, prod_base_url: str, sync_key: str) -> Non
         )
     except Exception as e:
         logger.exception("async_push failed job=%s", job_id)
-        try:
-            update_job(
-                db,
-                job_id,
-                status="failed",
-                stage="failed",
-                error_message=f"{type(e).__name__}: {e}",
-            )
-        except Exception:
-            pass
+        _record_job_failure(db, job_id, e)
     finally:
         release_running_slot(direction, job_id)
         db.close()
@@ -261,6 +299,7 @@ def run_admin_pull_job(job_id: str, *, prod_base_url: str, sync_key: str) -> Non
         status_url = f"{base}/api/env-sync/v1/jobs/{remote_id}"
         remote_status = None
         remote_summary = None
+        last_info: Dict[str, Any] = {}
         for _ in range(3600):  # 最多约 2h（2s 间隔）
             row = get_job(db, job_id)
             if row and row.cancel_requested:
@@ -272,6 +311,7 @@ def run_admin_pull_job(job_id: str, *, prod_base_url: str, sync_key: str) -> Non
                     f"查询生产 job 失败 HTTP {st.status_code}: {(st.text or '')[:300]}"
                 )
             info = st.json() or {}
+            last_info = info
             remote_status = info.get("status")
             remote_summary = info.get("summary")
             prog = info.get("progress")
@@ -285,9 +325,9 @@ def run_admin_pull_job(job_id: str, *, prod_base_url: str, sync_key: str) -> Non
                 break
             time.sleep(2)
         if remote_status != "succeeded":
-            raise RuntimeError(
-                f"生产导出未成功: status={remote_status} err={((remote_summary or {}) if isinstance(remote_summary, dict) else {})}"
-            )
+            if not last_info:
+                last_info = {"status": remote_status, "summary": remote_summary}
+            raise RuntimeError(format_remote_export_failure(last_info))
 
         # 下载分片
         dest = ensure_job_dirs(job_id)
@@ -360,16 +400,7 @@ def run_admin_pull_job(job_id: str, *, prod_base_url: str, sync_key: str) -> Non
         )
     except Exception as e:
         logger.exception("async_pull failed job=%s", job_id)
-        try:
-            update_job(
-                db,
-                job_id,
-                status="failed",
-                stage="failed",
-                error_message=f"{type(e).__name__}: {e}",
-            )
-        except Exception:
-            pass
+        _record_job_failure(db, job_id, e)
     finally:
         release_running_slot(direction, job_id)
         db.close()
