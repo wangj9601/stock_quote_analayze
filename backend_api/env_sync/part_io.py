@@ -129,6 +129,7 @@ def build_export_parts(
     undated = [m for m in mods if not needs_date_range([m])]
 
     part_meta: List[Dict[str, Any]] = []
+    export_warnings: List[str] = []
     seq = 0
     max_parts = max_job_parts()
     row_chunk = job_row_chunk()
@@ -154,9 +155,15 @@ def build_export_parts(
             }
         )
 
+    def _collect_warnings(bundles: Dict[str, Any]) -> None:
+        for bd in (bundles or {}).values():
+            for w in (bd or {}).get("export_warnings") or []:
+                export_warnings.append(str(w))
+
     if undated:
         exported = export_modules(db, undated, start_date=None, end_date=None)
         bundles = exported.get("bundles") or {}
+        _collect_warnings(bundles)
         for bk, bd in bundles.items():
             for piece in _split_bundle_by_rows(bk, bd, chunk_rows=row_chunk):
                 _emit(
@@ -179,6 +186,7 @@ def build_export_parts(
             ds = day.isoformat()
             exported = export_modules(db, dated, start_date=ds, end_date=ds)
             bundles = exported.get("bundles") or {}
+            _collect_warnings(bundles)
             if not bundles:
                 continue
             for bk, bd in bundles.items():
@@ -192,6 +200,12 @@ def build_export_parts(
                         label=f"{bk}.{ds}",
                     )
 
+    if export_warnings and not any((p.get("rows") or 0) > 0 for p in part_meta):
+        detail = "; ".join(export_warnings)
+        if len(detail) > 1500:
+            detail = detail[:1500] + "…"
+        raise RuntimeError(f"导出无数据: {detail}")
+
     manifest = {
         "modules": mods,
         "start_date": start_date,
@@ -200,6 +214,7 @@ def build_export_parts(
         "parts": part_meta,
         "created_at": datetime.now().isoformat(sep=" ", timespec="seconds"),
         "env_label": env_label,
+        "warnings": export_warnings,
     }
     write_manifest(dest, manifest)
     return manifest
