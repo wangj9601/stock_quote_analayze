@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from backend_api.env_sync.bundle import (
     make_bundle,
     parse_date,
     parse_dt,
+    table_exists,
 )
 from backend_api.models import (
     HistoricalQuotes,
@@ -337,19 +338,39 @@ def import_stock_basic(
     return result
 
 
-def _board_basic_cols(conn, *, table_name: str = "industry_board_basic_info") -> List[str]:
-    # 兼容不同迁移阶段的列
-    preferred = [
-        "board_code",
-        "board_name",
-        "create_date",
-        "trade_observe_flag",
-        "frontend_visible_flag",
-        "board_code_source",
-    ]
-    existing = {
-        r[0]
-        for r in conn.execute(
+_BOARD_BASIC_PREFERRED = (
+    "board_code",
+    "board_name",
+    "create_date",
+    "trade_observe_flag",
+    "frontend_visible_flag",
+    "board_code_source",
+)
+_BOARD_CONSTITUENT_PREFERRED = (
+    "board_code",
+    "stock_code",
+    "stock_name",
+    "updated_at",
+)
+
+
+def _rollback_session(db: Session) -> None:
+    """PostgreSQL 上一条 SQL 失败后事务即 aborted，必须 rollback 才能继续查下一张表。"""
+    try:
+        db.rollback()
+    except Exception:
+        pass
+
+
+def _note_export_error(items: Dict[str, Any], label: str, exc: BaseException) -> None:
+    items[label] = []
+    items.setdefault("_errors", []).append(f"{label} export: {exc}")
+
+
+def _information_schema_columns(conn, table_name: str) -> Optional[Set[str]]:
+    """None 表示目录查询本身失败（SQLite 无 information_schema，或事务已 aborted）。"""
+    try:
+        rows = conn.execute(
             text(
                 """
                 SELECT column_name FROM information_schema.columns
@@ -358,18 +379,31 @@ def _board_basic_cols(conn, *, table_name: str = "industry_board_basic_info") ->
             ),
             {"t": table_name},
         )
-    }
-    # SQLite tests: information_schema may be empty — fall back（须含 board_code_source，否则同步丢来源）
+        return {r[0] for r in rows}
+    except Exception:
+        return None
+
+
+def _columns_or_preferred(db: Session, table_name: str, preferred: Sequence[str]) -> List[str]:
+    existing = _information_schema_columns(db.connection(), table_name)
+    if existing is None:
+        # 失败的目录查询会把 PostgreSQL / SQLite 事务打废，先清掉再决定回退列。
+        _rollback_session(db)
+        existing = _information_schema_columns(db.connection(), table_name)
+        if existing is None:
+            _rollback_session(db)
     if not existing:
-        return [
-            "board_code",
-            "board_name",
-            "create_date",
-            "trade_observe_flag",
-            "frontend_visible_flag",
-            "board_code_source",
-        ]
+        return list(preferred)
     return [c for c in preferred if c in existing]
+
+
+def _board_basic_cols(db: Session, *, table_name: str = "industry_board_basic_info") -> List[str]:
+    # 兼容不同迁移阶段的列。SQLite 无 information_schema 时回退全列（须含 board_code_source）。
+    return _columns_or_preferred(db, table_name, _BOARD_BASIC_PREFERRED)
+
+
+def _constituent_select_cols(db: Session, table_name: str) -> List[str]:
+    return _columns_or_preferred(db, table_name, _BOARD_CONSTITUENT_PREFERRED)
 
 
 def _resolve_board_source_for_sync(raw: Any) -> str:
@@ -387,58 +421,63 @@ def export_board_data(db: Session, *, tables: Optional[Set[str]] = None, env_lab
         rows = db.execute(text(sql)).mappings().all()
         return [json_safe(dict(r)) for r in rows]
 
+    def export_basic(table: str) -> None:
+        try:
+            cols = _board_basic_cols(db, table_name=table)
+            if not cols:
+                raise RuntimeError("没有可导出的列")
+            col_sql = ", ".join(cols)
+            items[table] = fetch_all(
+                f"SELECT {col_sql} FROM {table} ORDER BY board_code"
+            )
+        except Exception as e:
+            # 不 rollback 的话，PostgreSQL 会把后续成分股查询打成
+            # InFailedSqlTransaction，整单异步导出直接 failed。
+            _rollback_session(db)
+            _note_export_error(items, table, e)
+
+    def export_constituents(table: str) -> None:
+        if not table_exists(db, table):
+            _note_export_error(items, table, "表不存在，已跳过")
+            return
+        try:
+            cols = _constituent_select_cols(db, table)
+            if "board_code" not in cols or "stock_code" not in cols:
+                raise RuntimeError("缺少主键列 board_code/stock_code")
+            order_cols = [c for c in ("board_code", "stock_code") if c in cols]
+            items[table] = fetch_all(
+                f"SELECT {', '.join(cols)} FROM {table} ORDER BY {', '.join(order_cols)}"
+            )
+        except Exception as e:
+            _rollback_session(db)
+            msg = str(e).lower().replace(" ", "")
+            if "aborted" in msg or "infailedsqltransaction" in msg:
+                try:
+                    cols = _constituent_select_cols(db, table)
+                    order_cols = [c for c in ("board_code", "stock_code") if c in cols]
+                    items[table] = fetch_all(
+                        f"SELECT {', '.join(cols)} FROM {table} ORDER BY {', '.join(order_cols)}"
+                    )
+                    return
+                except Exception as retry_exc:
+                    _rollback_session(db)
+                    e = retry_exc
+            raise RuntimeError(f"{table} export: {e}") from e
+
     # board basic via raw SQL (no ORM)
     if "industry_board_basic_info" in want:
-        try:
-            cols = _board_basic_cols(db.connection(), table_name="industry_board_basic_info")
-            col_sql = ", ".join(cols)
-            items["industry_board_basic_info"] = fetch_all(
-                f"SELECT {col_sql} FROM industry_board_basic_info ORDER BY board_code"
-            )
-        except Exception as e:
-            items["industry_board_basic_info"] = []
-            items["_errors"] = items.get("_errors") or []
-            items["_errors"].append(f"industry_board_basic_info export: {e}")
-
+        export_basic("industry_board_basic_info")
     if "concept_board_basic_info" in want:
-        try:
-            cols = _board_basic_cols(db.connection(), table_name="concept_board_basic_info")
-            col_sql = ", ".join(cols)
-            items["concept_board_basic_info"] = fetch_all(
-                f"SELECT {col_sql} FROM concept_board_basic_info ORDER BY board_code"
-            )
-        except Exception as e:
-            items["concept_board_basic_info"] = []
-            items["_errors"] = items.get("_errors") or []
-            items["_errors"].append(f"concept_board_basic_info export: {e}")
-
+        export_basic("concept_board_basic_info")
     if "index_board_basic_info" in want:
-        try:
-            cols = _board_basic_cols(db.connection(), table_name="index_board_basic_info")
-            col_sql = ", ".join(cols)
-            items["index_board_basic_info"] = fetch_all(
-                f"SELECT {col_sql} FROM index_board_basic_info ORDER BY board_code"
-            )
-        except Exception as e:
-            items["index_board_basic_info"] = []
-            items["_errors"] = items.get("_errors") or []
-            items["_errors"].append(f"index_board_basic_info export: {e}")
+        export_basic("index_board_basic_info")
 
     if "industry_board_constituents" in want:
-        items["industry_board_constituents"] = fetch_all(
-            "SELECT board_code, stock_code, stock_name, updated_at "
-            "FROM industry_board_constituents ORDER BY board_code, stock_code"
-        )
+        export_constituents("industry_board_constituents")
     if "concept_board_constituents" in want:
-        items["concept_board_constituents"] = fetch_all(
-            "SELECT board_code, stock_code, stock_name, updated_at "
-            "FROM concept_board_constituents ORDER BY board_code, stock_code"
-        )
+        export_constituents("concept_board_constituents")
     if "index_board_constituents" in want:
-        items["index_board_constituents"] = fetch_all(
-            "SELECT board_code, stock_code, stock_name, updated_at "
-            "FROM index_board_constituents ORDER BY board_code, stock_code"
-        )
+        export_constituents("index_board_constituents")
 
     bundle = make_bundle(module="board_data", items={k: v for k, v in items.items() if not k.startswith("_")}, env_label=env_label)
     if items.get("_errors"):

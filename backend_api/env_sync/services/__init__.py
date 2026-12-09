@@ -238,7 +238,8 @@ def export_modules(
             "start_date": date_range["start"].isoformat(),
             "end_date": date_range["end"].isoformat(),
         }
-    elif has_adj or has_fina:
+    elif parts["adj_factors"] or parts["fina"]:
+        # 复权/财务不填日期表示全库；has_adj 只存在于 resolve_sync_date_range，这里不能引用。
         out["date_range"] = {"mode": "full"}
     return out
 
