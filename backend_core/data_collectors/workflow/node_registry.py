@@ -186,6 +186,42 @@ _SMC_EVENTS_SCHEMA: Dict[str, Any] = {
 }
 
 
+_CSB_SIGNAL_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "trade_date": {
+            "type": "string",
+            "title": "交易日(可选)",
+            "format": "date",
+            "description": "指定单日重算；留空则按日终取最新交易日；显式指定时自动绕过休市跳过",
+        },
+        "start_date": {
+            "type": "string",
+            "title": "开始日期(区间可选)",
+            "format": "date",
+            "description": "与结束日期配合按交易日循环补算（含买入+观察双写）",
+        },
+        "end_date": {
+            "type": "string",
+            "title": "结束日期(区间可选)",
+            "format": "date",
+            "description": "留空时与开始日期相同",
+        },
+        "purge_first": {
+            "type": "boolean",
+            "title": "先清区间旧 trace",
+            "default": True,
+            "description": "区间补算前删除该版本在区间内的旧信号，避免残留脏数据",
+        },
+        "force": {
+            "type": "boolean",
+            "title": "强制执行（绕过休市跳过）",
+            "default": False,
+        },
+    },
+}
+
+
 def _n(
     key: str,
     name: str,
@@ -194,6 +230,7 @@ def _n(
     *,
     supports_scheduled: bool = True,
     param_schema: Optional[Dict[str, Any]] = None,
+    default_params: Optional[Dict[str, Any]] = None,
     description: str = "",
 ) -> CollectionNodeDef:
     return CollectionNodeDef(
@@ -203,6 +240,7 @@ def _n(
         executor=executor,
         param_schema=param_schema or _EMPTY_SCHEMA,
         supports_scheduled=supports_scheduled,
+        default_params=default_params or {},
         description=description,
     )
 
@@ -311,7 +349,18 @@ NODE_DEFS: List[CollectionNodeDef] = [
         exec_rpe_cn,
         description="按同花顺概念板块逐板量权比价，写入 rpe_signal_trace；同一股票可对应多个概念",
     ),
-    _n("csb_signals_cn", "CSB信号预计算(A股)", "strategy", exec_csb_cn),
+    _n(
+        "csb_signals_cn",
+        "CSB信号预计算(A股)",
+        "strategy",
+        exec_csb_cn,
+        param_schema=_CSB_SIGNAL_SCHEMA,
+        default_params={"purge_first": True, "force": False},
+        description=(
+            "全市场 CSB 买入层+观察层双写；支持单日 trade_date 或 start_date/end_date 区间补算；"
+            "填日期时自动绕过休市跳过"
+        ),
+    ),
     _n(
         "sepa_signals_cn",
         "SEPA买点信号预计算(A股)",

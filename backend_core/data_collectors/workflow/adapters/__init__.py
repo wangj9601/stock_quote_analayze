@@ -581,10 +581,66 @@ def _rpe_cn() -> Any:
     return scheduled_rpe_signals_cn()
 
 
-def _csb_cn() -> Any:
+def exec_csb_cn(ctx: WorkflowContext) -> NodeResult:
+    """CSB 信号预计算。支持单日 trade_date 或 start_date/end_date 区间补算。"""
+    from backend_core.data_collectors.workflow.signal_count import classify_signal_payload
     from backend_core.strategies.csb.scheduled_precompute import scheduled_csb_signals_cn
 
-    return scheduled_csb_signals_cn()
+    trade_date: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    purge_first: Optional[bool] = None
+    force = False
+    for src in (ctx.node_params or {}, ctx.params or {}):
+        if not isinstance(src, dict):
+            continue
+        if not trade_date and src.get("trade_date"):
+            trade_date = str(src.get("trade_date")).strip()[:10]
+        if not start_date and src.get("start_date"):
+            start_date = str(src.get("start_date")).strip()[:10]
+        if not end_date and src.get("end_date"):
+            end_date = str(src.get("end_date")).strip()[:10]
+        if purge_first is None and "purge_first" in src:
+            purge_first = _truthy_param(src.get("purge_first"))
+        if _truthy_param(src.get("force") or src.get("force_recompute")):
+            force = True
+
+    explicit_date = bool(trade_date or start_date or end_date)
+    # 区间补算默认先清旧 trace；单日/日终默认不清
+    if purge_first is None:
+        purge_first = bool(start_date or end_date)
+    if not explicit_date and not force and cn_session_closed_today():
+        return NodeResult.skip("A股休市，跳过CSB信号预计算")
+
+    try:
+        result = scheduled_csb_signals_cn(
+            trade_date=trade_date,
+            start_date=start_date,
+            end_date=end_date,
+            purge_first=bool(purge_first),
+        )
+        decision = classify_signal_payload("CSB信号预计算", result)
+        data = _signal_result_data(result, decision)
+        if trade_date:
+            data["trade_date"] = trade_date
+        if start_date:
+            data["start_date"] = start_date
+        if end_date:
+            data["end_date"] = end_date
+        if purge_first:
+            data["purge_first"] = True
+        if decision["skipped"]:
+            return NodeResult.skip(decision["message"], data=data)
+        if decision["failed"]:
+            return NodeResult.fail(
+                decision["error"] or "CSB信号预计算失败",
+                message=decision["message"],
+                data=data,
+            )
+        return NodeResult.ok(decision["message"], data=data)
+    except Exception as e:
+        logger.exception("CSB信号预计算 异常")
+        return NodeResult.fail(str(e), message="CSB信号预计算失败")
 
 
 def _cupb_cn() -> Any:
@@ -744,7 +800,7 @@ exec_urt_cn = _wrap_signal(_urt_cn, "URT信号预计算(A股)")
 exec_urt_hk = _wrap_signal(_urt_hk, "URT信号预计算(港股)")
 exec_sbbr_cn = _wrap_signal(_sbbr_cn, "SBBR信号预计算")
 exec_rpe_cn = _wrap_signal(_rpe_cn, "RPE信号预计算")
-exec_csb_cn = _wrap_signal(_csb_cn, "CSB信号预计算")
+# exec_csb_cn 在上方定义为 ctx 感知执行器（支持 trade_date / start_date / end_date）
 exec_cupb_cn = _wrap_signal(_cupb_cn, "CUPB信号预计算")
 exec_rs_rating_cn = _wrap_plain(_rs_rating_cn, "A股相对强度RS预计算")
 exec_rs_rating_hk = _wrap_plain(_rs_rating_hk, "港股相对强度RS预计算")

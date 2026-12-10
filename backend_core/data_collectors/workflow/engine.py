@@ -57,6 +57,13 @@ def _bypass_holiday_skip(
     for n in nodes or []:
         params = getattr(n, "params", None) or {}
         if isinstance(params, dict):
+            # 节点上填了单日/区间日期时，视为补算意图，绕过流程级休市跳过
+            if (
+                params.get("trade_date")
+                or params.get("start_date")
+                or params.get("end_date")
+            ):
+                return True
             sources.append(params)
     for src in sources:
         if _param_truthy(src.get("force")) or _param_truthy(src.get("force_recompute")):

@@ -460,10 +460,34 @@ def run_csb_trace_refresh_range(
         db.close()
 
 
-def scheduled_csb_signals_cn():
+def scheduled_csb_signals_cn(
+    *,
+    trade_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    purge_first: bool = False,
+):
+    """CSB 信号预计算。
+
+    - 无日期：按日终逻辑跑最新交易日（周末跳过）
+    - trade_date：单日重算（含 dual-write）
+    - start_date/end_date：按交易日循环 dual-write；可 purge_first 先清区间旧 trace
+    """
     from backend_core.data_collectors.workflow.signal_count import pack_signal_runs
 
-    if datetime.now().weekday() >= 5:
+    td = (str(trade_date).strip()[:10] if trade_date else "") or None
+    sd = (str(start_date).strip()[:10] if start_date else "") or None
+    ed = (str(end_date).strip()[:10] if end_date else "") or None
+    if sd and not ed:
+        ed = sd
+    if ed and not sd:
+        sd = ed
+    if td and not sd and not ed:
+        sd = td
+        ed = td
+    explicit_range = bool(sd or ed or td)
+
+    if not explicit_range and datetime.now().weekday() >= 5:
         return {"skipped": True, "reason": "周末跳过"}
     if not _env_bool("ENABLE_CSB_PRECOMPUTE", True):
         return {"skipped": True, "reason": "ENABLE_CSB_PRECOMPUTE=false"}
@@ -472,8 +496,56 @@ def scheduled_csb_signals_cn():
     db = SessionLocal()
     try:
         ids = list_precompute_config_ids(db)
+        dates: List[str]
+        if explicit_range:
+            from backend_core.strategies.csb.backtest_runner import _trading_dates
+
+            dates = _trading_dates(db, sd or ed, ed or sd)  # type: ignore[arg-type]
+        else:
+            dates = [None]  # type: ignore[list-item]
     finally:
         db.close()
+
     if not ids:
         return {"skipped": True, "reason": "无预计算版本"}
-    return pack_signal_runs([run_csb_precompute_for_config(cid) for cid in ids])
+    if explicit_range and not dates:
+        return {"success": False, "error": "区间内无交易日", "results": []}
+
+    parts: List[Dict[str, Any]] = []
+    for cid in ids:
+        if purge_first and explicit_range and sd and ed:
+            from backend_core.strategies.csb.trace_store import (
+                delete_trace_for_config_in_range,
+            )
+
+            purge_db = SessionLocal()
+            try:
+                purged = delete_trace_for_config_in_range(
+                    purge_db,
+                    config_id=cid,
+                    start_date=sd,
+                    end_date=ed,
+                )
+            finally:
+                purge_db.close()
+            logger.info(
+                "CSB 区间预计算前清理 config_id=%s %s~%s purged=%s",
+                cid,
+                sd,
+                ed,
+                purged,
+            )
+        for day in dates:
+            parts.append(
+                run_csb_precompute_for_config(
+                    cid,
+                    trade_date=day,
+                )
+            )
+    packed = pack_signal_runs(parts)
+    if explicit_range:
+        packed["start_date"] = sd
+        packed["end_date"] = ed
+        packed["trade_dates"] = [d for d in dates if d]
+        packed["purge_first"] = bool(purge_first)
+    return packed
