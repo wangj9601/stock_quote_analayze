@@ -44,7 +44,12 @@ def test_daily_precompute_uses_storage_floor_not_selection_min_score(monkeypatch
             return None
 
         def get_config(self, config_id, db=None):
-            return {"min_score": 80, "channel": {"squeeze_days": 15}}
+            # 本用例只测买入层地板分；关闭观察层避免二次扫描干扰
+            return {
+                "min_score": 80,
+                "channel": {"squeeze_days": 15},
+                "watch_setup": {"enabled": False},
+            }
 
     class _Loader:
         def __init__(self, db):
@@ -60,7 +65,15 @@ def test_daily_precompute_uses_storage_floor_not_selection_min_score(monkeypatch
         def __init__(self, loader, cfg):
             captured["engine_min_score"] = cfg.get("min_score")
 
-        def screen(self, stocks, *, as_of_end_date=None, require_entry=False, max_results=None):
+        def screen(
+            self,
+            stocks,
+            *,
+            as_of_end_date=None,
+            require_entry=False,
+            require_setup=False,
+            max_results=None,
+        ):
             captured["require_entry"] = require_entry
             captured["asof"] = as_of_end_date
             assert float(captured["engine_min_score"]) == 50.0

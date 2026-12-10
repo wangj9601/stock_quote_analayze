@@ -82,13 +82,64 @@ def _error_text(payload: Any) -> str:
     return "预计算失败"
 
 
-def describe_signal_counts(stored: Optional[int], hits: Optional[int]) -> Optional[str]:
+def describe_signal_counts(
+    stored: Optional[int],
+    hits: Optional[int],
+    *,
+    setup_written: Optional[int] = None,
+    entry_hits: Optional[int] = None,
+) -> Optional[str]:
+    setup_n = _as_int(setup_written)
+    entry_n = _as_int(entry_hits)
+    if entry_n is None:
+        entry_n = hits
+    if setup_n is not None:
+        buy = entry_n if entry_n is not None else 0
+        return f"买入 {buy} 条，观察 {setup_n} 条"
     if stored is None and hits is None:
         return None
     if stored is not None and hits is not None and stored != hits:
         return f"写入 {stored} 条，买点 {hits} 条"
     count = stored if stored is not None else hits
     return f"信号 {count} 条"
+
+
+def _payload_setup_written(payload: Any) -> Optional[int]:
+    if not isinstance(payload, dict):
+        return None
+    direct = _first_int(payload, "setup_written", "setup_hits")
+    if direct is not None:
+        return direct
+    results = payload.get("results")
+    if isinstance(results, list):
+        total = 0
+        seen = False
+        for item in results:
+            n = _payload_setup_written(item)
+            if n is not None:
+                seen = True
+                total += n
+        return total if seen else None
+    return None
+
+
+def _payload_entry_hits(payload: Any) -> Optional[int]:
+    if not isinstance(payload, dict):
+        return None
+    direct = _first_int(payload, "entry_hits")
+    if direct is not None:
+        return direct
+    results = payload.get("results")
+    if isinstance(results, list):
+        total = 0
+        seen = False
+        for item in results:
+            n = _payload_entry_hits(item)
+            if n is not None:
+                seen = True
+                total += n
+        return total if seen else None
+    return None
 
 
 def classify_signal_payload(name: str, payload: Any) -> Dict[str, Any]:
@@ -107,7 +158,11 @@ def classify_signal_payload(name: str, payload: Any) -> Dict[str, Any]:
         }
 
     stored, hits = _walk_counts(payload)
-    phrase = describe_signal_counts(stored, hits)
+    setup_written = _payload_setup_written(payload)
+    entry_hits = _payload_entry_hits(payload)
+    phrase = describe_signal_counts(
+        stored, hits, setup_written=setup_written, entry_hits=entry_hits
+    )
     count = stored if stored is not None else hits
     failed = _is_failed(payload)
     if failed:

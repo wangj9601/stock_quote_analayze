@@ -3,7 +3,8 @@
 """重跑 CSB（通道突破）信号预计算，写入 ``csb_signal_trace``。
 
 同步执行（阻塞到结束），口径与日终 ``csb_signals_cn`` / 管理端预计算一致：
-只写买点且 ``score≥入库地板分``（默认 50，可用环境变量 ``CSB_PRECOMPUTE_MIN_SCORE``）。
+买入层只写买点且 ``score≥入库地板分``（默认 50）；观察层按 ``watch_setup``
+略宽 SETUP 取 TopN（默认 20）写入 ``CSB_SETUP``。
 
 用法（在项目根目录）::
 

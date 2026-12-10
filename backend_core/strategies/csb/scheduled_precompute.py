@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """CSB 信号定时预计算。
 
-日终/区间入库与版本选股门槛分离：默认只写入「买点且 score≥地板分」（默认 50，
-可用 CSB_PRECOMPUTE_MIN_SCORE 或配置 precompute_min_score 覆盖）；
-选股页读侧默认按同一入库地板分展示；回测等可显式传更高 min_score（版本默认 80）。
-扫描占位仍写。
+日终/区间入库与版本选股门槛分离：
+- 买入层：只写入「买点且 score≥地板分」（默认 50，可用 CSB_PRECOMPUTE_MIN_SCORE /
+  配置 precompute_min_score 覆盖）；选股页读侧默认同地板分；回测等可显式传更高
+  min_score（版本默认 80）。
+- 观察层：用 watch_setup 略宽 SETUP 门槛全市场扫描，按 score 取 TopN（默认 20）
+  写入 CSB_SETUP；与已有买点代码去重。扫描占位仍写。
 """
 
 from __future__ import annotations
@@ -21,10 +23,85 @@ from sqlalchemy import func
 logger = logging.getLogger(__name__)
 
 _DEFAULT_STORAGE_MIN_SCORE = 50.0
+_DEFAULT_WATCH_SETUP_CAP = 20
 
 # 进程内区间刷新进度（与 daemon 线程同进程；多 worker 时仅本 worker 可见）
 _TRACE_REFRESH_LOCK = threading.Lock()
 _TRACE_REFRESH_STATUS: Dict[int, Dict[str, Any]] = {}
+
+
+def resolve_csb_watch_setup_cap(cfg: Optional[Dict[str, Any]] = None) -> int:
+    """观察层 SETUP 日频封顶。watch_setup.enabled=False 或 cap≤0 则关闭观察写库。"""
+    raw_env = (os.getenv("CSB_WATCH_SETUP_CAP") or "").strip()
+    if raw_env:
+        try:
+            return max(0, int(float(raw_env)))
+        except (TypeError, ValueError):
+            pass
+    if not isinstance(cfg, dict):
+        return _DEFAULT_WATCH_SETUP_CAP
+    watch = cfg.get("watch_setup")
+    if isinstance(watch, dict):
+        if watch.get("enabled") is False:
+            return 0
+        if watch.get("cap") is not None:
+            try:
+                return max(0, int(float(watch.get("cap"))))
+            except (TypeError, ValueError):
+                pass
+    return _DEFAULT_WATCH_SETUP_CAP
+
+
+def cfg_with_watch_setup(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """观察扫描配置：合并 watch_setup 对 channel/dry_vol 的放宽，min_score=0。"""
+    out = copy.deepcopy(cfg or {})
+    watch = out.get("watch_setup") if isinstance(out.get("watch_setup"), dict) else {}
+    for section in ("channel", "dry_vol"):
+        override = watch.get(section) if isinstance(watch.get(section), dict) else None
+        if not override:
+            continue
+        base = out.get(section) if isinstance(out.get(section), dict) else {}
+        merged = copy.deepcopy(base)
+        merged.update(copy.deepcopy(override))
+        out[section] = merged
+    out["min_score"] = 0.0
+    return out
+
+
+def select_csb_watch_setup_rows(
+    rows: List[Dict[str, Any]],
+    *,
+    cap: int,
+    exclude_codes: Optional[set] = None,
+) -> List[Dict[str, Any]]:
+    """保留 setup_ok 且非买点的观察行，按 score 降序取 TopN；排除已有买点代码。"""
+    if int(cap) <= 0:
+        return []
+    banned = {str(c).zfill(6) if str(c).isdigit() else str(c) for c in (exclude_codes or set())}
+    candidates: List[Dict[str, Any]] = []
+    for r in rows or []:
+        if not r.get("setup_ok"):
+            continue
+        if r.get("entry_signal") or r.get("buy_signal"):
+            continue
+        code = str(r.get("code") or "")
+        code_n = code.zfill(6) if code.isdigit() else code
+        if code_n in banned or code in banned:
+            continue
+        row = dict(r)
+        row["signal_type"] = "CSB_SETUP"
+        row["entry_signal"] = False
+        row["buy_signal"] = False
+        candidates.append(row)
+
+    def _score(item: Dict[str, Any]) -> float:
+        try:
+            return float(item.get("score") if item.get("score") is not None else -1)
+        except (TypeError, ValueError):
+            return -1.0
+
+    candidates.sort(key=_score, reverse=True)
+    return candidates[: int(cap)]
 
 
 def resolve_csb_precompute_storage_min_score(cfg: Optional[Dict[str, Any]] = None) -> float:
@@ -182,21 +259,43 @@ def run_csb_precompute_for_config(
         cfg = cm.get_config(config_id, db=db)
         storage_floor = resolve_csb_precompute_storage_min_score(cfg)
         scan_cfg = cfg_with_precompute_storage_floor(cfg)
+        setup_cap = resolve_csb_watch_setup_cap(cfg)
         loader = CSBDataLoader(db)
         date_s = trade_date or resolve_csb_trade_date(db)
         date_s = loader.resolve_effective_trade_date(date_s)
         stocks = loader.list_a_share_candidates(limit=limit)
-        engine = CSBStrategyEngine(loader, scan_cfg)
-        hits = engine.screen(
+        # 买入层：严参 + 入库地板分
+        entry_engine = CSBStrategyEngine(loader, scan_cfg)
+        hits = entry_engine.screen(
             stocks, as_of_end_date=date_s, require_entry=True, max_results=0
         )
-        written = upsert_trace_rows(db, config_id=config_id, rows=hits)
+        # 观察层：略宽 SETUP，TopN，排除已有买点代码
+        setup_rows: List[Dict[str, Any]] = []
+        if setup_cap > 0:
+            watch_cfg = cfg_with_watch_setup(cfg)
+            watch_engine = CSBStrategyEngine(loader, watch_cfg)
+            watch_hits = watch_engine.screen(
+                stocks,
+                as_of_end_date=date_s,
+                require_entry=False,
+                require_setup=True,
+                max_results=0,
+            )
+            exclude = {str(r.get("code") or "") for r in hits}
+            setup_rows = select_csb_watch_setup_rows(
+                watch_hits, cap=setup_cap, exclude_codes=exclude
+            )
+        rows_to_write = list(hits) + list(setup_rows)
+        written = upsert_trace_rows(db, config_id=config_id, rows=rows_to_write)
         mark_date_scanned(
             db,
             config_id=config_id,
             trade_date=date_s,
             extra={
                 "hits": len(hits),
+                "entry_hits": len(hits),
+                "setup_written": len(setup_rows),
+                "setup_cap": setup_cap,
                 "candidates": len(stocks),
                 "scope": "full_market",
                 "written": written,
@@ -206,8 +305,14 @@ def run_csb_precompute_for_config(
         )
         elapsed = (datetime.now() - started).total_seconds()
         logger.info(
-            "CSB 预计算完成 config_id=%s date=%s hits=%s written=%s floor=%.1f elapsed=%.1fs",
-            config_id, date_s, len(hits), written, storage_floor, elapsed,
+            "CSB 预计算完成 config_id=%s date=%s entry=%s setup=%s written=%s floor=%.1f elapsed=%.1fs",
+            config_id,
+            date_s,
+            len(hits),
+            len(setup_rows),
+            written,
+            storage_floor,
+            elapsed,
         )
         return {
             "success": True,
@@ -215,6 +320,9 @@ def run_csb_precompute_for_config(
             "trade_date": date_s,
             "candidates": len(stocks),
             "hits": len(hits),
+            "entry_hits": len(hits),
+            "setup_written": len(setup_rows),
+            "setup_cap": setup_cap,
             "written": written,
             "storage_min_score": storage_floor,
             "selection_min_score": cfg.get("min_score"),

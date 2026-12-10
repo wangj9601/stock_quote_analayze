@@ -122,6 +122,20 @@ def get_default_csb_config() -> Dict[str, Any]:
         "min_score": 80.0,
         "min_listing_bars": 250,
         "signal_quality_mode": "standard",
+        # 预计算观察层：略宽 SETUP，按 score 取 TopN 写 CSB_SETUP；买入层仍用上方严参
+        "watch_setup": {
+            "enabled": True,
+            "cap": 20,
+            # 仅观察层：相对买入 SETUP 放宽，保证枯竭市仍有日频名单；买入层不改
+            "channel": {
+                "squeeze_days": 10,
+                "min_touches": 1,
+                "ma_squeeze_pct": 0.05,
+            },
+            "dry_vol": {
+                "dry_vol_ratio": 0.80,
+            },
+        },
     }
 
 
