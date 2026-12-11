@@ -188,6 +188,7 @@ def evaluate_structure_exit_rules(
     prior_bars: Optional[Sequence[Dict[str, Any]]] = None,
     signal_type: Optional[str] = None,
     channel_lower: Optional[float] = None,
+    smc_stop_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     结构出场：假突破（仅 BREAKOUT）→ 基准止损 → 派发 → 阶梯跟踪 → 到期。
@@ -226,6 +227,12 @@ def evaluate_structure_exit_rules(
             return fb
 
     stop_px = baseline_stop_price(entry_low, buffer)
+    if st == CSB_BREAKOUT and smc_stop_price is not None:
+        from backend_core.analysis.smc_price import combine_breakout_stop
+
+        tightened = combine_breakout_stop(entry_price, stop_px, smc_stop_price)
+        if tightened is not None:
+            stop_px = tightened
     # PROBE：下轨扣除缓冲后，连续 N 日收盘跌破才判通道失效（减少一日刺穿误杀）
     probe_floor: Optional[float] = None
     if st == CSB_PROBE and channel_lower is not None and float(channel_lower) > 0:

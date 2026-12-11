@@ -95,6 +95,7 @@ def _row_to_dict_urt(r: URTSignalTrace) -> Dict[str, Any]:
 
 
 def _row_to_dict_sbbr(r: SBBRSignalTrace) -> Dict[str, Any]:
+    detail = r.detail if isinstance(r.detail, dict) else {}
     return {
         "code": _norm_code(r.code),
         "strategy": "sbbr",
@@ -108,8 +109,10 @@ def _row_to_dict_sbbr(r: SBBRSignalTrace) -> Dict[str, Any]:
         "entry_low": float(r.entry_low) if r.entry_low is not None else None,
         "defense_low": float(r.defense_low) if r.defense_low is not None else None,
         "defense_high": float(r.defense_high) if r.defense_high is not None else None,
+        "box_support": detail.get("support") if isinstance(detail, dict) else None,
+        "box_resistance": detail.get("resistance") if isinstance(detail, dict) else None,
         "position_advice": r.position_advice if isinstance(r.position_advice, dict) else {},
-        "detail": r.detail if isinstance(r.detail, dict) else {},
+        "detail": detail,
         "config_id": int(r.config_id) if r.config_id is not None else None,
     }
 

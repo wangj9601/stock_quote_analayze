@@ -1023,6 +1023,14 @@ def run_urt_backtest(
                         }
                         structure_source = weak.get("structure_source") or "weak_swing"
 
+                smc_stop = None
+                try:
+                    from backend_core.analysis.smc_price import lookup_breakout_invalidation
+
+                    smc_stop = lookup_breakout_invalidation(db, code, d)
+                except Exception:
+                    logger.exception("URT回测读取SMC失效价失败 %s %s", code, d)
+                    smc_stop = None
                 struct_levels = resolve_structure_exit_levels(
                     entry_price=entry_price,
                     nearest_support=sig_st.get("nearest_support"),
@@ -1032,6 +1040,7 @@ def run_urt_backtest(
                     cfg=cfg,
                     target_pct=float(target_lo),
                     structure_source=structure_source,
+                    smc_invalidation=smc_stop,
                 )
                 struct_levels["kde_ok"] = sig_st.get("kde_ok")
                 struct_levels["structure_rr"] = sig_st.get("structure_rr")

@@ -370,10 +370,8 @@ def generate_daily_brief(
     except Exception:
         logger.exception("推荐环境层加载失败，沿用原有约束")
         context_bundle = {}
-    from backend_core.recommend.gms_structure_align import (
-        apply_gms_structure_alignment,
-        load_gms_structure_context,
-    )
+    from backend_core.recommend.gms_structure_align import load_gms_structure_context
+    from backend_core.recommend.smc_strategy_align import apply_primary_smc_alignment
 
     gms_structure: Dict[str, Dict[str, Any]] = {}
     try:
@@ -483,8 +481,9 @@ def generate_daily_brief(
         role_tags = role_map.get(code) or []
         role, role_label = pick_role_from_tags(role_tags)
 
-        aligned = apply_gms_structure_alignment(
+        aligned = apply_primary_smc_alignment(
             primary_strategy=primary,
+            strategy_row=row,
             gms_row=(bucket.get("strategy_rows") or {}).get("gms") or {},
             action=action,
             summary=advice.get("summary") or "",
@@ -501,6 +500,8 @@ def generate_daily_brief(
         advice["summary"] = aligned["summary"]
         if aligned.get("stop_zone") is not None:
             advice["stop_zone"] = aligned["stop_zone"]
+        if aligned.get("buy_zone"):
+            advice["buy_zone"] = aligned["buy_zone"]
 
         theme_align = (
             code in theme_sets["weekly_codes"]
@@ -536,7 +537,9 @@ def generate_daily_brief(
         if floor_hit:
             constraint_reasons.append("e_slope_floor")
         constraint_reasons.extend(ctx_decision.get("reasons") or [])
-        constraint_reasons.extend(aligned.get("reasons") or [])
+        for reason in aligned.get("reasons") or []:
+            if reason not in constraint_reasons:
+                constraint_reasons.append(reason)
 
         pos_hint = "标准"
         if action == "buy" and (

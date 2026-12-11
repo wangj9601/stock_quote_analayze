@@ -354,10 +354,11 @@ def _simulate_trade_exit(
     partial_take_profit_r: float,
     partial_take_ratio: float,
     time_stop_bars: int,
+    smc_stop_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     利润最大化 + 移动止损：
-    1) 初始止损（仅百分比）
+    1) 初始止损（百分比；右侧若给出 SMC 失效价，取更靠近入场价的那个）
     2) 达到 breakeven_trigger_r 后抬保本
     3) 达到 profit_lock_trigger_r 后锁盈到 +profit_lock_r * R
     4) 启用百分比跟踪止损（不使用 ATR）
@@ -391,10 +392,18 @@ def _simulate_trade_exit(
     if not highs:
         highs = [entry_open]
     pct_stop = entry_open * (1.0 - float(stop_loss_pct or 0)) if float(stop_loss_pct or 0) > 0 else None
-    # 简化交易策略：仅使用百分比止损，不再使用 ATR/结构止损
+    # 初始止损只用百分比。右侧若另有 SMC 失效价，取更靠近入场价的一个。ATR 不参与。
     initial_stop = pct_stop if pct_stop is not None else entry_open * 0.95
     if initial_stop >= entry_open:
         initial_stop = entry_open * 0.99
+    smc_applied = False
+    if smc_stop_price is not None:
+        from backend_core.analysis.smc_price import combine_breakout_stop
+
+        tightened = combine_breakout_stop(entry_open, initial_stop, smc_stop_price)
+        if tightened is not None and tightened > initial_stop + 1e-9:
+            initial_stop = tightened
+            smc_applied = True
 
     initial_risk = max(1e-8, entry_open - initial_stop)
     tp_price = entry_open * (1.0 + target_pct)
@@ -483,6 +492,7 @@ def _simulate_trade_exit(
         "r_multiple": round(r_multiple, 6),
         "initial_risk_pct": round(initial_risk / entry_open, 6) if entry_open > 0 else 0.0,
         "initial_stop_price": round(initial_stop, 4),
+        "smc_stop_applied": smc_applied,
         "max_favorable_excursion_pct": round(mfe, 6),
         "max_adverse_excursion_pct": round(mae, 6),
     }
@@ -857,6 +867,16 @@ def _gms_evaluate_one_signal(
     if backtest_type != "trade_simulation":
         return base_row
 
+    smc_stop = None
+    if market_key == "cn" and "右" in str(buy_type):
+        try:
+            from backend_core.analysis.smc_price import lookup_breakout_invalidation
+
+            smc_stop = lookup_breakout_invalidation(db, code, trade_date)
+        except Exception:
+            logger.exception("GMS回测读取SMC失效价失败 %s %s", code, trade_date)
+            smc_stop = None
+
     trade_row = _simulate_trade_exit(
         entry_open=entry_open,
         bars=future_bars,
@@ -875,6 +895,7 @@ def _gms_evaluate_one_signal(
         partial_take_profit_r=partial_take_profit_r,
         partial_take_ratio=partial_take_ratio,
         time_stop_bars=time_stop_bars,
+        smc_stop_price=smc_stop,
     )
     base_row.update(
         {

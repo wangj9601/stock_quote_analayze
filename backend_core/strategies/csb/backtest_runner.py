@@ -773,6 +773,15 @@ def run_csb_backtest(
             channel_upper = sig.get("channel_upper")
             channel_lower = sig.get("channel_lower")
             if mode == "structure_exit":
+                smc_stop = None
+                if "BREAKOUT" in str(sig.get("signal_type") or "").upper():
+                    try:
+                        from backend_core.analysis.smc_price import lookup_breakout_invalidation
+
+                        smc_stop = lookup_breakout_invalidation(db, code, d)
+                    except Exception:
+                        logger.exception("CSB回测读取SMC失效价失败 %s %s", code, d)
+                        smc_stop = None
                 exit_info = evaluate_structure_exit_rules(
                     entry_price=entry_price,
                     entry_low=entry_low,
@@ -783,6 +792,7 @@ def run_csb_backtest(
                     prior_bars=_prior_bars(db, code, d, 40),
                     signal_type=str(sig.get("signal_type") or ""),
                     channel_lower=channel_lower,
+                    smc_stop_price=smc_stop,
                 )
             else:
                 exit_info = evaluate_risk_exit_rules(

@@ -1115,6 +1115,7 @@ def resolve_structure_exit_levels(
     cfg: Optional[Dict[str, Any]] = None,
     target_pct: float = 0.10,
     structure_source: Optional[str] = None,
+    smc_invalidation: Any = None,
 ) -> Dict[str, Any]:
     """
     结构出场价位：
@@ -1260,6 +1261,19 @@ def resolve_structure_exit_levels(
     else:
         out["target_price"] = pct_target
         out["target_basis"] = "pct_target" if resist is None else "pct_target_low_upside"
+
+    if smc_invalidation is not None and out.get("stop_price") is not None:
+        from backend_core.analysis.smc_price import combine_breakout_stop
+
+        tightened = combine_breakout_stop(entry, out.get("stop_price"), smc_invalidation)
+        try:
+            current = float(out["stop_price"])
+        except (TypeError, ValueError):
+            current = None
+        if tightened is not None and current is not None and tightened > current + 1e-9:
+            out["stop_price"] = tightened
+            out["stop_basis"] = "smc_invalidation"
+            out["smc_stop_applied"] = True
 
     return out
 

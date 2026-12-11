@@ -236,6 +236,7 @@
     volume_heavy: "回踩日放量且收盘低于开盘",
     volume_chase: "没有结构事件却放量，视为追高",
     room_tight: "现价距离此前 20 日高点不足 5%",
+    csb_lps_below_ob: "回踩收盘未守住看涨订单块",
   };
   const ZONE_ZH = {
     smc_ob: "看涨订单块（OB）",
@@ -333,9 +334,19 @@
       left_ob_hold: "看涨订单块承接",
       weekly_hold: "周线承接",
       weekly_bear: "周线看跌，右侧仅短线",
+      urt_bos: "趋势延续",
+      urt_choch: "结构转多",
+      csb_probe_ob: "订单块承接",
+      csb_breakout: "突破共振",
+      csb_swing_open: "摆动高点未破",
+      csb_lps_ob: "回踩订单块",
+      sbbr_turn: "箱体内结构转多",
+      sbbr_ob: "订单块与防守区重合",
+      sbbr_scale_out: "看跌结构先减仓",
+      sbbr_box_confirm: "结构确认箱体上沿",
     }[gmsSt.tag] || "";
     if (gmsTagZh) {
-      pushDetail(rows, "结构", "gms_tag", "GMS与结构", gmsTagZh, EVENT_ZH[gmsSt.recent_bull_key] || EVENT_ZH[gmsSt.weekly_event_key] || "");
+      pushDetail(rows, "结构", "gms_tag", "结构价位", gmsTagZh, EVENT_ZH[gmsSt.recent_bull_key] || EVENT_ZH[gmsSt.weekly_event_key] || "");
     }
     if (gmsSt.weekly_event_key) {
       pushDetail(rows, "结构", "weekly_event_key", "周线结构", EVENT_ZH[gmsSt.weekly_event_key] || gmsSt.weekly_event_key, "");
