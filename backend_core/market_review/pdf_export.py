@@ -34,6 +34,100 @@ def _fmt_yi(v: Any) -> str:
         return "—"
 
 
+def _startup_html(startup: Any) -> str:
+    intro = (
+        "<p class='muted'>低迷后的拐头：改善承接为启动，左侧潜伏为观察，"
+        "改善虚火为不确认。不改主线上榜。</p>"
+    )
+    if not isinstance(startup, dict):
+        return (
+            "<h2>启动观察（板块）</h2>"
+            + intro
+            + "<p>这份复盘还没有板块启动观察，重算当日复盘后显示。</p>"
+        )
+
+    def table_for(title: str, rows: list) -> str:
+        body = []
+        for row in rows:
+            body.append(
+                [
+                    row.get("board_name") or row.get("board_code"),
+                    row.get("stance") or "—",
+                    row.get("signal_label") or "—",
+                    _signed(row.get("change_percent")),
+                    _yi_cell(row),
+                    row.get("slope_note") or "—",
+                ]
+            )
+        return (
+            f"<h3>{_esc(title)}</h3>"
+            + _table(
+                ["板块", "判断", "信号", "涨跌幅%", "净流入(亿)", "斜率"],
+                body,
+                ["18%", "10%", "14%", "12%", "14%", "32%"],
+            )
+        )
+
+    rows = list(startup.get("rows") or [])
+    return (
+        "<h2>启动观察（板块）</h2>"
+        + intro
+        + f"<p class='muted'>{_esc(startup.get('summary') or '')}</p>"
+        + table_for("行业", [row for row in rows if row.get("board_kind") == "industry"])
+        + table_for("概念", [row for row in rows if row.get("board_kind") == "concept"])
+    )
+
+
+def _stock_startup_html(stock_startup: Any) -> str:
+    intro = (
+        "<p class='muted'>低迷后的拐头：启动须 SMC 结构确认；涨停/连板不进启动。"
+        "不给买卖点，价位见结构资金。</p>"
+    )
+    if not isinstance(stock_startup, dict):
+        return (
+            "<h2>启动观察（个股）</h2>"
+            + intro
+            + "<p>这份复盘还没有个股启动观察，重算当日复盘后显示。</p>"
+        )
+    body = []
+    for row in stock_startup.get("rows") or []:
+        name = row.get("name") or row.get("code") or "—"
+        code = row.get("code") or ""
+        stock = f"{name}({code})" if code else str(name)
+        gms = row.get("gms_side")
+        gms_zh = "左" if gms == "left" else ("右" if gms == "right" else "—")
+        body.append(
+            [
+                stock,
+                row.get("stance") or "—",
+                row.get("reason") or "—",
+                row.get("board_name") or "—",
+                row.get("board_signal") or "—",
+                row.get("structure_label") or "—",
+                gms_zh,
+                _fmt(row.get("rs_rating"), 0),
+                _fmt(row.get("volume_ratio")),
+                _yi_cell(row),
+                row.get("note") or "—",
+            ]
+        )
+    return (
+        "<h2>启动观察（个股）</h2>"
+        + intro
+        + f"<p class='muted'>{_esc(stock_startup.get('summary') or '')}</p>"
+        + (
+            f"<p class='muted'>{_esc(stock_startup.get('disclaimer') or '')}</p>"
+            if stock_startup.get("disclaimer")
+            else ""
+        )
+        + _table(
+            ["个股", "判断", "原因", "行业", "板信号", "结构", "GMS", "RS", "量比", "净流入(亿)", "备注"],
+            body,
+            ["14%", "7%", "9%", "9%", "9%", "8%", "5%", "5%", "6%", "8%", "20%"],
+        )
+    )
+
+
 def _yi_cell(row: Dict[str, Any]) -> str:
     if row.get("net_inflow_yi") is not None:
         return _fmt(row.get("net_inflow_yi"), 1)
@@ -232,6 +326,9 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
                 _plain_mark(r.get("echelon")),
             ]
         )
+
+    startup_html = _startup_html(mainline.get("startup"))
+    stock_startup_html = _stock_startup_html(mainline.get("stock_startup"))
 
     ind = mainline.get("industry_confirm") or {}
     ind_body = []
@@ -531,6 +628,8 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
 <h3>当日行业赛道确认</h3>
 <p class="muted">{_esc(ind.get("summary") or "")}</p>
 {_table(["行业板块", "上榜原因", "涨跌幅%", "净流入(亿)"], ind_body, ["24%", "40%", "16%", "20%"])}
+{startup_html}
+{stock_startup_html}
 
 <h2>四、情绪周期</h2>
 {_kv_rows([

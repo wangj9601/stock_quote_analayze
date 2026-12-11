@@ -1688,6 +1688,22 @@ def build_review_snapshot(
     sector["market_leader"] = tape_detail.get("market_leader")
     sector["capital_focus"] = tape_detail.get("capital_focus")
     mainline["sector"] = sector
+    try:
+        from backend_core.market_review.startup import build_startup_watch
+
+        mainline["startup"] = build_startup_watch(db, d)
+    except Exception:
+        logger.exception("复盘启动观察失败 trade_date=%s", d)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        mainline["startup"] = {
+            "rows": [],
+            "summary": "启动观察计算失败，主线口径未受影响。全面走强和主升确认不在此列。",
+            "industry": {"startup": 0, "watch": 0, "hollow": 0, "covered": False},
+            "concept": {"startup": 0, "watch": 0, "hollow": 0, "covered": False},
+        }
 
     gates = evaluate_hard_gates(metrics, hist)
     season = classify_season(
@@ -1701,6 +1717,33 @@ def build_review_snapshot(
         metrics.get("hi_percentile"),
         metrics.get("sp_percentile"),
     )
+    try:
+        from backend_core.market_review.stock_startup import build_stock_startup_watch
+
+        season_name = str(season.get("season") or "")
+        env_weak = bool(
+            int(gates.get("passed") or 0) == 0
+            or season_name in ("秋", "冬")
+        )
+        mainline["stock_startup"] = build_stock_startup_watch(
+            db,
+            d,
+            board_startup=mainline.get("startup"),
+            env_weak=env_weak,
+        )
+    except Exception:
+        logger.exception("复盘个股启动观察失败 trade_date=%s", d)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        mainline["stock_startup"] = {
+            "rows": [],
+            "summary": "个股启动观察计算失败。不做买卖点，价位见结构资金。",
+            "counts": {"startup": 0, "watch": 0, "hollow": 0},
+            "covered": False,
+            "disclaimer": "规则合成参考，非投资建议。启动观察不给买卖点；价位见结构资金。",
+        }
     sentiment = build_sentiment(metrics, yesterday, tape, market_env, sector)
     focus_main = []
     if sector.get("main") and sector["main"].get("board_name"):

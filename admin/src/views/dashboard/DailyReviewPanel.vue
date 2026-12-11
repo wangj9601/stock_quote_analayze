@@ -253,6 +253,104 @@
     </el-card>
 
     <el-card v-if="data" class="dr-block" shadow="never">
+      <template #header>启动观察（板块）</template>
+      <p class="muted">低迷后的拐头：改善承接为启动，左侧潜伏为观察，改善虚火为不确认。不改主线上榜。全面走强和主升确认不在此列。</p>
+      <p class="muted">{{ startupSummary }}</p>
+      <p>行业</p>
+      <el-table :data="startupIndustryRows" size="small" stripe border empty-text="暂无">
+        <el-table-column label="板块" min-width="120">
+          <template #default="{ row }">
+            <a
+              v-if="row.board_code"
+              class="dr-board-link"
+              :href="boardHref('industry', row)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ row.board_name || row.board_code }}</a>
+            <span v-else>{{ row.board_name || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column prop="signal_label" label="信号" width="110" />
+        <el-table-column label="涨跌幅%" width="90">
+          <template #default="{ row }"><span :class="tone(row.change_percent)">{{ fmt(row.change_percent) }}</span></template>
+        </el-table-column>
+        <el-table-column label="净流入(亿)" width="100">
+          <template #default="{ row }"><span :class="tone(row.net_inflow_yi ?? row.net_inflow)">{{ fmtYi(row) }}</span></template>
+        </el-table-column>
+        <el-table-column prop="slope_note" label="斜率" min-width="160" />
+      </el-table>
+      <p>概念</p>
+      <el-table :data="startupConceptRows" size="small" stripe border empty-text="暂无">
+        <el-table-column label="板块" min-width="120">
+          <template #default="{ row }">
+            <a
+              v-if="row.board_code"
+              class="dr-board-link"
+              :href="boardHref('concept', row)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ row.board_name || row.board_code }}</a>
+            <span v-else>{{ row.board_name || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column prop="signal_label" label="信号" width="110" />
+        <el-table-column label="涨跌幅%" width="90">
+          <template #default="{ row }"><span :class="tone(row.change_percent)">{{ fmt(row.change_percent) }}</span></template>
+        </el-table-column>
+        <el-table-column label="净流入(亿)" width="100">
+          <template #default="{ row }"><span :class="tone(row.net_inflow_yi ?? row.net_inflow)">{{ fmtYi(row) }}</span></template>
+        </el-table-column>
+        <el-table-column prop="slope_note" label="斜率" min-width="160" />
+      </el-table>
+    </el-card>
+
+    <el-card v-if="data" class="dr-block" shadow="never">
+      <template #header>启动观察（个股）</template>
+      <p class="muted">低迷后的拐头：启动须 SMC 结构确认；涨停/连板不进启动。不给买卖点，价位见结构资金。与「明日个股·可跟踪」不同。</p>
+      <p class="muted">{{ stockStartupSummary }}</p>
+      <p class="muted">{{ stockStartupDisclaimer }}</p>
+      <el-table :data="stockStartupRows" size="small" stripe border empty-text="暂无">
+        <el-table-column label="个股" min-width="140">
+          <template #default="{ row }">
+            <a class="dr-stock-link" :href="stockDetailUrl(row.code, row.name)" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
+            <span class="dr-code">{{ row.code }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column prop="reason" label="原因" min-width="100" />
+        <el-table-column label="行业" min-width="100">
+          <template #default="{ row }">
+            <a
+              v-if="row.board_code"
+              class="dr-board-link"
+              :href="boardHref('industry', row)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ row.board_name || row.board_code }}</a>
+            <span v-else>{{ row.board_name || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="board_signal" label="板信号" width="110" />
+        <el-table-column prop="structure_label" label="结构" width="100" />
+        <el-table-column label="GMS" width="60">
+          <template #default="{ row }">{{ gmsSideZh(row.gms_side) }}</template>
+        </el-table-column>
+        <el-table-column label="RS" width="70">
+          <template #default="{ row }">{{ fmt(row.rs_rating, 0) }}</template>
+        </el-table-column>
+        <el-table-column label="量比" width="70">
+          <template #default="{ row }">{{ fmt(row.volume_ratio) }}</template>
+        </el-table-column>
+        <el-table-column label="净流入(亿)" width="100">
+          <template #default="{ row }"><span :class="tone(row.net_inflow_yi ?? row.net_inflow)">{{ fmtYi(row) }}</span></template>
+        </el-table-column>
+        <el-table-column prop="note" label="备注" min-width="160" />
+      </el-table>
+    </el-card>
+
+    <el-card v-if="data" class="dr-block" shadow="never">
       <template #header>情绪与次日观察</template>
       <p class="muted">{{ curveText }}</p>
       <p>当日事实</p>
@@ -409,6 +507,32 @@ const industryConfirmRows = computed(
 const industryConfirmSummary = computed(
   () => data.value?.mainline_json?.industry_confirm?.summary || ''
 )
+const startup = computed(() => data.value?.mainline_json?.startup || null)
+const startupSummary = computed(() =>
+  startup.value
+    ? startup.value.summary || ''
+    : '这份复盘还没有板块启动观察，重算当日复盘后显示。'
+)
+const startupRows = computed(() => (startup.value?.rows as any[]) || [])
+const startupIndustryRows = computed(() =>
+  startupRows.value.filter((row) => (row.board_kind || row.board_type) === 'industry')
+)
+const startupConceptRows = computed(() =>
+  startupRows.value.filter((row) => (row.board_kind || row.board_type) === 'concept')
+)
+const stockStartup = computed(() => data.value?.mainline_json?.stock_startup || null)
+const stockStartupSummary = computed(() =>
+  stockStartup.value
+    ? stockStartup.value.summary || ''
+    : '这份复盘还没有个股启动观察，重算当日复盘后显示。'
+)
+const stockStartupDisclaimer = computed(() => stockStartup.value?.disclaimer || '')
+const stockStartupRows = computed(() => (stockStartup.value?.rows as any[]) || [])
+function gmsSideZh(side: any): string {
+  if (side === 'left') return '左'
+  if (side === 'right') return '右'
+  return '—'
+}
 const sector = computed(() => data.value?.mainline_json?.sector || {})
 const SECTOR_LIST_VISIBLE = 10
 const leadersExpanded = ref(false)

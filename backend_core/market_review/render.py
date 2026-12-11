@@ -63,6 +63,82 @@ def _breadth_cell(row: Dict[str, Any]) -> str:
     return f"{up if up is not None else '--'}/{down if down is not None else '--'}"
 
 
+def _startup_markdown(startup: Any) -> List[str]:
+    """板块启动观察。旧快照没有这一节时提示重算。"""
+    lines = [
+        "## **启动观察（板块）**",
+        "",
+        "低迷后的拐头：改善承接为启动，左侧潜伏为观察，改善虚火为不确认。不改主线上榜。",
+        "",
+    ]
+    if not isinstance(startup, dict):
+        lines.append("这份复盘还没有板块启动观察，重算当日复盘后显示。")
+        lines.append("")
+        return lines
+    lines.append(str(startup.get("summary") or "--"))
+    lines.append("")
+
+    def _table(title: str, rows: List[Dict[str, Any]]) -> None:
+        lines.append(f"### **{title}**")
+        lines.append("")
+        lines.append("| 板块 | 判断 | 信号 | 涨跌幅% | 净流入(亿) | 斜率 |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+        if not rows:
+            lines.append("| -- | -- | -- | -- | -- | -- |")
+        for row in rows:
+            lines.append(
+                f"| {row.get('board_name') or row.get('board_code')} | "
+                f"{row.get('stance') or '--'} | {row.get('signal_label') or '--'} | "
+                f"{_fmt(row.get('change_percent'))} | {_yi_cell(row)} | "
+                f"{row.get('slope_note') or '--'} |"
+            )
+        lines.append("")
+
+    all_rows = list(startup.get("rows") or [])
+    _table("行业", [row for row in all_rows if row.get("board_kind") == "industry"])
+    _table("概念", [row for row in all_rows if row.get("board_kind") == "concept"])
+    return lines
+
+
+def _stock_startup_markdown(stock_startup: Any) -> List[str]:
+    """个股启动观察。不做买卖点。"""
+    lines = [
+        "## **启动观察（个股）**",
+        "",
+        "低迷后的拐头：启动须 SMC 结构确认；涨停/连板不进启动。不给买卖点，价位见结构资金。",
+        "",
+    ]
+    if not isinstance(stock_startup, dict):
+        lines.append("这份复盘还没有个股启动观察，重算当日复盘后显示。")
+        lines.append("")
+        return lines
+    lines.append(str(stock_startup.get("summary") or "--"))
+    lines.append("")
+    if stock_startup.get("disclaimer"):
+        lines.append(str(stock_startup.get("disclaimer")))
+        lines.append("")
+    lines.append("| 个股 | 判断 | 原因 | 行业 | 板信号 | 结构 | GMS | RS | 量比 | 净流入(亿) | 备注 |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+    rows = list(stock_startup.get("rows") or [])
+    if not rows:
+        lines.append("| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |")
+    for row in rows:
+        name = row.get("name") or row.get("code") or "--"
+        code = row.get("code") or ""
+        stock = f"{name}({code})" if code else str(name)
+        gms = row.get("gms_side")
+        gms_zh = "左" if gms == "left" else ("右" if gms == "right" else "--")
+        lines.append(
+            f"| {stock} | {row.get('stance') or '--'} | {row.get('reason') or '--'} | "
+            f"{row.get('board_name') or '--'} | {row.get('board_signal') or '--'} | "
+            f"{row.get('structure_label') or '--'} | {gms_zh} | "
+            f"{_fmt(row.get('rs_rating'), 0)} | {_fmt(row.get('volume_ratio'))} | "
+            f"{_yi_cell(row)} | {row.get('note') or '--'} |"
+        )
+    lines.append("")
+    return lines
+
+
 def _name_cell(row: Dict[str, Any]) -> str:
     name = row.get("name") or row.get("code") or "--"
     code = row.get("code") or ""
@@ -554,6 +630,8 @@ def render_markdown(snapshot: Dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"**赛道确认**：{ind.get('summary') or '--'}")
     lines.append("")
+    lines.extend(_startup_markdown(mainline.get("startup")))
+    lines.extend(_stock_startup_markdown(mainline.get("stock_startup")))
 
     season_name = snapshot.get("season") or season.get("season") or "--"
     sentiment = rules.get("sentiment") or {}

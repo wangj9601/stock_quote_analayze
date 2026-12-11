@@ -522,6 +522,88 @@ const DailyReviewPage = {
         return `board_detail.html?${q.toString()}`;
     },
 
+    startupRowsHtml(rows) {
+        if (!rows.length) {
+            return '<tr><td colspan="6" class="dr-empty-cell">暂无</td></tr>';
+        }
+        return rows
+            .map(
+                (r) => `<tr>
+                    <td>${this.boardLinkHtml(r.board_kind || r.board_type || 'industry', r)}</td>
+                    <td>${this.escapeHtml(r.stance || '')}</td>
+                    <td>${this.escapeHtml(r.signal_label || '')}</td>
+                    <td class="num">${this.signed(r.change_percent)}</td>
+                    <td class="num">${this.signed(this.yiValue(r), 1)}</td>
+                    <td>${this.escapeHtml(r.slope_note || '')}</td>
+                </tr>`
+            )
+            .join('');
+    },
+
+    renderStartup(startup) {
+        const summary = document.getElementById('drStartupSummary');
+        const industry = document.getElementById('drStartupIndustryBody');
+        const concept = document.getElementById('drStartupConceptBody');
+        if (!industry && !concept) return;
+        if (!startup) {
+            if (summary) summary.textContent = '这份复盘还没有板块启动观察，重算当日复盘后显示。';
+            if (industry) industry.innerHTML = '<tr><td colspan="6" class="dr-empty-cell">暂无</td></tr>';
+            if (concept) concept.innerHTML = '<tr><td colspan="6" class="dr-empty-cell">暂无</td></tr>';
+            return;
+        }
+        const rows = startup.rows || [];
+        if (summary) summary.textContent = startup.summary || '';
+        if (industry) {
+            industry.innerHTML = this.startupRowsHtml(rows.filter((r) => (r.board_kind || r.board_type) === 'industry'));
+        }
+        if (concept) {
+            concept.innerHTML = this.startupRowsHtml(rows.filter((r) => (r.board_kind || r.board_type) === 'concept'));
+        }
+    },
+
+    gmsSideZh(side) {
+        if (side === 'left') return '左';
+        if (side === 'right') return '右';
+        return '—';
+    },
+
+    renderStockStartup(stockStartup) {
+        const summary = document.getElementById('drStockStartupSummary');
+        const disclaimer = document.getElementById('drStockStartupDisclaimer');
+        const body = document.getElementById('drStockStartupBody');
+        if (!body) return;
+        if (!stockStartup) {
+            if (summary) summary.textContent = '这份复盘还没有个股启动观察，重算当日复盘后显示。';
+            if (disclaimer) disclaimer.textContent = '';
+            body.innerHTML = '<tr><td colspan="11" class="dr-empty-cell">暂无</td></tr>';
+            return;
+        }
+        if (summary) summary.textContent = stockStartup.summary || '';
+        if (disclaimer) disclaimer.textContent = stockStartup.disclaimer || '';
+        const rows = stockStartup.rows || [];
+        if (!rows.length) {
+            body.innerHTML = '<tr><td colspan="11" class="dr-empty-cell">暂无</td></tr>';
+            return;
+        }
+        body.innerHTML = rows
+            .map(
+                (r) => `<tr>
+                    <td>${this.stockCell(r)}</td>
+                    <td>${this.escapeHtml(r.stance || '')}</td>
+                    <td>${this.escapeHtml(r.reason || '')}</td>
+                    <td>${r.board_code ? this.boardLinkHtml('industry', r) : this.escapeHtml(r.board_name || '—')}</td>
+                    <td>${this.escapeHtml(r.board_signal || '—')}</td>
+                    <td>${this.escapeHtml(r.structure_label || '—')}</td>
+                    <td>${this.escapeHtml(this.gmsSideZh(r.gms_side))}</td>
+                    <td class="num">${this.fmt(r.rs_rating, 0)}</td>
+                    <td class="num">${this.fmt(r.volume_ratio)}</td>
+                    <td class="num">${this.signed(this.yiValue(r), 1)}</td>
+                    <td>${this.escapeHtml(r.note || '')}</td>
+                </tr>`
+            )
+            .join('');
+    },
+
     boardLinkHtml(kind, row) {
         const code = String((row && row.board_code) || '').trim();
         const name = String((row && (row.board_name || row.board_code)) || '').trim() || '--';
@@ -813,6 +895,8 @@ const DailyReviewPage = {
         }
         const iSum = document.getElementById('drIndustryConfirmSummary');
         if (iSum) iSum.textContent = ind.summary || '';
+        this.renderStartup(data.mainline_json && data.mainline_json.startup);
+        this.renderStockStartup(data.mainline_json && data.mainline_json.stock_startup);
 
         const sector = (data.mainline_json && data.mainline_json.sector) || {};
         const main = sector.main || {};
