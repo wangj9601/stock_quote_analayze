@@ -370,6 +370,20 @@ def generate_daily_brief(
     except Exception:
         logger.exception("推荐环境层加载失败，沿用原有约束")
         context_bundle = {}
+    from backend_core.recommend.gms_structure_align import (
+        apply_gms_structure_alignment,
+        load_gms_structure_context,
+    )
+
+    gms_structure: Dict[str, Dict[str, Any]] = {}
+    try:
+        gms_structure = load_gms_structure_context(db, codes, asof)
+    except Exception:
+        logger.exception("GMS结构对齐上下文加载失败，日报沿用原买点")
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
     items: List[Dict[str, Any]] = []
     for code, bucket in merged.items():
@@ -469,6 +483,25 @@ def generate_daily_brief(
         role_tags = role_map.get(code) or []
         role, role_label = pick_role_from_tags(role_tags)
 
+        aligned = apply_gms_structure_alignment(
+            primary_strategy=primary,
+            gms_row=(bucket.get("strategy_rows") or {}).get("gms") or {},
+            action=action,
+            summary=advice.get("summary") or "",
+            stop_zone=advice.get("stop_zone"),
+            close=quote.get("close"),
+            flow_signal=ctx_snap.get("signal_key"),
+            role=role,
+            pack=gms_structure.get(code) or {},
+            asof=asof,
+        )
+        action = aligned["action"]
+        advice = dict(advice)
+        advice["action"] = action
+        advice["summary"] = aligned["summary"]
+        if aligned.get("stop_zone") is not None:
+            advice["stop_zone"] = aligned["stop_zone"]
+
         theme_align = (
             code in theme_sets["weekly_codes"]
             or code in theme_sets["monthly_codes"]
@@ -503,11 +536,14 @@ def generate_daily_brief(
         if floor_hit:
             constraint_reasons.append("e_slope_floor")
         constraint_reasons.extend(ctx_decision.get("reasons") or [])
+        constraint_reasons.extend(aligned.get("reasons") or [])
 
         pos_hint = "标准"
-        if ctx_decision.get("short_only") and action == "buy":
+        if action == "buy" and (
+            ctx_decision.get("short_only") or aligned.get("position_short")
+        ):
             pos_hint = "仅短线"
-        if role == "leader":
+        elif role == "leader":
             pos_hint = "弹性偏小（防追高）"
         elif role == "mid":
             pos_hint = "稳健可执行"
@@ -567,6 +603,7 @@ def generate_daily_brief(
                     "theme_align": theme_align,
                     "e_slope": e_info,
                     "context": ctx_decision.get("evidence") or {},
+                    "gms_structure": aligned.get("evidence") or {},
                 },
             }
         )

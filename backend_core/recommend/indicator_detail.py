@@ -57,6 +57,7 @@ ZONE_ZH = {
     "smc_ob": "看涨订单块（OB）",
     "smc_fvg": "看涨未回补缺口（FVG）",
     "smc_level": "突破位到收盘的价带",
+    "smc_swing": "被突破摆动高点下方",
 }
 
 STANCE_ZH = {"bull": "走强", "bear": "走弱", "neutral": "中性"}
@@ -388,6 +389,25 @@ def build_strategy_indicators(item: Dict[str, Any]) -> List[Dict[str, str]]:
     elif take not in (None, ""):
         _add(rows, "take_profit", "止盈", take, "", "价位")
     _add(rows, "position_hint", "仓位提示", item.get("position_hint"), "", "结论")
+    gms_st = evidence.get("gms_structure") if isinstance(evidence.get("gms_structure"), dict) else {}
+    tag_zh = {
+        "right_resonance": "右侧共振",
+        "left_ob_hold": "看涨订单块承接",
+        "weekly_hold": "周线承接",
+        "weekly_bear": "周线看跌，右侧仅短线",
+    }.get(str(gms_st.get("tag") or ""))
+    _add(rows, "gms_tag", "GMS与结构", tag_zh, EVENT_ZH.get(str(gms_st.get("recent_bull_key") or gms_st.get("weekly_event_key") or ""), ""), "结构")
+    if gms_st.get("weekly_event_key"):
+        _add(
+            rows,
+            "weekly_event_key",
+            "周线结构",
+            EVENT_ZH.get(str(gms_st.get("weekly_event_key")), gms_st.get("weekly_event_key")),
+            "",
+            "结构",
+        )
+    if gms_st.get("gms_left_same_direction"):
+        _add(rows, "gms_left_same_direction", "与GMS左侧", "同向", "", "结构")
     for reason in item.get("constraint_reasons") or []:
         key = str(reason)
         _add(rows, key, REASON_ZH.get(key, "约束"), "触发", REASON_ZH.get(key, ""), "降级")

@@ -122,6 +122,23 @@ def generate_monthly_theme(
     themes = _rank_theme_boards(db, asof, MONTHLY_THEME_BOARDS)
     items: List[Dict[str, Any]] = []
     theme_payloads: List[Dict[str, Any]] = []
+    monthly_events: Dict[str, str] = {}
+    try:
+        from backend_core.recommend.gms_structure_align import (
+            annotate_monthly_item,
+            load_monthly_board_events,
+        )
+
+        monthly_events = load_monthly_board_events(
+            db, asof, [str(t.get("board_code") or "") for t in themes]
+        )
+    except Exception:
+        logger.exception("月主题结构事件加载失败，主题板保持原角色")
+        annotate_monthly_item = lambda item, _key: item
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
     for t in themes:
         bc = t["board_code"]
@@ -140,6 +157,7 @@ def generate_monthly_theme(
         mids = roles.get("mids") or []
         leaders = roles.get("leaders") or []
         cores = []
+        satellites = []
         for row in mids[:MONTHLY_CORE_PER_THEME]:
             code = str(row.get("code") or "").strip()
             if not code:
@@ -159,9 +177,12 @@ def generate_monthly_theme(
                 "position_hint": "主题核心底仓优先中军，单票上限从严",
                 "summary": "月主题核心：中军优先",
             }
-            cores.append(item)
+            item = annotate_monthly_item(item, monthly_events.get(bc))
+            if item.get("slot") == "core":
+                cores.append(item)
+            else:
+                satellites.append(item)
             items.append(item)
-        satellites = []
         for row in leaders[:2]:
             code = str(row.get("code") or "").strip()
             if not code:
@@ -181,6 +202,7 @@ def generate_monthly_theme(
                 "position_hint": "卫星/择机，非默认核心底仓",
                 "summary": "月主题卫星：龙头择机",
             }
+            item = annotate_monthly_item(item, monthly_events.get(bc))
             satellites.append(item)
             items.append(item)
         theme_payloads.append(
@@ -190,6 +212,7 @@ def generate_monthly_theme(
                 "satellites": satellites,
                 "mids": mids,
                 "leaders": leaders,
+                "monthly_event_key": monthly_events.get(bc),
             }
         )
 

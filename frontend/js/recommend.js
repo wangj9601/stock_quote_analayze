@@ -241,6 +241,7 @@
     smc_ob: "看涨订单块（OB）",
     smc_fvg: "看涨未回补缺口（FVG）",
     smc_level: "突破位到收盘的价带",
+    smc_swing: "被突破摆动高点下方",
   };
   const STANCE_ZH = { bull: "走强", bear: "走弱", neutral: "中性" };
 
@@ -326,6 +327,22 @@
     if (it.buy_zone) pushDetail(rows, "价位", (it.buy_zone && it.buy_zone.source) || "buy_zone", ZONE_ZH[(it.buy_zone || {}).source] || "买区", zoneSpan(it.buy_zone), ZONE_ZH[(it.buy_zone || {}).source] || "");
     if (it.stop_zone) pushDetail(rows, "价位", "stop", "止损", zoneSpan(it.stop_zone) || it.stop_zone.price, (it.stop_zone || {}).source || "");
     pushDetail(rows, "结论", "position_hint", "仓位提示", it.position_hint, "");
+    const gmsSt = evidence.gms_structure && typeof evidence.gms_structure === "object" ? evidence.gms_structure : {};
+    const gmsTagZh = {
+      right_resonance: "右侧共振",
+      left_ob_hold: "看涨订单块承接",
+      weekly_hold: "周线承接",
+      weekly_bear: "周线看跌，右侧仅短线",
+    }[gmsSt.tag] || "";
+    if (gmsTagZh) {
+      pushDetail(rows, "结构", "gms_tag", "GMS与结构", gmsTagZh, EVENT_ZH[gmsSt.recent_bull_key] || EVENT_ZH[gmsSt.weekly_event_key] || "");
+    }
+    if (gmsSt.weekly_event_key) {
+      pushDetail(rows, "结构", "weekly_event_key", "周线结构", EVENT_ZH[gmsSt.weekly_event_key] || gmsSt.weekly_event_key, "");
+    }
+    if (gmsSt.gms_left_same_direction) {
+      pushDetail(rows, "结构", "gms_left_same_direction", "与GMS左侧", "同向", "");
+    }
     (it.constraint_reasons || []).forEach((reason) => {
       pushDetail(rows, "降级", reason, REASON_ZH[reason] || "约束", "触发", REASON_ZH[reason] || "");
     });

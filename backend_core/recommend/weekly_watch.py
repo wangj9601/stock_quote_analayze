@@ -231,6 +231,16 @@ def generate_weekly_watch(
     items = sorted(by_code.values(), key=lambda x: -float(x["recommend_score"]))[
         :WEEKLY_WATCH_POOL
     ]
+    try:
+        from backend_core.recommend.gms_structure_align import apply_weekly_structure
+
+        items = apply_weekly_structure(db, asof, items)
+    except Exception:
+        logger.exception("周观察池结构方向标注失败，保留原观察池")
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
     plan_for = _next_week_label(asof)
     monthly_overlap = sorted(
