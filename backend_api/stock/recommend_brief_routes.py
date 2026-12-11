@@ -174,13 +174,30 @@ def kpi_touch_rate(
 @router.get("/structure-ideas")
 def get_structure_ideas(
     asof_date: Optional[str] = Query(None),
+    horizon: str = Query("daily", description="daily|weekly|monthly"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _: None = Depends(require_permission("channel.analyze.tab.recommend")),
 ):
-    from backend_core.recommend.structure_store import list_structure_ideas
+    from backend_core.recommend.structure_store import (
+        list_structure_ideas,
+        withhold_structure_horizon,
+    )
 
+    hz = (horizon or "daily").strip().lower()
+    if hz not in ("daily", "weekly", "monthly"):
+        raise HTTPException(status_code=400, detail="horizon 无效")
     data = list_structure_ideas(db, asof_date=asof_date)
+    withheld = withhold_structure_horizon(db, data.get("asof_date"), hz)
+    if withheld:
+        return {
+            "success": True,
+            "data": {
+                "asof_date": data.get("asof_date"),
+                "ideas": [],
+                "withheld": withheld,
+            },
+        }
     if not data.get("ideas"):
         raise HTTPException(status_code=404, detail="暂无该日期结构资金清单")
     return {"success": True, "data": data}

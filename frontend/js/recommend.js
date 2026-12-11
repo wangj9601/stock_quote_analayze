@@ -17,6 +17,12 @@
     seq: 0,
     horizonSeq: 0,
     observed: new Set(),
+    listNotice: "",
+  };
+
+  const HORIZON_WITHHELD = {
+    week_not_closed: "本周尚未收盘，周推荐暂不出数（周五休市则在最后一个交易日出数）",
+    month_not_closed: "本月尚未到月末交易日，月推荐暂不出数",
   };
 
   function fetchFn(url, options) {
@@ -642,6 +648,7 @@
     const btnRefresh = document.getElementById("btnRefresh");
     setBusy(btnRefresh, true, "加载中…");
     showTableMessage("加载中…");
+    state.listNotice = "";
     let url = `${API_BASE}/api/recommend/brief?horizon=${encodeURIComponent(state.horizon)}`;
     if (state.asof) url += `&asof_date=${encodeURIComponent(state.asof)}`;
     try {
@@ -733,7 +740,9 @@
     if (!rows.length) {
       const filtered = state.items.length > 0;
       let msg = "该简报没有推荐条目";
-      if (filtered) {
+      if (state.listNotice && !filtered) {
+        msg = state.listNotice;
+      } else if (filtered) {
         msg = state.source === "structure"
           ? "当前思路 / 立场 / 角色筛选下无条目，可放宽筛选条件"
           : "当前立场 / 角色筛选下无条目，可放宽筛选条件";
@@ -888,8 +897,9 @@
     const btnRefresh = document.getElementById("btnRefresh");
     setBusy(btnRefresh, true, "加载中…");
     showTableMessage("加载中…");
-    let url = `${API_BASE}/api/recommend/structure-ideas`;
-    if (state.asof) url += `?asof_date=${encodeURIComponent(state.asof)}`;
+    state.listNotice = "";
+    let url = `${API_BASE}/api/recommend/structure-ideas?horizon=${encodeURIComponent(state.horizon || "daily")}`;
+    if (state.asof) url += `&asof_date=${encodeURIComponent(state.asof)}`;
     try {
       const res = await fetchFn(url);
       if (seq !== state.seq) return;
@@ -911,6 +921,21 @@
       const json = await res.json().catch(() => ({}));
       if (seq !== state.seq) return;
       const data = json.data || {};
+      const withheldMsg = HORIZON_WITHHELD[data.withheld] || "";
+      if (withheldMsg) {
+        state.asof = data.asof_date || state.asof;
+        state.items = [];
+        state.listNotice = withheldMsg;
+        state.brief = {
+          asof_date: state.asof,
+          summary: {
+            disclaimer: withheldMsg,
+            counts: { executable: 0, watch: 0 },
+          },
+        };
+        render();
+        return;
+      }
       const ideas = Array.isArray(data.ideas) ? data.ideas : [];
       const items = [];
       ideas.forEach((idea) => {
@@ -941,11 +966,9 @@
 
   function applySourceChrome() {
     const structure = state.source === "structure";
-    const horizonTabs = document.getElementById("recommendHorizonTabs");
     const formula = document.getElementById("recommendFormula");
     const desc = document.getElementById("recommendDesc");
     const ideaWrap = document.getElementById("filterIdeaWrap");
-    if (horizonTabs) horizonTabs.hidden = structure;
     if (formula) formula.hidden = structure;
     if (ideaWrap) ideaWrap.hidden = !structure;
     if (desc) {
@@ -977,14 +1000,15 @@
   async function switchHorizon(hz) {
     const token = ++state.horizonSeq;
     state.horizon = hz;
-    document.querySelectorAll(".horizon-tab").forEach((btn) => {
+    document.querySelectorAll("#recommendHorizonTabs .horizon-tab").forEach((btn) => {
       const on = btn.getAttribute("data-horizon") === hz;
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-selected", on ? "true" : "false");
     });
     await loadAsofDates();
     if (token !== state.horizonSeq) return;
-    await loadBrief();
+    if (state.source === "structure") await loadStructure();
+    else await loadBrief();
   }
 
   async function init() {

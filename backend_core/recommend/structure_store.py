@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -88,6 +88,51 @@ def list_structure_ideas(
         "asof_date": day.isoformat() if hasattr(day, "isoformat") else str(day)[:10],
         "ideas": [_to_dict(row) for row in rows],
     }
+
+
+def _cn_week_closed(db: Session, asof_date: str) -> bool:
+    """截至 asof，本周是否已收盘。
+
+    周五标签 F 为该日所在周的日历周五。(asof, F] 内若没有 A 股交易日，本周已收盘。
+    周五是节假日时，不需要等到周五：最后一个交易日（常见是周四）收盘即可。
+    """
+    from backend_api.utils.trading_calendar_utils import is_market_session_closed
+    from backend_core.strategies.gms.week_calendar import friday_label_for_date
+
+    try:
+        day = date.fromisoformat(str(asof_date)[:10])
+        friday = date.fromisoformat(friday_label_for_date(day.isoformat()))
+    except ValueError:
+        return False
+    if friday < day:
+        return False
+    cur = day + timedelta(days=1)
+    while cur <= friday:
+        if not is_market_session_closed(db, "CN", cur):
+            return False
+        cur += timedelta(days=1)
+    return True
+
+
+def withhold_structure_horizon(db: Session, asof_date: Optional[str], horizon: str) -> Optional[str]:
+    """周/月结构资金未到收盘日时不出数。
+
+    周推荐要等到本周最后一个交易日。周五休市时，提前到该周实际收盘日。
+    返回 withheld 原因，已收盘或日频则返回 None。
+    """
+    hz = (horizon or "daily").strip().lower()
+    day = str(asof_date or "")[:10]
+    if hz == "weekly":
+        if not day or not _cn_week_closed(db, day):
+            return "week_not_closed"
+    elif hz == "monthly":
+        if not day:
+            return "month_not_closed"
+        from backend_core.recommend.env import is_month_last_trading_day
+
+        if not is_month_last_trading_day(db, day):
+            return "month_not_closed"
+    return None
 
 
 def list_structure_asof_dates(db: Session, *, limit: int = 60) -> List[str]:

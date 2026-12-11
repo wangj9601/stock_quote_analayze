@@ -494,6 +494,24 @@ const loadingDetail = ref(false)
 const dateMode = ref<'single' | 'range'>('single')
 const dateRange = ref<[string, string] | null>(null)
 
+function formatIsoDate(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/** 区间缺省：结束日沿用当前交易日，开始日为本地日历往前一年。 */
+function defaultYearDateRange(endIso?: string | null): [string, string] {
+  const raw = (endIso || '').slice(0, 10)
+  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  const end = matched
+    ? new Date(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3]))
+    : new Date()
+  const start = new Date(end.getFullYear() - 1, end.getMonth(), end.getDate())
+  return [formatIsoDate(start), formatIsoDate(end)]
+}
+
 const filters = reactive({
   trade_date: '',
   code_or_name: '',
@@ -674,8 +692,13 @@ function handleSearch() {
 
 function onDateModeChange() {
   page.value = 1
-  if (dateMode.value === 'range' && !dateRange.value && effectiveStart.value) {
-    dateRange.value = [effectiveStart.value, effectiveEnd.value || effectiveStart.value]
+  if (dateMode.value === 'range' && !dateRange.value) {
+    const end =
+      filters.trade_date ||
+      effectiveEnd.value ||
+      availableDates.value[0]?.trade_date ||
+      ''
+    dateRange.value = defaultYearDateRange(end)
   }
   loadList()
 }
