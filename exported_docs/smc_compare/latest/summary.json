@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-12-12T21:19:48",
+  "start": "2026-11-11",
+  "end": "2026-12-12",
+  "swing_length": 5,
+  "lookback": 180,
+  "db_event_count": 8625,
+  "code_count": 5329,
+  "compared_codes": 5326,
+  "failed_codes": 3,
+  "db_events_evaluated": 8625,
+  "db_hit_third": 27,
+  "db_miss_third": 8598,
+  "db_hit_rate": 0.0031,
+  "out_dir": "/opt/stock_quote/shared/reports/smc_compare/20261212_211455",
+  "caveat": "自研=分形 ZigZag+ATR 缓冲；第三方=swing_length 窗口。不一致为预期，仅作口径对照。"
+}

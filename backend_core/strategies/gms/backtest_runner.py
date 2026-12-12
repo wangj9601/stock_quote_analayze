@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .frontend_interface import GMSFrontendInterface
 from .backtest_storage import normalize_gms_stock_code
+from backend_core.strategies.execution import simulate_slot_book
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +285,7 @@ def _aggregate_details_to_summary(
 
     by_buy_type: Dict[str, Dict[str, Any]] = {}
     for d in details:
-        bt = d.get("buy_type") or "其他"
+        bt = d.get("signal_mix") or d.get("buy_type") or "其他"
         if bt not in by_buy_type:
             by_buy_type[bt] = {"total": 0, "hit": 0}
         by_buy_type[bt]["total"] += 1
@@ -355,6 +356,7 @@ def _simulate_trade_exit(
     partial_take_ratio: float,
     time_stop_bars: int,
     smc_stop_price: Optional[float] = None,
+    min_exit_bar: int = 1,
 ) -> Dict[str, Any]:
     """
     利润最大化 + 移动止损：
@@ -407,6 +409,9 @@ def _simulate_trade_exit(
 
     initial_risk = max(1e-8, entry_open - initial_stop)
     tp_price = entry_open * (1.0 + target_pct)
+    partial_r = float(partial_take_profit_r or 0)
+    partial_price = entry_open + partial_r * initial_risk if partial_r > 0 else tp_price
+    partial_fill_px = partial_price
     highest = entry_open
     stop_line = initial_stop
     partial_hit = False
@@ -417,17 +422,52 @@ def _simulate_trade_exit(
     bars_held = 0
     mfe = 0.0
     mae = 0.0
+    hold_bars = max(0, int(min_exit_bar or 0))
 
     for i, b in enumerate(bars, start=1):
         bars_held = i
         high = float(b.get("high")) if b.get("high") is not None else entry_open
         low = float(b.get("low")) if b.get("low") is not None else entry_open
         close = float(b.get("close")) if b.get("close") is not None else entry_open
+        open_px = float(b.get("open")) if b.get("open") is not None else None
         d = str(b.get("date") or "")
-        highest = max(highest, high)
-        mfe = max(mfe, highest / entry_open - 1.0)
+        mfe = max(mfe, high / entry_open - 1.0)
         mae = min(mae, low / entry_open - 1.0)
 
+        # 止损线只用前序最高价。当根走完后再上移，避免同一根 K 线的高点把低点止出去。
+        can_exit = i > hold_bars
+        if can_exit:
+            if open_px is not None and open_px <= stop_line:
+                exit_price = open_px
+                exit_date = d
+                exit_reason = "止损"
+                break
+            if low <= stop_line:
+                exit_price = float(stop_line)
+                exit_date = d
+                exit_reason = "止损"
+                break
+            if (
+                (not partial_hit)
+                and float(partial_take_ratio or 0) > 0
+                and partial_r > 0
+                and high >= partial_price
+            ):
+                partial_hit = True
+                partial_fill_px = partial_price
+            if high >= tp_price and float(partial_take_ratio or 0) <= 0:
+                exit_price = tp_price if open_px is None or open_px < tp_price else open_px
+                exit_date = d
+                exit_reason = "止盈"
+                break
+            r_prev = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
+            if int(time_stop_bars or 0) > 0 and i >= int(time_stop_bars or 0) and r_prev < 1.0:
+                exit_price = close
+                exit_date = d
+                exit_reason = "时间止损"
+                break
+
+        highest = max(highest, high)
         r_now = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
         if r_now >= float(breakeven_trigger_r or 0):
             stop_line = max(stop_line, entry_open)
@@ -435,25 +475,6 @@ def _simulate_trade_exit(
             stop_line = max(stop_line, entry_open + float(profit_lock_r or 0) * initial_risk)
         trail_line = highest * (1.0 - float(trail_pct or 0))
         stop_line = max(stop_line, trail_line)
-
-        if (not partial_hit) and r_now >= float(partial_take_profit_r or 0):
-            partial_hit = True
-
-        if low <= stop_line:
-            exit_price = float(stop_line)
-            exit_date = d
-            exit_reason = "止损"
-            break
-        if high >= tp_price and float(partial_take_ratio or 0) <= 0:
-            exit_price = float(tp_price)
-            exit_date = d
-            exit_reason = "止盈"
-            break
-        if int(time_stop_bars or 0) > 0 and i >= int(time_stop_bars or 0) and r_now < 1.0:
-            exit_price = close
-            exit_date = d
-            exit_reason = "时间止损"
-            break
 
     if exit_price is None:
         last = bars[-1]
@@ -470,7 +491,7 @@ def _simulate_trade_exit(
 
     part_ratio = min(1.0, max(0.0, float(partial_take_ratio or 0)))
     if partial_hit and part_ratio > 0:
-        partial_exec = tp_price * (1.0 - slip - comm)
+        partial_exec = float(partial_fill_px) * (1.0 - slip - comm)
         remain = 1.0 - part_ratio
         blended_exit_exec = part_ratio * partial_exec + remain * exit_exec_total
     else:
@@ -558,7 +579,7 @@ def _monthly_returns_from_details(details: List[Dict[str, Any]]) -> List[Dict[st
 def _by_signal_type_stats(details: List[Dict[str, Any]]) -> Dict[str, Any]:
     groups: Dict[str, Dict[str, Any]] = {}
     for d in details:
-        sig = str(d.get("buy_type") or d.get("signal_type") or "未知").strip() or "未知"
+        sig = str(d.get("signal_mix") or d.get("buy_type") or d.get("signal_type") or "未知").strip() or "未知"
         if sig not in groups:
             groups[sig] = {"count": 0, "wins": 0, "pnl_sum": 0.0, "r_sum": 0.0}
         g = groups[sig]
@@ -606,6 +627,7 @@ def _aggregate_trade_summary(
     partial_take_ratio: float,
     time_stop_bars: int,
     position_fraction: float = 1.0,
+    max_open_positions: int = 5,
 ) -> Dict[str, Any]:
     def _quantile(vals: List[float], q: float) -> float:
         if not vals:
@@ -672,6 +694,18 @@ def _aggregate_trade_summary(
         equity_curve.append({"step": i, "equity": round(eq, 6), "drawdown": round(dd, 6)})
     if in_recovery:
         dd_recovery_bars = max(dd_recovery_bars, cur_recovery)
+    sequential_return = eq - 1.0
+    sequential_drawdown = max_dd
+
+    book = simulate_slot_book(
+        ordered,
+        position_fraction=pf,
+        max_positions=max_open_positions,
+    )
+    eq = float(book["equity"])
+    max_dd = float(book["max_drawdown"])
+    equity_curve = list(book["equity_curve"])
+    dd_recovery_bars = int(book["max_drawdown_recovery_bars"])
 
     by_exit_reason: Dict[str, int] = {}
     for d in details:
@@ -682,6 +716,10 @@ def _aggregate_trade_summary(
         "summary_schema_version": 2,
         "backtest_type": "trade_simulation",
         "position_fraction": round(pf, 6),
+        "equity_model": "slot_book",
+        "max_open_positions": int(book["max_positions"]),
+        "book_trades_taken": int(book["taken"]),
+        "book_trades_skipped": int(book["skipped"]),
         "total_trades": total_trades,
         "win_count": len(wins),
         "loss_count": len(losses),
@@ -690,11 +728,13 @@ def _aggregate_trade_summary(
         "avg_loss": round(avg_loss, 6),
         "profit_factor": (round(profit_factor, 6) if math.isfinite(profit_factor) else None),
         "total_return_compound": round(eq - 1.0, 6),
+        "total_return_compound_sequential": round(sequential_return, 6),
         "total_return_arithmetic": round(total_return_arithmetic, 6),
         "backtest_calendar_days": int(cal_days),
         "approx_annual_return_simple": round(approx_annual_return_simple, 6),
         "avg_portfolio_pnl_per_trade": round(avg_portfolio_pnl_per_trade, 6),
         "max_drawdown": round(max_dd, 6),
+        "max_drawdown_sequential": round(sequential_drawdown, 6),
         "max_drawdown_recovery_bars": int(dd_recovery_bars),
         "target_pct": target_pct,
         "horizon_days": horizon_days,
@@ -828,6 +868,8 @@ def _gms_evaluate_one_signal(
     if obs_end_prev is not None and trade_date <= obs_end_prev:
         return None
     buy_type = r.get("buy_type") or ("左侧" if r.get("left_buy_signal") else "右侧")
+    both_sides = bool(r.get("left_buy_signal") and r.get("right_buy_signal")) or str(r.get("signal_mix") or "") == "双侧"
+    signal_mix = "双侧" if both_sides else buy_type
     score_total = _parse_score(r)
 
     if market_key == "etf":
@@ -842,6 +884,12 @@ def _gms_evaluate_one_signal(
 
     if entry_open is None or entry_open <= 0:
         return None
+    if future_bars:
+        from backend_core.strategies.execution import unfillable_limit_up
+
+        prev_close = r.get("close") if r.get("close") is not None else r.get("signal_close")
+        if unfillable_limit_up(code, prev_close, future_bars[0]):
+            return None
     if market_key == "etf":
         obs_end = _get_observation_window_end_etf(db, code, trade_date, horizon_days)
     elif market_key == "cn":
@@ -858,6 +906,7 @@ def _gms_evaluate_one_signal(
         "date": trade_date,
         "market": mt_key,
         "buy_type": buy_type,
+        "signal_mix": signal_mix,
         "score_total": score_total,
         "entry_open": round(entry_open, 4),
         "max_high_20d": round(max_high, 4),
@@ -896,6 +945,7 @@ def _gms_evaluate_one_signal(
         partial_take_ratio=partial_take_ratio,
         time_stop_bars=time_stop_bars,
         smc_stop_price=smc_stop,
+        min_exit_bar=1 if market_key == "cn" else 0,
     )
     base_row.update(
         {
@@ -944,6 +994,7 @@ def run_gms_backtest(
     partial_take_ratio: float = 0.4,
     time_stop_bars: int = 15,
     position_fraction: float = 1.0,
+    max_open_positions: int = 5,
     stock_pool: Optional[List[str]] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
@@ -961,6 +1012,11 @@ def run_gms_backtest(
     start_str = str(start_date).strip()[:10]
     end_str = str(end_date).strip()[:10]
     pos_f = _clamp_position_fraction(position_fraction)
+    try:
+        max_slots = int(max_open_positions)
+    except (TypeError, ValueError):
+        max_slots = 5
+    max_slots = max(1, min(50, max_slots))
     seg_raw = (cn_board_segment or "").strip().upper() or None
     if seg_raw == "ALL":
         seg_raw = None
@@ -974,7 +1030,7 @@ def run_gms_backtest(
             "买入价为信号日后下一交易日开盘价；"
             "同一标的在上一笔观察期结束前不重复开仓；"
             "出场规则为先止损后止盈（同日同时触发按止损），否则观察期最后一根K线收盘价出场；"
-            "净值与最终盈利按「单笔仓位」比例复利计入（其余资金视为现金、无收益）。"
+            "净值按同时持仓上限和单笔仓位占用现金计算，名额或现金不够的信号不进净值。"
         )
     else:
         buy_signal_rule = (
@@ -1062,6 +1118,7 @@ def run_gms_backtest(
                 partial_take_ratio=partial_take_ratio,
                 time_stop_bars=time_stop_bars,
                 position_fraction=pos_f,
+                max_open_positions=max_slots,
             )
         return _aggregate_details_to_summary([], start_str, end_str, market, target_pct, horizon_days, buy_signal_rule)
 
@@ -1221,5 +1278,6 @@ def run_gms_backtest(
             partial_take_ratio=partial_take_ratio,
             time_stop_bars=time_stop_bars,
             position_fraction=pos_f,
+            max_open_positions=max_slots,
         )
     return _aggregate_details_to_summary(details, start_str, end_str, market, target_pct, horizon_days, buy_signal_rule)

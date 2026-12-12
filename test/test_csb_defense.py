@@ -136,8 +136,8 @@ def test_trail_floor_does_not_fall_back_to_cost():
     cfg = get_default_csb_config()
     prior = [_bar(f"2024-05-{i+1:02d}", 10, 10.1, 9.9, 10.0, vol=1_000_000) for i in range(25)]
     after = [
-        _bar("2024-06-03", 10.2, 10.6, 10.15, 10.5, vol=1_000_000),
-        _bar("2024-06-04", 10.45, 10.55, 10.35, 10.4, vol=1_000_000),
+        _bar("2024-06-03", 10.2, 10.7, 10.15, 10.62, vol=1_000_000),
+        _bar("2024-06-04", 10.6, 10.75, 10.55, 10.66, vol=1_000_000),
     ]
     held = evaluate_structure_exit_rules(
         entry_price=10.0,
@@ -160,7 +160,7 @@ def test_trail_floor_does_not_fall_back_to_cost():
         prior_bars=prior,
     )
     assert stopped.get("exit_reason") == "ma_trail"
-    assert float(stopped.get("trail_level") or 0) >= 10.0 * 1.03
+    assert float(stopped.get("trail_level") or 0) >= 10.0 * 1.055
     assert stopped.get("exit_date") == "2024-06-05"
 
 
@@ -206,15 +206,15 @@ def test_probe_channel_fail_needs_confirm_days():
     cfg = get_default_csb_config()
     # 下轨 9.0 × 0.985 = 8.865
     after = [
-        _bar("2024-06-01", 9.8, 10.0, 9.7, 9.9),
-        _bar("2024-06-02", 9.9, 10.0, 9.6, 9.85),
-        _bar("2024-06-03", 9.8, 9.9, 8.8, 8.80),  # 第 1 日破地板，尚不离场
+        _bar("2024-06-01", 9.3, 9.5, 9.2, 9.4),
+        _bar("2024-06-02", 9.4, 9.55, 9.2, 9.45),
+        _bar("2024-06-03", 9.4, 9.5, 8.8, 8.80),  # 第 1 日破地板，尚不离场
         _bar("2024-06-04", 8.9, 9.0, 8.7, 8.75),  # 第 2 日，尚不离场
         _bar("2024-06-05", 8.8, 8.9, 8.6, 8.70),  # 第 3 日确认
     ]
     r = evaluate_structure_exit_rules(
-        entry_price=9.9,
-        entry_low=8.5,
+        entry_price=9.2,
+        entry_low=8.7,
         channel_upper=10.0,
         bars_after_entry=after,
         signal_date="2024-06-01",

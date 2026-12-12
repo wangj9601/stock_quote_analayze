@@ -300,6 +300,9 @@ def _build_where_clause(
     trend: Optional[str],
     price_adjust: Optional[str],
     exclude_st: bool,
+    trade_grade: bool = False,
+    min_abs_excess_pct: Optional[float] = None,
+    include_bos_continuation: bool = False,
 ) -> Tuple[str, Dict[str, Any], List[Any]]:
     clauses: List[str] = ["market_type = :mkt", "period = :prd"]
     params: Dict[str, Any] = {"mkt": market_type, "prd": period}
@@ -350,6 +353,28 @@ def _build_where_clause(
         clauses.append(
             "(name IS NULL OR (UPPER(name) NOT LIKE '%ST%' AND name NOT LIKE '%退%'))"
         )
+
+    if trade_grade:
+        from backend_core.analysis.smc_events.trade_grade import (
+            DEFAULT_INCLUDE_BOS_CONTINUATION,
+            DEFAULT_MIN_ABS_EXCESS_PCT,
+            trade_grade_sql_predicates,
+        )
+
+        tg_sql, tg_params = trade_grade_sql_predicates(
+            min_abs_excess_pct=(
+                float(min_abs_excess_pct)
+                if min_abs_excess_pct is not None
+                else DEFAULT_MIN_ABS_EXCESS_PCT
+            ),
+            include_bos_continuation=bool(
+                include_bos_continuation
+                if include_bos_continuation is not None
+                else DEFAULT_INCLUDE_BOS_CONTINUATION
+            ),
+        )
+        clauses.append(f"({tg_sql})")
+        params.update(tg_params)
 
     return " AND ".join(clauses), params, expanding_binds
 
@@ -409,6 +434,9 @@ def query_smc_events(
     trend: Optional[str] = None,
     price_adjust: Optional[str] = None,
     exclude_st: bool = False,
+    trade_grade: bool = False,
+    min_abs_excess_pct: Optional[float] = None,
+    include_bos_continuation: bool = False,
     market_type: str = "CN",
     period: str = "daily",
     sort_by: str = "trade_date",
@@ -443,9 +471,13 @@ def query_smc_events(
         trend=trend,
         price_adjust=price_adjust,
         exclude_st=exclude_st,
+        trade_grade=trade_grade,
+        min_abs_excess_pct=min_abs_excess_pct,
+        include_bos_continuation=include_bos_continuation,
     )
 
     # 概览统计：忽略 event_keys 本身过滤，以便用户在管理端点击胶囊切换时仍能看到 5 类总数
+    # 交易级开启时统计也走交易级口径，避免胶囊与列表口径分裂
     summary_where, summary_params, summary_binds = _build_where_clause(
         is_pg=is_pg,
         market_type=market_type,
@@ -459,6 +491,9 @@ def query_smc_events(
         trend=trend,
         price_adjust=price_adjust,
         exclude_st=exclude_st,
+        trade_grade=trade_grade,
+        min_abs_excess_pct=min_abs_excess_pct,
+        include_bos_continuation=include_bos_continuation,
     )
 
     count_stmt = text(f"SELECT COUNT(*) FROM smc_structure_events WHERE {where_sql}")
@@ -522,15 +557,38 @@ def query_smc_events(
     if binds:
         list_stmt = list_stmt.bindparams(*binds)
     rows = db.execute(list_stmt, {**params, "limit": ps, "offset": offset}).fetchall()
+    items = [_row_to_item(r, include_detail=False) for r in rows]
+    if trade_grade:
+        from backend_core.analysis.smc_events.trade_grade import (
+            DEFAULT_MIN_ABS_EXCESS_PCT,
+            enrich_trade_grade,
+        )
+
+        min_ex = (
+            float(min_abs_excess_pct)
+            if min_abs_excess_pct is not None
+            else DEFAULT_MIN_ABS_EXCESS_PCT
+        )
+        enriched: List[Dict[str, Any]] = []
+        for it in items:
+            eg = enrich_trade_grade(
+                it,
+                min_abs_excess_pct=min_ex,
+                include_bos_continuation=include_bos_continuation,
+            )
+            enriched.append(eg or it)
+        items = enriched
 
     return {
-        "items": [_row_to_item(r, include_detail=False) for r in rows],
+        "items": items,
         "total": total,
         "page": pg,
         "page_size": ps,
         "latest_trade_date": latest_date,
         "effective_start_date": eff_start,
         "effective_end_date": eff_end,
+        "trade_grade": bool(trade_grade),
+        "include_bos_continuation": bool(include_bos_continuation),
         "summary": {
             "total": summary_total,
             "bullish": bullish_count,
@@ -714,6 +772,9 @@ def export_smc_events_rows(
     trend: Optional[str] = None,
     price_adjust: Optional[str] = None,
     exclude_st: bool = False,
+    trade_grade: bool = False,
+    min_abs_excess_pct: Optional[float] = None,
+    include_bos_continuation: bool = False,
     market_type: str = "CN",
     period: str = "daily",
     limit: int = 10000,
@@ -743,6 +804,9 @@ def export_smc_events_rows(
         trend=trend,
         price_adjust=price_adjust,
         exclude_st=exclude_st,
+        trade_grade=trade_grade,
+        min_abs_excess_pct=min_abs_excess_pct,
+        include_bos_continuation=include_bos_continuation,
     )
     stmt = text(
         f"""
@@ -764,7 +828,29 @@ def export_smc_events_rows(
     if binds:
         stmt = stmt.bindparams(*binds)
     rows = db.execute(stmt, {**params, "lim": max(1, min(10000, int(limit)))}).fetchall()
-    return [_row_to_item(r, include_detail=False) for r in rows]
+    items = [_row_to_item(r, include_detail=False) for r in rows]
+    if trade_grade:
+        from backend_core.analysis.smc_events.trade_grade import (
+            DEFAULT_MIN_ABS_EXCESS_PCT,
+            enrich_trade_grade,
+        )
+
+        min_ex = (
+            float(min_abs_excess_pct)
+            if min_abs_excess_pct is not None
+            else DEFAULT_MIN_ABS_EXCESS_PCT
+        )
+        out: List[Dict[str, Any]] = []
+        for it in items:
+            eg = enrich_trade_grade(
+                it,
+                min_abs_excess_pct=min_ex,
+                include_bos_continuation=include_bos_continuation,
+            )
+            if eg:
+                out.append(eg)
+        return out
+    return items
 
 
 def list_smc_events_for_codes(

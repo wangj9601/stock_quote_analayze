@@ -42,6 +42,35 @@ export async function getDailyReview(tradeDate: string) {
   }>(res)
 }
 
+/** 复盘日交易级 SMC（默认 CHOCH A/B，可选含 BOS C） */
+export async function getSmcTradeGrade(
+  tradeDate: string,
+  opts?: { includeBosContinuation?: boolean; page?: number; pageSize?: number }
+) {
+  const q = new URLSearchParams({
+    trade_date: tradeDate,
+    exclude_st: 'true',
+    market_type: 'CN',
+    period: 'daily',
+    page: String(opts?.page || 1),
+    page_size: String(opts?.pageSize || 50),
+  })
+  if (opts?.includeBosContinuation) q.set('include_bos_continuation', 'true')
+  const res = await fetch(`/api/market_review/smc-trade-grade?${q}`, {
+    headers: authHeaders(),
+  })
+  return parseJson<{
+    success: boolean
+    data?: {
+      items?: any[]
+      total?: number
+      summary?: { total?: number; bullish?: number; bearish?: number }
+    }
+    trade_date?: string
+    message?: string
+  }>(res)
+}
+
 export async function computeDailyReview(tradeDate: string, collectZt = true) {
   const q = new URLSearchParams({
     trade_date: tradeDate,

@@ -493,11 +493,11 @@ def _load_zt_meta(db: Session, asof: str, codes: Sequence[str]) -> Dict[str, Dic
                 """
                 SELECT code, board_count, change_percent
                 FROM stock_zt_pool_daily
-                WHERE trade_date = CAST(:asof AS date)
+                WHERE trade_date = :asof
                   AND code IN :codes
                 """
             ).bindparams(bindparam("codes", expanding=True)),
-            {"asof": asof, "codes": list(codes)},
+            {"asof": asof[:10], "codes": list(codes)},
         ).fetchall()
     except Exception:
         logger.exception("个股启动：涨停池加载失败")

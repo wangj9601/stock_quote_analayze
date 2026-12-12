@@ -231,6 +231,34 @@ def _make_sqlite_session():
                 """
             )
         )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE smc_liquidity_sweeps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code VARCHAR(32) NOT NULL,
+                    name VARCHAR(200),
+                    market_type VARCHAR(10) NOT NULL DEFAULT 'CN',
+                    period VARCHAR(16) NOT NULL DEFAULT 'daily',
+                    trade_date TEXT NOT NULL,
+                    direction VARCHAR(16) NOT NULL,
+                    direction_label VARCHAR(32),
+                    pool_side VARCHAR(16),
+                    pool_kind VARCHAR(24),
+                    pool_price DOUBLE PRECISION,
+                    pool_date TEXT,
+                    wick DOUBLE PRECISION,
+                    close DOUBLE PRECISION,
+                    penetration_pct DOUBLE PRECISION,
+                    price_adjust VARCHAR(10) NOT NULL DEFAULT 'qfq',
+                    detail TEXT,
+                    created_at TEXT,
+                    updated_at TEXT,
+                    UNIQUE (code, trade_date, market_type, period)
+                )
+                """
+            )
+        )
     return sessionmaker(bind=engine)()
 
 

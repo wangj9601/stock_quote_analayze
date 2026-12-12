@@ -23,7 +23,7 @@ def test_trade_simulation_stop_loss_priority(monkeypatch):
         "_get_future_ohlc_cn",
         lambda _db, _c, _d, _n: [
             {"date": "2024-01-03", "open": 100.0, "high": 110.0, "low": 95.0, "close": 106.0},
-            {"date": "2024-01-04", "open": 106.0, "high": 108.0, "low": 101.0, "close": 107.0},
+            {"date": "2024-01-04", "open": 100.0, "high": 108.0, "low": 90.0, "close": 97.0},
         ],
     )
     monkeypatch.setattr(br, "_get_observation_window_end_cn", lambda _db, _c, _d, _n: "2024-01-04")
@@ -64,7 +64,7 @@ def test_trade_simulation_stop_loss_priority(monkeypatch):
     assert len(result["details"]) == 1
     row = result["details"][0]
     assert row["exit_reason"] == "止损"
-    assert row["exit_date"] == "2024-01-03"
+    assert row["exit_date"] == "2024-01-04"
     assert row["hit"] is True
     assert row["pnl_pct"] < 0
 

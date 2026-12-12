@@ -420,6 +420,41 @@ const MarketStructureTool = {
         );
     },
 
+    _paTone(value) {
+        const v = String(value || '');
+        if (v === 'yes' || v === 'choch' || v === 'held' || v === 'found') return 'yes';
+        if (v === 'bos' || v === 'unconfirmed' || v === 'waiting') return 'wait';
+        return 'no';
+    },
+
+    renderPriceAction(smc) {
+        const pa = smc && smc.price_action;
+        const answers = pa && pa.answers;
+        if (!answers) return '';
+        const order = ['imbalance_after_sweep', 'structure_shift', 'retest', 'next_liquidity'];
+        const items = order
+            .map((key) => answers[key])
+            .filter((row) => row && row.text);
+        if (!items.length) return '';
+        const rows = items
+            .map((row) => {
+                const tone = this._paTone(row.value);
+                return (
+                    `<li class="ms-pa-item">` +
+                    `<span class="ms-pa-q">${this.esc(row.asked)}</span>` +
+                    `<span class="ms-pa-a ms-pa-a--${tone}">${this.esc(row.text)}</span>` +
+                    `</li>`
+                );
+            })
+            .join('');
+        return (
+            `<div class="ms-pa">` +
+            `<div class="ms-subtitle">事件链</div>` +
+            `<ol class="ms-pa-list">${rows}</ol>` +
+            `</div>`
+        );
+    },
+
     renderSmcSection(smc, sectionOpts) {
         const withEventsPanel = !(sectionOpts && sectionOpts.includeEventsPanel === false);
         const eventsPanel = withEventsPanel
@@ -460,6 +495,7 @@ const MarketStructureTool = {
                 `<td>${this.esc(f.end_date || f.start_date || '--')}</td></tr>`
         );
         const bias = this._renderBiasHtml(smc);
+        const priceAction = this.renderPriceAction(smc);
         return (
             `<div class="ms-smc">` +
             `<div class="ms-subtitle ms-smc-event-title">` +
@@ -468,6 +504,7 @@ const MarketStructureTool = {
             `<span class="ms-smc-event-source ms-muted" data-ms-event-source></span>` +
             `</div>` +
             bias +
+            priceAction +
             summary +
             obTable +
             fvgTable +
@@ -936,6 +973,14 @@ const MarketStructureTool = {
                 if (smc.structure_bias_note) lines.push(smc.structure_bias_note);
             }
             if (smc.summary) lines.push(smc.summary);
+            const answers = smc.price_action && smc.price_action.answers;
+            if (answers) {
+                lines.push('【事件链】');
+                ['imbalance_after_sweep', 'structure_shift', 'retest', 'next_liquidity'].forEach((key) => {
+                    const row = answers[key];
+                    if (row && row.asked && row.text) lines.push(`${row.asked}：${row.text}`);
+                });
+            }
             if (smc.last_event) {
                 const e = smc.last_event;
                 lines.push(

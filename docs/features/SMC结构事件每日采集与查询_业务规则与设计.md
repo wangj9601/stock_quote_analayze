@@ -25,7 +25,9 @@
   - 不替代个股分析页的实时交互计算与 SVG 折线渲染；
   - 不修改 `smc_engine.py` / `market_structure.py` / `swing_zigzag.py` 现有业务判定规则；
   - 不入策略硬筛，保持与形态短期三态并列参考；
-  - 不发起任何外部第三方网络请求（如在线补拉复权因子）。
+  - 不发起任何外部第三方网络请求（如在线补拉复权因子）；
+  - **不**把第三方库 `smartmoneyconcepts` 写入生产事件表或替换 `smc_engine`；对照现算走管理端独立菜单「SMC 结构事件-第三方组件 / SMC 扫荡池-第三方组件」（`/api/admin/smc-thirdparty/*`，可选依赖），或 `test/compare_smc_with_smartmoneyconcepts.py`；
+  - 交易服务请走**交易级过滤**（`trade_grade.py` / 管理端 `trade_grade=true`），详见 `docs/features/SMC交易级过滤_规则说明.md`；宽事件表仍保持扫描密度。
 
 ---
 

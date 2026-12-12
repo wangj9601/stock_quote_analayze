@@ -63,7 +63,7 @@ const AnalysisPage = {
         ],
         'trade-observe': [
             'js/margin_ui.js?v=20261031-margin-read',
-            'js/trade_observe.js?v=20261107-uto-batch',
+            'js/trade_observe.js?v=20261212-review-observe',
         ],
         recommend: [
             'js/structure_list.js?v=20261206-dedupe',
@@ -78,8 +78,8 @@ const AnalysisPage = {
         ],
         'market-review': [
             'js/page_scroll_fab.js',
-            'js/daily_review.js?v=20261030-margin',
-            'js/period_review.js?v=20261031-breadth',
+            'js/daily_review.js?v=20261212-startup-hl',
+            'js/period_review.js?v=20261212-period-observe',
         ],
         'technical-tools': [
             'js/kde_levels_tool.js?v=20261015-idxlv',

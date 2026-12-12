@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -37,6 +37,11 @@ from backend_core.market_review.picks import (
 )
 
 logger = logging.getLogger(__name__)
+
+STANCE_START = "启动"
+STANCE_WATCH = "观察"
+STANCE_HOLLOW = "不确认"
+_STARTUP_STANCES = (STANCE_START, STANCE_WATCH, STANCE_HOLLOW)
 
 
 def _f(v: Any) -> Optional[float]:
@@ -150,6 +155,372 @@ def select_persistent(boards: Sequence[Dict[str, Any]], n_days: int, kind: str) 
         elif hits >= 5 or hits / float(n_days) >= 0.3:
             out.append(dict(b))
     return out
+
+
+def select_persistent_startup(
+    rows: Sequence[Dict[str, Any]],
+    n_days: int,
+    kind: str,
+) -> List[Dict[str, Any]]:
+    """启动持续改善：周启动≥2 或启动+观察≥3；短周看末日仍为启动/观察。月启动≥3 或启动+观察占比≥30%。"""
+    if n_days <= 0:
+        return []
+    horizon = "month" if kind == "month" else "week"
+    if horizon == "week" and n_days < 3:
+        return [
+            dict(r)
+            for r in rows
+            if str(r.get("last_stance") or "") in (STANCE_START, STANCE_WATCH)
+        ]
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        start_n = int(row.get("startup_days") or 0)
+        watch_n = int(row.get("watch_days") or 0)
+        active = start_n + watch_n
+        if horizon == "week":
+            if start_n >= 2 or active >= 3:
+                out.append(dict(row))
+        elif start_n >= 3 or active / float(n_days) >= 0.3:
+            out.append(dict(row))
+    return out
+
+
+def _stance_bucket(stance: Any) -> Optional[str]:
+    s = str(stance or "").strip()
+    if s in _STARTUP_STANCES:
+        return s
+    return None
+
+
+def _board_startup_kind(item: Dict[str, Any]) -> str:
+    kind = str(item.get("board_kind") or item.get("board_type") or "").strip().lower()
+    if kind in ("industry", "concept"):
+        return kind
+    return ""
+
+
+def _accumulate_startup_entity(
+    acc: Dict[str, Dict[str, Any]],
+    *,
+    key: str,
+    day: str,
+    last_day: str,
+    stance: str,
+    name: str,
+    signal_label: str = "",
+    reason: str = "",
+    base: Optional[Dict[str, Any]] = None,
+) -> None:
+    slot = acc.setdefault(
+        key,
+        {
+            "startup_days": 0,
+            "watch_days": 0,
+            "hollow_days": 0,
+            "days": set(),
+            "last_stance": "",
+            "last_signal_label": "",
+            "last_reason": "",
+            **(base or {}),
+        },
+    )
+    if "name" in slot and name:
+        slot["name"] = name
+    if "board_name" in slot:
+        if base and base.get("board_name"):
+            slot["board_name"] = base.get("board_name")
+        elif name and "code" not in slot:
+            slot["board_name"] = name
+    # 同一实体同一天只计一次
+    if any(str(d).startswith(f"{day}:") for d in slot["days"]):
+        return
+    slot["days"].add(f"{day}:{stance}")
+    if stance == STANCE_START:
+        slot["startup_days"] += 1
+    elif stance == STANCE_WATCH:
+        slot["watch_days"] += 1
+    elif stance == STANCE_HOLLOW:
+        slot["hollow_days"] += 1
+    if day == last_day or not slot.get("last_stance"):
+        slot["last_stance"] = stance
+        if signal_label:
+            slot["last_signal_label"] = signal_label
+        if reason:
+            slot["last_reason"] = reason
+
+
+def _finalize_startup_rows(
+    acc: Dict[str, Dict[str, Any]],
+    *,
+    n_days: int,
+    kind: str,
+    id_fields: Sequence[str],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    rows: List[Dict[str, Any]] = []
+    for slot in acc.values():
+        item = dict(slot)
+        item.pop("days", None)
+        item["active_days"] = (
+            int(item.get("startup_days") or 0)
+            + int(item.get("watch_days") or 0)
+            + int(item.get("hollow_days") or 0)
+        )
+        rows.append(item)
+    rows.sort(
+        key=lambda r: (
+            -int(r.get("startup_days") or 0),
+            -int(r.get("watch_days") or 0),
+            -int(r.get("active_days") or 0),
+            str(r.get("board_name") or r.get("name") or ""),
+        )
+    )
+    persistent = select_persistent_startup(rows, n_days, kind)
+    persist_keys = {
+        tuple(str(p.get(f) or "") for f in id_fields) for p in persistent
+    }
+    for row in rows:
+        row["persistent"] = tuple(str(row.get(f) or "") for f in id_fields) in persist_keys
+    persistent_out = [dict(r) for r in rows if r.get("persistent")]
+    return rows, persistent_out
+
+
+def aggregate_period_board_startup(
+    rows: Sequence[Dict[str, Any]],
+    *,
+    kind: str,
+    n_days: int,
+) -> Dict[str, Any]:
+    """汇总区间内每日板块启动观察（行业/概念）。只读日快照，不重算轮动。"""
+    ordered = sorted(rows, key=lambda r: _d(r.get("trade_date")))
+    last_day = _d(ordered[-1].get("trade_date")) if ordered else ""
+    covered_days = 0
+    industry_acc: Dict[str, Dict[str, Any]] = {}
+    concept_acc: Dict[str, Dict[str, Any]] = {}
+    person_counts = {
+        "industry": {"startup": 0, "watch": 0, "hollow": 0},
+        "concept": {"startup": 0, "watch": 0, "hollow": 0},
+    }
+
+    for row in ordered:
+        day = _d(row.get("trade_date"))
+        main = _as_dict(row.get("mainline_json"))
+        pack = main.get("startup")
+        if not isinstance(pack, dict):
+            continue
+        covered_days += 1
+        for item in pack.get("rows") or []:
+            if not isinstance(item, dict):
+                continue
+            stance = _stance_bucket(item.get("stance"))
+            if not stance:
+                continue
+            board_kind = _board_startup_kind(item)
+            if board_kind not in ("industry", "concept"):
+                continue
+            code = str(item.get("board_code") or "").strip()
+            if not code:
+                continue
+            name = str(item.get("board_name") or code).strip() or code
+            signal_label = str(item.get("signal_label") or item.get("signal_key") or "").strip()
+            acc = industry_acc if board_kind == "industry" else concept_acc
+            _accumulate_startup_entity(
+                acc,
+                key=code,
+                day=day,
+                last_day=last_day,
+                stance=stance,
+                name=name,
+                signal_label=signal_label,
+                base={
+                    "board_code": code,
+                    "board_name": name,
+                    "board_kind": board_kind,
+                },
+            )
+            if stance == STANCE_START:
+                person_counts[board_kind]["startup"] += 1
+            elif stance == STANCE_WATCH:
+                person_counts[board_kind]["watch"] += 1
+            else:
+                person_counts[board_kind]["hollow"] += 1
+
+    ind_rows, ind_persist = _finalize_startup_rows(
+        industry_acc, n_days=n_days, kind=kind, id_fields=("board_code",)
+    )
+    con_rows, con_persist = _finalize_startup_rows(
+        concept_acc, n_days=n_days, kind=kind, id_fields=("board_code",)
+    )
+    gap_note = ""
+    if ordered and covered_days < len(ordered):
+        gap_note = (
+            f"已有日复盘 {len(ordered)} 天，其中 {covered_days} 天含板块启动观察字段；"
+            "缺字段的日期未计入。"
+        )
+    elif not ordered:
+        gap_note = "该区间没有每日复盘。"
+    elif covered_days == 0:
+        gap_note = "区间内日复盘尚无板块启动观察，请先重算对应日复盘。"
+
+    def _side_summary(label: str, rows_side: List[Dict[str, Any]], persist: List[Dict[str, Any]], counts: Dict[str, int]) -> str:
+        return (
+            f"{label}：启动人次 {counts['startup']}、观察 {counts['watch']}、不确认 {counts['hollow']}；"
+            f"去重 {len(rows_side)} 板，持续改善 {len(persist)}。"
+        )
+
+    summary_parts = []
+    if covered_days:
+        summary_parts.append(
+            _side_summary("行业", ind_rows, ind_persist, person_counts["industry"])
+        )
+        summary_parts.append(
+            _side_summary("概念", con_rows, con_persist, person_counts["concept"])
+        )
+    if gap_note:
+        summary_parts.append(gap_note)
+    return {
+        "covered_days": covered_days,
+        "gap_note": gap_note,
+        "summary": "".join(summary_parts) if summary_parts else "暂无板块启动观察汇总。",
+        "industry": {
+            "rows": ind_rows,
+            "persistent": ind_persist,
+            "totals": person_counts["industry"],
+        },
+        "concept": {
+            "rows": con_rows,
+            "persistent": con_persist,
+            "totals": person_counts["concept"],
+        },
+    }
+
+
+def aggregate_period_stock_startup(
+    rows: Sequence[Dict[str, Any]],
+    *,
+    kind: str,
+    n_days: int,
+) -> Dict[str, Any]:
+    """汇总区间内每日个股启动观察。只读日快照。"""
+    ordered = sorted(rows, key=lambda r: _d(r.get("trade_date")))
+    last_day = _d(ordered[-1].get("trade_date")) if ordered else ""
+    covered_days = 0
+    acc: Dict[str, Dict[str, Any]] = {}
+    person_counts = {"startup": 0, "watch": 0, "hollow": 0}
+
+    for row in ordered:
+        day = _d(row.get("trade_date"))
+        main = _as_dict(row.get("mainline_json"))
+        pack = main.get("stock_startup")
+        if not isinstance(pack, dict):
+            continue
+        covered_days += 1
+        for item in pack.get("rows") or []:
+            if not isinstance(item, dict):
+                continue
+            stance = _stance_bucket(item.get("stance"))
+            if not stance:
+                continue
+            code = str(item.get("code") or "").strip()
+            if not code:
+                continue
+            name = str(item.get("name") or code).strip() or code
+            board_name = str(item.get("board_name") or "").strip()
+            signal_label = str(
+                item.get("board_signal_label")
+                or item.get("signal_label")
+                or item.get("board_signal")
+                or ""
+            ).strip()
+            reason = str(item.get("reason") or item.get("note") or "").strip()
+            _accumulate_startup_entity(
+                acc,
+                key=code,
+                day=day,
+                last_day=last_day,
+                stance=stance,
+                name=name,
+                signal_label=signal_label,
+                reason=reason,
+                base={
+                    "code": code,
+                    "name": name,
+                    "board_name": board_name,
+                },
+            )
+            if stance == STANCE_START:
+                person_counts["startup"] += 1
+            elif stance == STANCE_WATCH:
+                person_counts["watch"] += 1
+            else:
+                person_counts["hollow"] += 1
+
+    stock_rows, persistent = _finalize_startup_rows(
+        acc, n_days=n_days, kind=kind, id_fields=("code",)
+    )
+    gap_note = ""
+    if ordered and covered_days < len(ordered):
+        gap_note = (
+            f"已有日复盘 {len(ordered)} 天，其中 {covered_days} 天含个股启动观察字段；"
+            "缺字段的日期未计入。"
+        )
+    elif not ordered:
+        gap_note = "该区间没有每日复盘。"
+    elif covered_days == 0:
+        gap_note = "区间内日复盘尚无个股启动观察，请先重算对应日复盘。"
+
+    summary = (
+        f"个股：启动人次 {person_counts['startup']}、观察 {person_counts['watch']}、"
+        f"不确认 {person_counts['hollow']}；去重 {len(stock_rows)} 只，持续改善 {len(persistent)}。"
+    )
+    if gap_note:
+        summary = summary + gap_note
+    elif covered_days == 0:
+        summary = gap_note or "暂无个股启动观察汇总。"
+
+    return {
+        "covered_days": covered_days,
+        "gap_note": gap_note,
+        "summary": summary,
+        "totals": person_counts,
+        "rows": stock_rows,
+        "persistent": persistent,
+        "disclaimer": "规则合成参考，非投资建议。区间汇总不等于买卖点。",
+    }
+
+
+def startup_period_blurb(startup: Dict[str, Any], stock_startup: Dict[str, Any]) -> str:
+    """周/月观点里的一句启动观察结论。"""
+    parts: List[str] = []
+    if int((startup or {}).get("covered_days") or 0):
+        ind = ((startup.get("industry") or {}).get("persistent") or [])[:3]
+        con = ((startup.get("concept") or {}).get("persistent") or [])[:3]
+        ind_names = [str(x.get("board_name")) for x in ind if x.get("board_name")]
+        con_names = [str(x.get("board_name")) for x in con if x.get("board_name")]
+        if ind_names or con_names:
+            chunk = []
+            if ind_names:
+                chunk.append("行业持续改善：" + "、".join(ind_names))
+            if con_names:
+                chunk.append("概念持续改善：" + "、".join(con_names))
+            parts.append("；".join(chunk) + "。")
+        elif startup.get("summary"):
+            parts.append(str(startup.get("summary")))
+    if int((stock_startup or {}).get("covered_days") or 0):
+        names = [
+            str(x.get("name") or x.get("code"))
+            for x in (stock_startup.get("persistent") or [])[:3]
+            if x.get("name") or x.get("code")
+        ]
+        totals = stock_startup.get("totals") or {}
+        if names:
+            parts.append(
+                f"个股持续改善：{'、'.join(names)}（区间启动人次 {int(totals.get('startup') or 0)}）。"
+            )
+        else:
+            parts.append(
+                f"个股启动人次 {int(totals.get('startup') or 0)}、观察 {int(totals.get('watch') or 0)}。"
+            )
+    return "".join(parts)
 
 
 def _avg(values: Sequence[Any]) -> Optional[float]:
@@ -494,6 +865,14 @@ def aggregate_daily_rows(
     elif gaps:
         note = "以下周一至周五没有日复盘（含可能休市）：" + "、".join(gaps)
     breadth = summarize_period_breadth(ordered)
+    n_days = len(ordered)
+    startup = aggregate_period_board_startup(ordered, kind=kind, n_days=n_days)
+    stock_startup = aggregate_period_stock_startup(ordered, kind=kind, n_days=n_days)
+    from backend_core.market_review.fear_greed import summarize_period_fgi
+    from backend_core.market_review.sector_crowding import summarize_period_crowding
+
+    fgi = summarize_period_fgi(ordered)
+    crowding = summarize_period_crowding(ordered)
 
     return {
         "period_type": "month" if kind == "month" else "week",
@@ -513,6 +892,8 @@ def aggregate_daily_rows(
         "mainlines": boards,
         "persistent_mainlines": persistent,
         "industry_confirm": last_main.get("industry_confirm") or {},
+        "startup": startup,
+        "stock_startup": stock_startup,
         "seasons": seasons,
         "season_switches": switches,
         "end_season": last.get("season") or "",
@@ -521,6 +902,8 @@ def aggregate_daily_rows(
         "end_gates": _as_dict(last.get("hard_gates")),
         "end_sector": (last_main.get("sector") or {}),
         "breadth": breadth,
+        "fgi": fgi,
+        "crowding": crowding,
     }
 
 
@@ -648,11 +1031,26 @@ def draft_period_text(snap: Dict[str, Any]) -> Tuple[str, str]:
     blurb = breadth_blurb(snap.get("breadth") or {})
     if blurb:
         parts.append(blurb)
+    from backend_core.market_review.fear_greed import fgi_blurb
+    from backend_core.market_review.sector_crowding import crowding_blurb
+
+    fgi_txt = fgi_blurb(snap.get("fgi") or {})
+    if fgi_txt:
+        parts.append(fgi_txt)
+    crowd_txt = crowding_blurb(snap.get("crowding") or {})
+    if crowd_txt:
+        parts.append(crowd_txt)
     names = [str(b.get("board_name")) for b in (snap.get("persistent_mainlines") or [])[:3] if b.get("board_name")]
     if names:
         parts.append("持续主线：" + "、".join(names) + "。")
     else:
         parts.append("区间内没有达到持续天数的概念主线。")
+    startup_blurb = startup_period_blurb(
+        snap.get("startup") or {},
+        snap.get("stock_startup") or {},
+    )
+    if startup_blurb:
+        parts.append(startup_blurb)
     viewpoint = "".join(parts)
 
     picks = snap.get("picks") or {}
@@ -909,10 +1307,32 @@ def _sideline_candidates(
     return found
 
 
+def _period_startup_concept_boards(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """区间概念启动：持续改善优先，其次启动+观察天数≥2。"""
+    startup_pack = summary.get("startup") if isinstance(summary.get("startup"), dict) else {}
+    side = startup_pack.get("concept") if isinstance(startup_pack.get("concept"), dict) else {}
+    seen: Set[str] = set()
+    out: List[Dict[str, Any]] = []
+    for row in list(side.get("persistent") or []) + list(side.get("rows") or []):
+        if not isinstance(row, dict):
+            continue
+        bcode = str(row.get("board_code") or "").strip()
+        if not bcode or bcode in seen:
+            continue
+        start_n = int(row.get("startup_days") or 0)
+        watch_n = int(row.get("watch_days") or 0)
+        if not row.get("persistent") and start_n + watch_n < 2:
+            continue
+        seen.add(bcode)
+        out.append(dict(row))
+    return out
+
+
 def build_period_picks(db: Session, rows: Sequence[Dict[str, Any]], summary: Dict[str, Any]) -> Dict[str, Any]:
     kind = summary.get("period_type") or "week"
     persistent = summary.get("persistent_mainlines") or []
-    if not rows or not persistent:
+    startup_boards = _period_startup_concept_boards(summary)
+    if not rows or (not persistent and not startup_boards):
         return assemble_period_picks(
             kind=kind,
             constituents={},
@@ -925,26 +1345,49 @@ def build_period_picks(db: Session, rows: Sequence[Dict[str, Any]], summary: Dic
             gates_total=int((summary.get("end_gates") or {}).get("total") or 0),
             tape_label=(summary.get("end_tape") or {}).get("label"),
             tape_volume=(summary.get("end_tape") or {}).get("volume"),
-            has_main=bool(persistent),
+            has_main=bool(persistent or startup_boards),
             sideline_rows=[],
             faded=[],
             last_avoid=[],
         )
-    hit_by_code = {str(b.get("board_code")): int(b.get("hit_days") or 0) for b in persistent}
+    persistent_codes = {str(b.get("board_code") or "").strip() for b in persistent if b.get("board_code")}
+    hit_by_code = {
+        str(b.get("board_code")): int(b.get("hit_days") or 0)
+        for b in persistent
+        if b.get("board_code")
+    }
+    for row in startup_boards:
+        bcode = str(row.get("board_code") or "").strip()
+        if not bcode or bcode in hit_by_code:
+            continue
+        hit_by_code[bcode] = max(int(row.get("startup_days") or 0) + int(row.get("watch_days") or 0), 1)
+
     members = _concept_members(db, list(hit_by_code))
-    ordered_boards = sorted(persistent, key=lambda b: -int(b.get("hit_days") or 0))
+    ordered_boards = sorted(
+        list(persistent) + [b for b in startup_boards if str(b.get("board_code") or "") not in persistent_codes],
+        key=lambda b: -int(b.get("hit_days") or b.get("startup_days") or 0),
+    )
     constituents: Dict[str, Dict[str, Any]] = {}
     for board in ordered_boards:
-        bcode = str(board.get("board_code") or "")
+        bcode = str(board.get("board_code") or "").strip()
+        is_startup_board = bcode not in persistent_codes
         for stock in members.get(bcode) or set():
             slot = constituents.setdefault(
                 stock,
-                {"name": stock, "industry": "", "overlap_days": 0, "concept": ""},
+                {
+                    "name": stock,
+                    "industry": "",
+                    "overlap_days": 0,
+                    "concept": "",
+                    "startup_concept": False,
+                },
             )
             hits = hit_by_code.get(bcode, 0)
             if hits >= int(slot.get("overlap_days") or 0):
                 slot["overlap_days"] = hits
                 slot["concept"] = board.get("board_name") or bcode
+            if is_startup_board:
+                slot["startup_concept"] = True
     industries = _load_industries(db, list(constituents))
     for code, meta in constituents.items():
         meta["industry"] = industries.get(code) or ""
@@ -981,6 +1424,18 @@ def build_period_picks(db: Session, rows: Sequence[Dict[str, Any]], summary: Dic
         faded=_faded_names(rows, stats),
         last_avoid=_last_avoid(last),
     )
+    focus_names = []
+    for b in list(persistent)[:4]:
+        if b.get("board_name"):
+            focus_names.append(str(b.get("board_name")))
+    for b in startup_boards[:3]:
+        name = str(b.get("board_name") or "")
+        if name and name not in focus_names:
+            focus_names.append(name)
+    if focus_names and isinstance(picks, dict):
+        prefix = "概念焦点：" + "、".join(focus_names) + "（含持续主线与启动改善）。"
+        picks["note"] = prefix + (picks.get("note") or "")
+        picks["concept_focus"] = focus_names
     if picks.get("mode") == "plan":
         side_codes = []
         # 先用末日涨幅挑候选，区间涨跌再补

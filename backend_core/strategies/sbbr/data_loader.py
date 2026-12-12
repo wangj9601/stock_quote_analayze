@@ -137,7 +137,17 @@ class SBBRDataLoader:
                     info["total_shares"] = rec["total_shares"]
                 if rec.get("free_float_shares"):
                     info["free_float_shares"] = rec["free_float_shares"]
+                if rec.get("total_mv_yi") is not None:
+                    info["total_mv_yi"] = rec["total_mv_yi"]
+                if rec.get("circ_mv_yi") is not None:
+                    info["circ_mv_yi"] = rec["circ_mv_yi"]
+                if rec.get("quote_date"):
+                    info["mv_trade_date"] = rec["quote_date"]
                 info["shares_source"] = "realtime_mv"
+            from .size_filter import finalize_share_info
+
+            for info in out.values():
+                finalize_share_info(info, as_of_date)
             return out
         finally:
             if own:
@@ -148,18 +158,16 @@ class SBBRDataLoader:
         codes: Optional[List[str]] = None,
         as_of_date: Optional[str] = None,
     ) -> Dict[str, Dict[str, Any]]:
-        """从 stock_realtime_quote 用权威市值反推股本（股）。
+        """从 stock_realtime_quote 取信号日及之前最近一行的市值，并反推股本。
 
-        total_shares = 总市值 / 现价；free_float_shares = 流通市值 / 现价。
-        取每只 <= as_of_date 且市值/现价有效的最新一行。
+        total_mv_yi 直接来自该行总市值（元→亿元），不再用今天的股本乘历史收盘价。
+        total_shares = 该行总市值 / 该行现价。
         """
         db = self._session()
         own = self._db is None
         try:
             params: Dict[str, Any] = {}
             filters = [
-                "current_price IS NOT NULL",
-                "current_price > 0",
                 "(total_market_value IS NOT NULL OR circulating_market_value IS NOT NULL)",
             ]
             if codes:
@@ -172,22 +180,30 @@ class SBBRDataLoader:
             sql = text(
                 f"""
                 SELECT DISTINCT ON (code)
-                    code, current_price, total_market_value, circulating_market_value
+                    code, trade_date, current_price, total_market_value, circulating_market_value
                 FROM stock_realtime_quote
                 WHERE {where}
                 ORDER BY code, trade_date DESC
                 """
             )
+            from .size_filter import market_value_yi
+
             out: Dict[str, Dict[str, Any]] = {}
             for r in db.execute(sql, params).fetchall():
-                price = float(r[1]) if r[1] is not None else None
-                if not price or price <= 0:
+                price = float(r[2]) if r[2] is not None else None
+                tmv = float(r[3]) if r[3] is not None else None
+                cmv = float(r[4]) if r[4] is not None else None
+                total_yi = market_value_yi(tmv)
+                circ_yi = market_value_yi(cmv)
+                if total_yi is None and circ_yi is None:
                     continue
-                tmv = float(r[2]) if r[2] is not None else None
-                cmv = float(r[3]) if r[3] is not None else None
+                px = price if price and price > 0 else None
                 out[_norm_code(r[0])] = {
-                    "total_shares": (tmv / price) if tmv and tmv > 0 else None,
-                    "free_float_shares": (cmv / price) if cmv and cmv > 0 else None,
+                    "quote_date": str(r[1])[:10] if r[1] is not None else None,
+                    "total_mv_yi": total_yi,
+                    "circ_mv_yi": circ_yi,
+                    "total_shares": (tmv / px) if px and tmv and tmv > 0 else None,
+                    "free_float_shares": (cmv / px) if px and cmv and cmv > 0 else None,
                 }
             return out
         except Exception as e:
@@ -239,7 +255,7 @@ class SBBRDataLoader:
         trade_date: Optional[str] = None,
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """全市场做小粗筛：总市值或流通股本任一达标（见 size_filter.evaluate_size）。"""
+        """全市场做小粗筛：用信号日及之前的总市值（亿元），不用当前股本。"""
         from .size_filter import evaluate_size
 
         shares = self.load_share_map(as_of_date=trade_date)
@@ -253,10 +269,12 @@ class SBBRDataLoader:
                 free_float_shares=info.get("free_float_shares"),
                 close=close,
                 config=config,
+                total_mv_yi=info.get("total_mv_yi"),
+                circ_mv_yi=info.get("circ_mv_yi"),
             )
             if size.get("size_ok"):
                 out.append({**info, **size, "close": close})
-        out.sort(key=lambda x: (x.get("total_mv") or 0))
+        out.sort(key=lambda x: -(x.get("total_mv") or 0))
         if limit:
             out = out[: int(limit)]
         return out

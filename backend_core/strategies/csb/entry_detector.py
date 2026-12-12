@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from .channel import hh_n
 from .config import CSB_BREAKOUT, CSB_LPS, CSB_PROBE
 from .indicators import _f, avg_turnover, avg_volume, bar_body_pct, upper_shadow_ratio
 from .setup_detector import bar_is_spring, detect_setup, _mean_volume, _spring_params
@@ -121,12 +122,12 @@ def detect_breakout(
     setup: Dict[str, Any],
     config: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """买点2：换手放大的实体阳线，收盘突破通道上轨。"""
+    """买点2：收盘突破不含当日的 20 日高点。量能、实体、上影至少两项成立，放量长上影仍否决。"""
     ecfg = (config or {}).get("entry") or {}
     expand_mult = float(ecfg.get("vol_expand_mult", 2.0))
     break_pct = float(ecfg.get("break_pct", 0.02))
-    body_min = float(ecfg.get("body_min_pct", 0.03))
-    shadow_max = float(ecfg.get("upper_shadow_max_ratio", 0.20))
+    body_min = float(ecfg.get("body_min_pct", 0.015))
+    shadow_max = float(ecfg.get("upper_shadow_max_ratio", 0.30))
 
     if not setup.get("setup_ok"):
         return {"entry_signal": False, "signal_type": None, "reason": "no_setup"}
@@ -144,7 +145,11 @@ def detect_breakout(
 
     body_pct = bar_body_pct(last)
     shadow_ratio = upper_shadow_ratio(last)
-    break_line = upper * (1.0 + break_pct)
+    hh = _f(channel.get("hh20"))
+    if hh is None or hh <= 0:
+        hh = hh_n(bars, 20, exclude_last=True)
+    break_ref = hh if hh is not None and hh > 0 else upper
+    break_line = break_ref * (1.0 + break_pct)
 
     expand_ok = to_mult is not None and to_mult >= expand_mult
     body_ok = body_pct is not None and body_pct >= body_min and close > (_f(last.get("open")) or 0)
@@ -152,8 +157,8 @@ def detect_breakout(
     price_ok = close >= break_line
     # 高换手但实体不足或长上影：派发陷阱，否决买点二。
     distribution_trap = bool(expand_ok and ((not body_ok) or (not shadow_ok)))
-
-    entry = bool(expand_ok and body_ok and shadow_ok and price_ok)
+    core_ok = sum(1 for ok in (expand_ok, body_ok, shadow_ok) if ok) >= 2
+    entry = bool(price_ok and core_ok and not distribution_trap)
     return {
         "entry_signal": entry,
         "signal_type": CSB_BREAKOUT if entry else None,
@@ -166,7 +171,7 @@ def detect_breakout(
         "upper_shadow_ratio": shadow_ratio,
         "shadow_ok": shadow_ok,
         "break_line": break_line,
-        "resistance": upper,
+        "resistance": break_ref,
         "distribution_trap": distribution_trap,
         "entry_low": _f(last.get("low")),
         "breakout_price": close,

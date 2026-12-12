@@ -60,8 +60,8 @@ def get_default_csb_config() -> Dict[str, Any]:
             "vol_ratio_probe_max": 0.8,
             "vol_expand_mult": 2.0,
             "break_pct": 0.02,
-            "body_min_pct": 0.03,
-            "upper_shadow_max_ratio": 0.20,
+            "body_min_pct": 0.015,
+            "upper_shadow_max_ratio": 0.30,
             "lps_window": 3,
             "lps_vol_ratio_max": 0.80,
         },
@@ -78,7 +78,8 @@ def get_default_csb_config() -> Dict[str, Any]:
             # PROBE 基准止损：对齐结构出场 v3（缓冲 2%、连续 3 日）
             "probe_stop_buffer_pct": 0.02,
             "probe_stop_confirm_days": 3,
-            "trail_arm_gain": 0.03,
+            "trail_arm_gain": 0.055,
+            "max_loss_pct": 0.06,
             "swing_window": 2,
             # 利润保护：前高浮盈达阈值后抬升跟踪地板、改用快线，并可按相对前高回撤离场
             "profit_lock_gain": 0.10,
@@ -109,10 +110,15 @@ def get_default_csb_config() -> Dict[str, Any]:
             "min_entry_pos_in_channel": None,
             "probe_min_score": None,
             "max_signals_per_day": 0,
+            "max_signals_per_board": 8,
+            "probe_target_pct": 0.06,
+            "require_index_above_ma20": True,
             "allowed_signal_types": None,
         },
         "premium": {
             "squeeze_days_min": 30,
+            "squeeze_band_lo": 16,
+            "squeeze_band_hi": 25,
             "squeeze_bonus": 8.0,
             "spring_bonus": 6.0,
             "min_touches": 3,
@@ -306,6 +312,26 @@ class CSBConfigManager:
         defense.setdefault("profit_lock_gain", 0.10)
         defense.setdefault("profit_lock_floor_pct", 0.05)
         defense.setdefault("profit_lock_giveback_pct", 0.08)
+        defense.setdefault("max_loss_pct", 0.06)
+        try:
+            if abs(float(defense.get("trail_arm_gain", 0.055)) - 0.03) < 1e-9:
+                defense["trail_arm_gain"] = 0.055
+        except (TypeError, ValueError):
+            defense["trail_arm_gain"] = 0.055
+        entry = cfg.setdefault("entry", {})
+        try:
+            if abs(float(entry.get("body_min_pct", 0.015)) - 0.03) < 1e-9:
+                entry["body_min_pct"] = 0.015
+        except (TypeError, ValueError):
+            entry["body_min_pct"] = 0.015
+        try:
+            if abs(float(entry.get("upper_shadow_max_ratio", 0.30)) - 0.20) < 1e-9:
+                entry["upper_shadow_max_ratio"] = 0.30
+        except (TypeError, ValueError):
+            entry["upper_shadow_max_ratio"] = 0.30
+        prem = cfg.setdefault("premium", {})
+        prem.setdefault("squeeze_band_lo", 16)
+        prem.setdefault("squeeze_band_hi", 25)
         # 旧工厂 min_score=60 → 80（基线）；其它自定义分数保留
         try:
             if abs(float(cfg.get("min_score", 80)) - 60.0) < 1e-9:
@@ -319,6 +345,9 @@ class CSBConfigManager:
         bt.setdefault("min_entry_pos_in_channel", None)
         bt.setdefault("probe_min_score", None)
         bt.setdefault("max_signals_per_day", 0)
+        bt.setdefault("max_signals_per_board", 8)
+        bt.setdefault("probe_target_pct", 0.06)
+        bt.setdefault("require_index_above_ma20", True)
         bt.setdefault("allowed_signal_types", None)
         return cfg
 

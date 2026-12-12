@@ -170,6 +170,8 @@ class SBBRStrategyEngine:
             free_float_shares=info.get("free_float_shares"),
             close=close,
             config=cfg,
+            total_mv_yi=info.get("total_mv_yi"),
+            circ_mv_yi=info.get("circ_mv_yi"),
         )
 
         mrets = market_returns
@@ -177,7 +179,13 @@ class SBBRStrategyEngine:
             mrets = self.loader.load_market_returns(end_date=asof or bars_win[-1]["date"])
 
         bottom = detect_bottom(bars_win, mrets, cfg)
-        entry = detect_entry(bars_win, mrets, bottom_matched=bool(bottom.get("matched")), config=cfg)
+        entry = detect_entry(
+            bars_win,
+            mrets,
+            bottom_matched=bool(bottom.get("matched")),
+            config=cfg,
+            bottom_mode=bottom.get("mode") or bottom.get("bottom_mode"),
+        )
 
         defense = None
         if entry.get("entry_signal") and entry.get("entry_low"):

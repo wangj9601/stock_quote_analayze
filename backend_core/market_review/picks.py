@@ -24,6 +24,9 @@ INDUSTRY_CAP = 6
 SIDELINE_CAP = 2
 TRACK_CAP_WARM = 10
 TRACK_CAP_COLD = 6
+CONCEPT_FOCUS_CAP = 8
+CONCEPT_SCORE_BONUS = 8
+STARTUP_CONCEPT_BONUS = 5
 
 
 def _norm_code(code: Any) -> str:
@@ -114,6 +117,85 @@ def _trigger_text(sup: Any, res: Any, *, chase: bool) -> str:
     return "，".join(bits) + "。"
 
 
+def _name_matches_focus(name: Any, focus_names: Sequence[str]) -> bool:
+    n = str(name or "").strip()
+    if not n:
+        return False
+    for raw in focus_names or []:
+        f = str(raw or "").strip()
+        if not f:
+            continue
+        if f in n or n in f:
+            return True
+    return False
+
+
+def collect_daily_concept_focus(
+    mainline_rows: Sequence[Dict[str, Any]],
+    startup_pack: Optional[Dict[str, Any]],
+    focus_industry_names: Sequence[str],
+    *,
+    max_boards: int = CONCEPT_FOCUS_CAP,
+) -> List[Dict[str, str]]:
+    """日复盘焦点概念：名称贴合行业主线的上榜概念 + 其它上榜概念 + 启动/观察概念。"""
+    out: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+
+    def _add(code: Any, name: Any, source: str) -> None:
+        c = str(code or "").strip()
+        if not c or c in seen or len(out) >= max_boards:
+            return
+        seen.add(c)
+        out.append(
+            {
+                "board_code": c,
+                "board_name": str(name or c).strip() or c,
+                "source": source,
+            }
+        )
+
+    matched: List[Dict[str, Any]] = []
+    others: List[Dict[str, Any]] = []
+    for row in mainline_rows or []:
+        if not isinstance(row, dict):
+            continue
+        if not row.get("today_hit"):
+            continue
+        code = row.get("board_code")
+        if not code:
+            continue
+        if _name_matches_focus(row.get("board_name"), focus_industry_names):
+            matched.append(row)
+        else:
+            others.append(row)
+    matched.sort(key=lambda r: -int(r.get("hit_count") or r.get("days") or 0))
+    others.sort(key=lambda r: -int(r.get("hit_count") or r.get("days") or 0))
+    for row in matched:
+        _add(row.get("board_code"), row.get("board_name"), "mainline_match")
+    for row in others:
+        _add(row.get("board_code"), row.get("board_name"), "mainline")
+
+    pack = startup_pack if isinstance(startup_pack, dict) else {}
+    startup_rows = list(pack.get("rows") or [])
+    startup_rows.sort(
+        key=lambda r: (
+            0 if str(r.get("stance") or "") == "启动" else 1 if str(r.get("stance") or "") == "观察" else 2,
+            -abs(float(r.get("net_inflow") or 0) if r.get("net_inflow") is not None else 0.0),
+        )
+    )
+    for row in startup_rows:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("board_kind") or row.get("board_type") or "").lower()
+        if kind and kind != "concept":
+            continue
+        stance = str(row.get("stance") or "").strip()
+        if stance not in ("启动", "观察"):
+            continue
+        _add(row.get("board_code"), row.get("board_name"), "startup")
+    return out
+
+
 def assemble_picks(
     *,
     constituents: Set[str],
@@ -132,8 +214,11 @@ def assemble_picks(
     concept_codes: Optional[Set[str]],
     brief_stance: Dict[str, str],
     industry_name: str = "",
+    concept_by_code: Optional[Dict[str, str]] = None,
+    startup_concept_codes: Optional[Set[str]] = None,
+    concept_focus_note: str = "",
 ) -> Dict[str, Any]:
-    """纯组栏。成分空则三栏皆空。"""
+    """纯组栏。成分空则三栏皆空。宇宙=行业主线成分 ∪ 焦点概念成分。"""
     empty = {
         "disclaimer": DISCLAIMER,
         "note": "主线成分不足",
@@ -143,12 +228,18 @@ def assemble_picks(
         "track": [],
         "sideline": [],
         "avoid": [],
+        "concept_focus": [],
     }
-    universe = {_norm_code(c) for c in constituents if _norm_code(c)}
-    if concept_codes:
-        narrowed = universe & {_norm_code(c) for c in concept_codes}
-        if narrowed:
-            universe = narrowed
+    industry_set = {_norm_code(c) for c in constituents if _norm_code(c)}
+    concept_set = {_norm_code(c) for c in (concept_codes or set()) if _norm_code(c)}
+    startup_set = {_norm_code(c) for c in (startup_concept_codes or set()) if _norm_code(c)}
+    concept_names = {
+        _norm_code(k): str(v or "").strip()
+        for k, v in (concept_by_code or {}).items()
+        if _norm_code(k)
+    }
+    # 并集：概念相关个股进入候选；不再用概念去裁掉行业成分
+    universe = set(industry_set) | set(concept_set)
     if not universe or not main or not main.get("board_name"):
         return empty
 
@@ -178,7 +269,8 @@ def assemble_picks(
             {
                 "code": code,
                 "name": (zt or {}).get("name") or quote.get("name") or code,
-                "industry": ind_name,
+                "industry": ind_name if code in industry_set else (concept_names.get(code) or ind_name),
+                "concept": concept_names.get(code) or "",
                 "stance": "炸板不追" if brk > 0 else "不追",
                 "board_count": (zt or {}).get("board_count"),
                 "seal_yi": seal_yi,
@@ -260,11 +352,21 @@ def assemble_picks(
         role = roles.get(code)
         best = _f(info.get("best_score"))
         score = len(strategies) * 10.0 + role_bonus(role) + (min(best, 100.0) * 0.3 if best is not None else 0.0)
+        in_concept = code in concept_set
+        in_startup = code in startup_set
+        if in_concept:
+            score += CONCEPT_SCORE_BONUS
+        if in_startup:
+            score += STARTUP_CONCEPT_BONUS
+        concept_name = concept_names.get(code) or ""
         ranked.append(
             {
                 "code": code,
                 "name": info.get("name") or quote.get("name") or code,
-                "industry": ind_name,
+                "industry": ind_name if code in industry_set else (concept_name or ind_name),
+                "concept": concept_name,
+                "concept_hit": in_concept,
+                "startup_concept": in_startup,
                 "stance": "可跟踪",
                 "strategies": strategies,
                 "role": role or "",
@@ -306,21 +408,24 @@ def assemble_picks(
                 "code": code,
                 "name": rep.get("name") or code,
                 "industry": rep.get("industry") or "",
+                "concept": concept_names.get(code) or "",
                 "stance": "只观察",
                 "change_percent": _f(rep.get("change_percent")),
                 "brief_stance": brief_stance.get(code) or "",
             }
         )
 
+    note = concept_focus_note or ""
     return {
         "disclaimer": DISCLAIMER,
-        "note": "",
+        "note": note,
         "mode": "plan",
         "track_cap": cap,
         "no_chase": no_chase,
         "track": track,
         "sideline": sideline,
         "avoid": [],
+        "concept_focus": [],
     }
 
 
@@ -358,6 +463,41 @@ def _load_concept_members(db: Session, board_codes: Sequence[str]) -> Set[str]:
         {"codes": clean},
     )
     return {_norm_code(r[0]) for r in rows if r and r[0]}
+
+
+def _load_concept_member_map(
+    db: Session,
+    focus: Sequence[Dict[str, Any]],
+) -> Dict[str, str]:
+    """股票代码 → 焦点概念名（靠前的焦点优先）。"""
+    ordered_codes = [str(x.get("board_code") or "").strip() for x in focus if x.get("board_code")]
+    name_by_board = {
+        str(x.get("board_code") or "").strip(): str(x.get("board_name") or x.get("board_code") or "").strip()
+        for x in focus
+        if x.get("board_code")
+    }
+    clean = [c for c in ordered_codes if c]
+    if not clean:
+        return {}
+    rows = _query_codes(
+        db,
+        """
+        SELECT board_code, stock_code FROM concept_board_constituents
+        WHERE board_code = ANY(:codes)
+        """,
+        {"codes": clean},
+    )
+    rank = {c: i for i, c in enumerate(clean)}
+    best: Dict[str, tuple] = {}
+    for board, stock in rows:
+        b = str(board or "").strip()
+        code = _norm_code(stock)
+        if not code or b not in rank:
+            continue
+        prev = best.get(code)
+        if prev is None or rank[b] < prev[0]:
+            best[code] = (rank[b], name_by_board.get(b) or b)
+    return {code: name for code, (_r, name) in best.items()}
 
 
 def _load_quotes(db: Session, trade_date: str, codes: Iterable[str]) -> Dict[str, Dict[str, Any]]:
@@ -705,9 +845,18 @@ def build_review_picks(
     gates: Dict[str, Any],
     concept_board_codes: Sequence[str],
     prev_date: Optional[str],
+    concept_focus: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     main = (sector or {}).get("main") or {}
     board_code = str(main.get("board_code") or "").strip()
+    focus = [dict(x) for x in (concept_focus or []) if isinstance(x, dict) and x.get("board_code")]
+    if not focus and concept_board_codes:
+        focus = [
+            {"board_code": str(c).strip(), "board_name": str(c).strip(), "source": "mainline"}
+            for c in concept_board_codes
+            if str(c or "").strip()
+        ]
+    focus_codes = [str(x.get("board_code") or "").strip() for x in focus if x.get("board_code")]
     if not board_code or not main.get("board_name"):
         return assemble_picks(
             constituents=set(),
@@ -745,8 +894,18 @@ def build_review_picks(
             concept_codes=None,
             brief_stance={},
         )
-    concept_members = _load_concept_members(db, concept_board_codes) if concept_board_codes else set()
-    quotes = _load_quotes(db, trade_date, constituents)
+    concept_by_code = _load_concept_member_map(db, focus) if focus else {}
+    concept_members = set(concept_by_code.keys()) or (
+        _load_concept_members(db, focus_codes) if focus_codes else set()
+    )
+    startup_codes = {
+        str(x.get("board_code") or "").strip()
+        for x in focus
+        if str(x.get("source") or "") == "startup" and x.get("board_code")
+    }
+    startup_members = _load_concept_members(db, list(startup_codes)) if startup_codes else set()
+    quote_codes = set(constituents) | set(concept_members)
+    quotes = _load_quotes(db, trade_date, quote_codes)
     zt_rows = _load_zt(db, trade_date)
     prev_zt = {r["code"] for r in _load_zt(db, prev_date)} if prev_date else set()
     try:
@@ -756,7 +915,7 @@ def build_review_picks(
             db,
             trade_date[:10],
             sector=sector,
-            concept_board_codes=concept_board_codes,
+            concept_board_codes=focus_codes or list(concept_board_codes or []),
             season=season,
             gates=gates,
             persist=True,
@@ -775,6 +934,10 @@ def build_review_picks(
         logger.exception("策略买点汇总失败")
         db.rollback()
         grouped = {}
+    focus_names = [str(x.get("board_name") or x.get("board_code") or "") for x in focus[:6]]
+    focus_note = ""
+    if focus_names:
+        focus_note = "概念焦点：" + "、".join(focus_names) + "。候选=行业主线成分∪概念成分，概念命中加权。"
     picks = assemble_picks(
         constituents=constituents,
         quotes=quotes,
@@ -792,7 +955,11 @@ def build_review_picks(
         concept_codes=concept_members or None,
         brief_stance=_brief_map(db, trade_date),
         industry_name=str(main.get("board_name") or ""),
+        concept_by_code=concept_by_code,
+        startup_concept_codes=startup_members or None,
+        concept_focus_note=focus_note,
     )
+    picks["concept_focus"] = focus
     if picks.get("mode") == "retreat":
         return picks
     picks = enrich_picks(db, trade_date, picks)

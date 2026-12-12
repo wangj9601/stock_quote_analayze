@@ -29,6 +29,7 @@ def detect_entry(
     *,
     bottom_matched: bool,
     config: Dict[str, Any],
+    bottom_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     入场：筑底成立 + 大盘近期调整 + 底部缩量后收盘上穿 MA20 且微放量。
@@ -84,7 +85,12 @@ def detect_entry(
         market_ok = market_cum_ret <= drop
 
     require_mkt = bool(ecfg.get("require_market_sync_down", False))
-    entry = bool(cross_up and shrink_ok and expand_ok and (market_ok if require_mkt else True))
+    # 黄金坑必须看到指数同步下跌；横盘收集不强制。
+    panic = str(bottom_mode or "") == "panic_accumulation"
+    need_mkt = require_mkt or panic
+    if panic and not recent_m:
+        market_ok = False
+    entry = bool(cross_up and shrink_ok and expand_ok and (market_ok if need_mkt else True))
     return {
         "entry_signal": entry,
         "reason": "ok" if entry else "rules_not_met",

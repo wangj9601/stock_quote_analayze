@@ -1274,6 +1274,34 @@ if smc_events_admin_router is not None:
 else:
     print("SMC 结构事件 admin 路由未注册")
 
+try:
+    from backend_api.admin.smc_liquidity_admin_routes import router as smc_liquidity_admin_router
+    print("smc_liquidity_admin_router 导入成功")
+except Exception as e:
+    print(f"smc_liquidity_admin_router 导入失败: {e}")
+    smc_liquidity_admin_router = None
+
+if smc_liquidity_admin_router is not None:
+    app.include_router(smc_liquidity_admin_router)
+    print("SMC 扫荡池 admin 路由注册成功 (/api/admin/smc-liquidity)")
+else:
+    print("SMC 扫荡池 admin 路由未注册")
+
+try:
+    from backend_api.admin.smc_thirdparty_admin_routes import (
+        router as smc_thirdparty_admin_router,
+    )
+    print("smc_thirdparty_admin_router 导入成功")
+except Exception as e:
+    print(f"smc_thirdparty_admin_router 导入失败: {e}")
+    smc_thirdparty_admin_router = None
+
+if smc_thirdparty_admin_router is not None:
+    app.include_router(smc_thirdparty_admin_router)
+    print("SMC 第三方组件 admin 路由注册成功 (/api/admin/smc-thirdparty)")
+else:
+    print("SMC 第三方组件 admin 路由未注册")
+
 # 环境数据同步（生产网关 + 管理端包装）
 try:
     from backend_api.env_sync.gateway_routes import router as env_sync_gateway_router

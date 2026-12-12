@@ -35,6 +35,10 @@ from backend_core.analysis.smc_engine import (
     parse_ohlc_bars,
     trend_to_structure_bias,
 )
+from backend_core.analysis.smc_events.liquidity_storage import (
+    delete_stale_liquidity_sweeps,
+    upsert_liquidity_sweeps,
+)
 from backend_core.analysis.smc_events.storage import (
     delete_stale_smc_events,
     upsert_smc_events,
@@ -514,19 +518,20 @@ def apply_local_qfq_point_in_time(
         return list(bars), "none"
 
 
-def _stage1_has_today_event(
+def _stage1_scan(
     bars: Sequence[Dict[str, Any]],
     target_date_s: str,
     *,
     max_bars: int = DEFAULT_LOOKBACK_BARS,
-) -> bool:
-    """Stage 1 快速事件判定：仅检查 target_date 当日是否触发 SMC 结构事件。"""
+) -> Dict[str, Any]:
+    """轻量扫描：当日有没有结构事件，以及当日那根 K 是不是扫单。样本不足时两项都为空。"""
+    empty: Dict[str, Any] = {"structure_today": False, "sweep": None}
     lookback = max(40, int(max_bars or DEFAULT_LOOKBACK_BARS))
     parsed = _parse_bars(bars)
     if len(parsed) > lookback:
         parsed = parsed[-lookback:]
     if len(parsed) < MIN_REQUIRED_BARS:
-        return False
+        return empty
 
     atr = wilder_atr(parsed)
     last_close = float(parsed[-1][3])
@@ -535,7 +540,7 @@ def _stage1_has_today_event(
     pivots = _augment_with_window_extremes(parsed, pivots)
     zz = zigzag_from_fractals(pivots, depth=depth)
     if len(zz) < 2:
-        return False
+        return empty
 
     labeled = _label_hhhl(zz)
     ohlc = parse_ohlc_bars(bars)
@@ -544,7 +549,7 @@ def _stage1_has_today_event(
         for i, row in enumerate(ohlc):
             row["index"] = i
     if len(ohlc) < 3:
-        return False
+        return empty
 
     events = detect_structure_events(
         ohlc, labeled, confirm_right=DEFAULT_FRACTAL, atr=atr
@@ -555,9 +560,74 @@ def _stage1_has_today_event(
         bias = trend_to_structure_bias(trend)
         last_event = _snapshot_last_event(ohlc[-1], labeled, bias, atr=atr)
 
-    if not last_event:
-        return False
-    return str(last_event.get("bar_date") or "")[:10] == target_date_s
+    structure_today = bool(
+        last_event and str(last_event.get("bar_date") or "")[:10] == target_date_s
+    )
+    from backend_core.analysis.smc_price_action import sweep_on_date
+
+    sweep = sweep_on_date(
+        ohlc, labeled, target_date_s, confirm_right=DEFAULT_FRACTAL, atr=atr
+    )
+    return {"structure_today": structure_today, "sweep": sweep}
+
+
+def _stage1_has_today_event(
+    bars: Sequence[Dict[str, Any]],
+    target_date_s: str,
+    *,
+    max_bars: int = DEFAULT_LOOKBACK_BARS,
+) -> bool:
+    """Stage 1 快速事件判定：仅检查 target_date 当日是否触发 SMC 结构事件。"""
+    return bool(_stage1_scan(bars, target_date_s, max_bars=max_bars)["structure_today"])
+
+
+def _build_sweep_record(
+    *,
+    code: str,
+    name: str,
+    market_type: str,
+    period: str,
+    target_date_s: str,
+    price_adjust: str,
+    sweep: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if not sweep or str(sweep.get("bar_date") or "")[:10] != target_date_s:
+        return None
+    try:
+        pen_pct = round(float(sweep.get("penetration") or 0) * 100.0, 4)
+    except (TypeError, ValueError):
+        pen_pct = None
+    direction = str(sweep.get("direction") or "")
+    return {
+        "code": code,
+        "name": name,
+        "market_type": market_type,
+        "period": period,
+        "trade_date": target_date_s,
+        "direction": direction,
+        "direction_label": "看涨扫单" if direction == "bullish" else "看跌扫单",
+        "pool_side": sweep.get("pool_side"),
+        "pool_kind": sweep.get("pool_kind"),
+        "pool_price": sweep.get("pool_price"),
+        "pool_date": str(sweep.get("pool_date") or "")[:10] or None,
+        "wick": sweep.get("wick"),
+        "close": sweep.get("close"),
+        "penetration_pct": pen_pct,
+        "price_adjust": price_adjust,
+        "detail": {
+            "sweep": {
+                "direction": direction,
+                "bar_date": sweep.get("bar_date"),
+                "wick": sweep.get("wick"),
+                "close": sweep.get("close"),
+                "pool_side": sweep.get("pool_side"),
+                "pool_kind": sweep.get("pool_kind"),
+                "pool_price": sweep.get("pool_price"),
+                "pool_date": sweep.get("pool_date"),
+                "penetration_pct": pen_pct,
+            }
+        },
+    }
 
 
 def _build_event_record(
@@ -593,6 +663,7 @@ def _build_event_record(
         "trend_meta": ms.get("trend_meta") or {},
         "params": smc.get("params") or {},
         "structure_bias_note": smc.get("structure_bias_note"),
+        "price_action": smc.get("price_action"),
     }
 
     return {
@@ -629,7 +700,7 @@ def _build_event_record(
     }
 
 
-def evaluate_single_stock_smc_event(
+def evaluate_stock_for_smc_date(
     code: str,
     name: str,
     bars_window: Sequence[Dict[str, Any]],
@@ -638,8 +709,8 @@ def evaluate_single_stock_smc_event(
     *,
     market_type: str = "CN",
     period: str = "daily",
-) -> Tuple[Optional[Dict[str, Any]], str]:
-    """评估单只股票在 target_date 是否触发 SMC 结构事件。
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], str]:
+    """评估单只股票在 target_date 是否触发 SMC 结构事件，并单独收集当日扫单。
 
     ``period=daily``：``bars_window`` 为日线，末根须等于 ``target_date_s``。
     ``period=weekly``：``bars_window`` 仍为日线；内部聚合成周五标签周线，
@@ -647,11 +718,12 @@ def evaluate_single_stock_smc_event(
     ``period=monthly``：日线聚合成月末交易日标签月线，
     ``target_date_s`` 为已收盘月末交易日。
 
-    返回 (record_or_None, status)，status ∈ {'hit', 'none', 'skip'}。
+    返回 (结构事件或 None, 扫单或 None, status)，status ∈ {'hit', 'none', 'skip'}。
+    hit 只表示当日有结构事件。扫单可以在没有结构事件时单独出现。
     """
     prd = _normalize_period(period)
     if not bars_window:
-        return None, "skip"
+        return None, None, "skip"
 
     mkt = str(market_type or "CN").strip().upper()
     lookback = _period_lookback_bars(prd)
@@ -660,10 +732,10 @@ def evaluate_single_stock_smc_event(
     if prd in ("weekly", "monthly"):
         # 日线需至少能聚出若干周/月；用日线根数下限近似
         if len(bars_window) < MIN_REQUIRED_BARS:
-            return None, "skip"
+            return None, None, "skip"
         last_daily = last_daily_date_on_or_before(bars_window, target_date_s)
         if not last_daily:
-            return None, "skip"
+            return None, None, "skip"
         asof_d = date.fromisoformat(last_daily)
         # 点时复权锚定到该周/月最后可见交易日
         if mkt in INDEX_BOARD_MARKET_TYPES:
@@ -685,15 +757,15 @@ def evaluate_single_stock_smc_event(
                 max_bars=lookback,
             )
         if len(agg_bars) < MIN_REQUIRED_BARS:
-            return None, "skip"
+            return None, None, "skip"
         if str(agg_bars[-1].get("date") or "")[:10] != target_date_s:
-            return None, "skip"
+            return None, None, "skip"
         eval_bars = agg_bars
     else:
         if len(bars_window) < MIN_REQUIRED_BARS:
-            return None, "skip"
+            return None, None, "skip"
         if str(bars_window[-1].get("date") or "")[:10] != target_date_s:
-            return None, "skip"
+            return None, None, "skip"
         asof_d = date.fromisoformat(target_date_s)
         window = (
             bars_window[-lookback:] if len(bars_window) > lookback else bars_window
@@ -706,11 +778,20 @@ def evaluate_single_stock_smc_event(
                 window, factors, asof_d
             )
 
-    # Stage 1：轻量快速筛选，未在目标 K 触发直接返回
-    if not _stage1_has_today_event(eval_bars, target_date_s, max_bars=lookback):
-        return None, "none"
+    scan = _stage1_scan(eval_bars, target_date_s, max_bars=lookback)
+    sweep_rec = _build_sweep_record(
+        code=code,
+        name=name,
+        market_type=mkt,
+        period=prd,
+        target_date_s=target_date_s,
+        price_adjust=price_adjust,
+        sweep=scan.get("sweep") if scan else None,
+    )
+    if not scan or not scan.get("structure_today"):
+        return None, sweep_rec, "none"
 
-    # Stage 2：仅对触发标的调用完整 analyze_market_structure（与分析页周/日口径一致）
+    # Stage 2：仅对触发结构事件的标的调用完整分析（与分析页周/日口径一致）
     ms = analyze_market_structure(
         eval_bars,
         max_bars=lookback,
@@ -730,8 +811,31 @@ def evaluate_single_stock_smc_event(
         ms=ms,
     )
     if rec is None:
-        return None, "none"
-    return rec, "hit"
+        return None, sweep_rec, "none"
+    return rec, sweep_rec, "hit"
+
+
+def evaluate_single_stock_smc_event(
+    code: str,
+    name: str,
+    bars_window: Sequence[Dict[str, Any]],
+    factors: Optional[Sequence[Tuple[date, float]]],
+    target_date_s: str,
+    *,
+    market_type: str = "CN",
+    period: str = "daily",
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """兼容旧调用：只返回结构事件。扫单由批算路径单独收集。"""
+    rec, _sweep, status = evaluate_stock_for_smc_date(
+        code,
+        name,
+        bars_window,
+        factors,
+        target_date_s,
+        market_type=market_type,
+        period=period,
+    )
+    return rec, status
 
 
 def _worker_eval_chunk(
@@ -741,13 +845,14 @@ def _worker_eval_chunk(
         str,
         str,
     ]
-) -> Tuple[List[Dict[str, Any]], int, int]:
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int, int]:
     chunk, target_date_s, market_type, period = payload
     hits: List[Dict[str, Any]] = []
+    sweeps: List[Dict[str, Any]] = []
     screened = 0
     skipped = 0
     for code, name, bars, factors in chunk:
-        rec, status = evaluate_single_stock_smc_event(
+        rec, sweep, status = evaluate_stock_for_smc_date(
             code,
             name,
             bars,
@@ -762,7 +867,9 @@ def _worker_eval_chunk(
             screened += 1
             if rec is not None:
                 hits.append(rec)
-    return hits, screened, skipped
+            if sweep is not None:
+                sweeps.append(sweep)
+    return hits, sweeps, screened, skipped
 
 
 def _run_tasks_for_date(
@@ -772,9 +879,9 @@ def _run_tasks_for_date(
     market_type: str,
     period: str,
     workers: int,
-) -> Tuple[List[Dict[str, Any]], int, int]:
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int, int]:
     if not tasks:
-        return [], 0, 0
+        return [], [], 0, 0
     # 默认按股票分批后，单批通常不到 800 只，留在当前进程即可。
     # 工作流节点本身已是 spawn 子进程并持有 Queue 线程，Linux 默认 fork 会卡死，
     # 因此真正开池时固定用 spawn。
@@ -788,14 +895,16 @@ def _run_tasks_for_date(
         for i in range(0, len(tasks), chunk_size)
     ]
     all_hits: List[Dict[str, Any]] = []
+    all_sweeps: List[Dict[str, Any]] = []
     screened = 0
     skipped = 0
     with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as pool:
-        for hits, sc, sk in pool.map(_worker_eval_chunk, chunks):
+        for hits, sweeps, sc, sk in pool.map(_worker_eval_chunk, chunks):
             all_hits.extend(hits)
+            all_sweeps.extend(sweeps)
             screened += sc
             skipped += sk
-    return all_hits, screened, skipped
+    return all_hits, all_sweeps, screened, skipped
 
 
 def _resolve_compute_target_date(
@@ -887,9 +996,11 @@ def compute_smc_events_for_date(
     w = max(1, int(workers)) if workers is not None else _default_workers()
     t_comp = time.perf_counter()
     hits: List[Dict[str, Any]] = []
+    sweep_hits: List[Dict[str, Any]] = []
     screened = 0
     skipped = 0
     saved = 0
+    sweep_saved = 0
     for batch_i, batch_codes in enumerate(batches, start=1):
         if not batch_codes:
             continue
@@ -948,16 +1059,18 @@ def compute_smc_events_for_date(
                         factors_map.get(code),
                     )
                 )
-        batch_hits, batch_screened, batch_skipped = _run_tasks_for_date(
+        batch_hits, batch_sweeps, batch_screened, batch_skipped = _run_tasks_for_date(
             tasks, target_date_s, market_type=mkt, period=prd, workers=w
         )
         screened += batch_screened
         skipped += batch_skipped
         if persist:
             saved += upsert_smc_events(db, batch_hits)
+            sweep_saved += upsert_liquidity_sweeps(db, batch_sweeps)
             db.commit()
         else:
             hits.extend(batch_hits)
+            sweep_hits.extend(batch_sweeps)
         logger.info(
             "SMC %s算批次 %s/%s date=%s mkt=%s codes=%s screened=%s hits=%s",
             _period_label_zh(prd),
@@ -971,9 +1084,11 @@ def compute_smc_events_for_date(
         )
         if persist:
             hits.extend({"code": h["code"], "price_adjust": h.get("price_adjust")} for h in batch_hits)
+            sweep_hits.extend({"code": s["code"]} for s in batch_sweeps)
 
     compute_sec = time.perf_counter() - t_comp
     deleted_stale = 0
+    sweep_deleted = 0
     if persist:
         deleted_stale = delete_stale_smc_events(
             db,
@@ -981,6 +1096,14 @@ def compute_smc_events_for_date(
             market_type=mkt,
             period=prd,
             keep_codes=[h["code"] for h in hits],
+            scope_codes=scope_list,
+        )
+        sweep_deleted = delete_stale_liquidity_sweeps(
+            db,
+            trade_date=target_date_s,
+            market_type=mkt,
+            period=prd,
+            keep_codes=[s["code"] for s in sweep_hits],
             scope_codes=scope_list,
         )
         db.commit()
@@ -1013,6 +1136,9 @@ def compute_smc_events_for_date(
         "hit_count": len(hits),
         "saved": saved,
         "deleted_stale": deleted_stale,
+        "sweep_hit_count": len(sweep_hits),
+        "sweep_saved": sweep_saved,
+        "sweep_deleted_stale": sweep_deleted,
         "qfq_hits": qfq_cnt,
         "none_hits": len(hits) - qfq_cnt,
         "compute_sec": round(compute_sec, 2),
@@ -1135,7 +1261,17 @@ def compute_smc_events_for_range(
     monthly_slice_n = max(MONTHLY_LOOKBACK_BARS * 31, 800)
 
     day_acc: Dict[str, Dict[str, Any]] = {
-        td: {"screened": 0, "skipped": 0, "hit_count": 0, "saved": 0, "keep": [], "elapsed": 0.0}
+        td: {
+            "screened": 0,
+            "skipped": 0,
+            "hit_count": 0,
+            "saved": 0,
+            "keep": [],
+            "sweep_hit_count": 0,
+            "sweep_saved": 0,
+            "sweep_keep": [],
+            "elapsed": 0.0,
+        }
         for td in target_dates
     }
 
@@ -1188,7 +1324,7 @@ def compute_smc_events_for_range(
                         factors_map.get(code),
                     )
                 )
-            hits, screened, skipped = _run_tasks_for_date(
+            hits, sweeps, screened, skipped = _run_tasks_for_date(
                 tasks, td, market_type=mkt, period=prd, workers=w
             )
             acc = day_acc[td]
@@ -1196,9 +1332,14 @@ def compute_smc_events_for_range(
             acc["skipped"] += skipped
             acc["hit_count"] += len(hits)
             acc["keep"].extend(h["code"] for h in hits)
+            acc["sweep_hit_count"] += len(sweeps)
+            acc["sweep_keep"].extend(s["code"] for s in sweeps)
             acc["elapsed"] += time.perf_counter() - t_day
-            if persist and hits:
-                acc["saved"] += upsert_smc_events(db, hits)
+            if persist and (hits or sweeps):
+                if hits:
+                    acc["saved"] += upsert_smc_events(db, hits)
+                if sweeps:
+                    acc["sweep_saved"] += upsert_liquidity_sweeps(db, sweeps)
                 db.commit()
         logger.info(
             "SMC 区间回填批次 %s/%s period=%s codes=%s",
@@ -1213,6 +1354,8 @@ def compute_smc_events_for_range(
     total_hits = 0
     total_screened = 0
     total_deleted = 0
+    total_sweep_hits = 0
+    total_sweep_saved = 0
     for td in target_dates:
         acc = day_acc[td]
         deleted_stale = 0
@@ -1225,12 +1368,22 @@ def compute_smc_events_for_range(
                 keep_codes=acc["keep"],
                 scope_codes=scope_list,
             )
+            delete_stale_liquidity_sweeps(
+                db,
+                trade_date=td,
+                market_type=mkt,
+                period=prd,
+                keep_codes=acc["sweep_keep"],
+                scope_codes=scope_list,
+            )
             db.commit()
         day_sec = round(float(acc["elapsed"]), 2)
         total_saved += int(acc["saved"])
         total_hits += int(acc["hit_count"])
         total_screened += int(acc["screened"])
         total_deleted += deleted_stale
+        total_sweep_hits += int(acc["sweep_hit_count"])
+        total_sweep_saved += int(acc["sweep_saved"])
         day_results.append(
             {
                 "ok": True,
@@ -1240,16 +1393,21 @@ def compute_smc_events_for_range(
                 "hit_count": acc["hit_count"],
                 "saved": acc["saved"],
                 "deleted_stale": deleted_stale,
+                "sweep_hit_count": acc["sweep_hit_count"],
+                "sweep_saved": acc["sweep_saved"],
                 "elapsed_sec": day_sec,
             }
         )
         logger.info(
-            "SMC 区间回填进度 date=%s period=%s screened=%s hits=%s saved=%s elapsed=%.2fs",
+            "SMC 区间回填进度 date=%s period=%s screened=%s hits=%s saved=%s "
+            "sweeps=%s sweep_saved=%s elapsed=%.2fs",
             td,
             prd,
             acc["screened"],
             acc["hit_count"],
             acc["saved"],
+            acc["sweep_hit_count"],
+            acc["sweep_saved"],
             day_sec,
         )
 
@@ -1266,6 +1424,8 @@ def compute_smc_events_for_range(
         "hit_count": total_hits,
         "saved": total_saved,
         "deleted_stale": total_deleted,
+        "sweep_hit_count": total_sweep_hits,
+        "sweep_saved": total_sweep_saved,
         "elapsed_sec": elapsed,
         "workers": w,
     }

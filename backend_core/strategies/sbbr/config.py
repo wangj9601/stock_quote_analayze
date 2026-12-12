@@ -17,10 +17,10 @@ def get_default_sbbr_config() -> Dict[str, Any]:
             # 总市值（亿元）
             "total_mv_min_yi": 20.0,
             "total_mv_max_yi": 300.0,
-            # 流通股本（亿股，不是流通市值亿元）；大于 min，无上限
+            # 流通股本仅在 match_mode=all 时作为附加条件
             "circ_shares_min_yi": 5.0,
             "circ_shares_max_yi": None,
-            # any=总市值或流通股本任一达标；all=两侧都要达标
+            # any=只看总市值；all=总市值与流通股本都要达标
             "match_mode": "any",
             "require_shares": True,
             "exclude_unknown_size": True,
@@ -79,7 +79,7 @@ def get_default_sbbr_config() -> Dict[str, Any]:
             "ma_period": 20,
         },
         "exit": {
-            "space_pcts": [0.50, 0.70, 1.00],
+            "space_pcts": [0.08, 0.15, 0.25],
             "high_consolidate_days": 15,
             "high_consolidate_range_pct": 0.15,
             "turnover_sum_days": 5,
@@ -118,7 +118,7 @@ def get_default_sbbr_config() -> Dict[str, Any]:
         },
         "backtest": {
             "horizon_days": 60,
-            "target_pct": 0.50,
+            "target_pct": 0.12,
             "commission_bps": 5.0,
             "slippage_bps": 5.0,
         },

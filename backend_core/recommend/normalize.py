@@ -45,8 +45,13 @@ def normalize_strategy_scores(
                         raw = f
                 except (TypeError, ValueError):
                     raw = None
+            # SBBR 没有质量分时不给中性 50，避免排进最佳策略。
             if raw is None and strat == "sbbr":
-                raw = miss
+                r["quality_raw"] = None
+                r["quality_norm"] = None
+                r["quality_excluded"] = True
+                mapped.append(r)
+                continue
             r["quality_raw"] = raw
             if raw is not None:
                 raws.append(raw)
@@ -55,6 +60,8 @@ def normalize_strategy_scores(
         uniq = list({round(x, 6): x for x in raws}.values()) if raws else []
         mm = _minmax(uniq)
         for r in mapped:
+            if r.get("quality_excluded"):
+                continue
             raw = r.get("quality_raw")
             if raw is None:
                 r["quality_norm"] = miss

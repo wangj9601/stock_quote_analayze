@@ -144,6 +144,21 @@ const routes = [
         component: () => import('@/views/SmcEventsView.vue')
       },
       {
+        path: 'smc-liquidity',
+        name: 'SmcLiquidity',
+        component: () => import('@/views/SmcLiquidityView.vue')
+      },
+      {
+        path: 'smc-events-thirdparty',
+        name: 'SmcEventsThirdparty',
+        component: () => import('@/views/SmcThirdpartyEventsView.vue')
+      },
+      {
+        path: 'smc-liquidity-thirdparty',
+        name: 'SmcLiquidityThirdparty',
+        component: () => import('@/views/SmcThirdpartyLiquidityView.vue')
+      },
+      {
         path: 'recommend-brief',
         name: 'RecommendBrief',
         component: () => import('@/views/RecommendBriefView.vue')

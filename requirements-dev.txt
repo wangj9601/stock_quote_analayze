@@ -32,4 +32,8 @@ memory-profiler>=0.60.0
 line-profiler>=3.5.0
 
 # 开发环境支持
-aiosqlite==0.20.0  # 开发时使用SQLite 
+aiosqlite==0.20.0  # 开发时使用SQLite
+
+# 可选：SMC 对照验算（不进生产；见 test/compare_smc_with_smartmoneyconcepts.py）
+# smartmoneyconcepts>=0.0.26
+# pandas  # 若环境尚未具备 

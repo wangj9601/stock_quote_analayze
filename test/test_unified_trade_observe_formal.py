@@ -141,6 +141,33 @@ def test_add_gann_trend_source(client):
     assert "CN:600562" in codes.json()
 
 
+def test_add_market_review_source(client):
+    r = client.post(
+        "/api/stock/trade-observe/add",
+        json={
+            "source": "market_review",
+            "code": "300021",
+            "market": "CN",
+            "name": "大禹节水",
+            "signal_date": "2026-12-11",
+            "snapshot": {"stance": "启动", "reason": "结构转折"},
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["source"] == "market_review"
+    assert body["code"] == "300021"
+
+    filtered = client.get("/api/stock/trade-observe/list?source=market_review")
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["source"] == "market_review"
+
+    codes = client.get("/api/stock/trade-observe/codes?source=market_review")
+    assert codes.status_code == 200
+    assert "CN:300021" in codes.json()
+
+
 def test_from_observe_and_duplicate_open(client):
     obs = client.post(
         "/api/stock/trade-observe/add",

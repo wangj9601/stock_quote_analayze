@@ -470,15 +470,41 @@ def build_sentiment(
     main = sec.get("main") or {}
     mname = main.get("board_name")
     yi = main.get("net_inflow_yi")
-    if mname:
+    fgi = env.get("fgi") if isinstance(env.get("fgi"), dict) else {}
+    crowding = sec.get("crowding") if isinstance(sec.get("crowding"), dict) else {}
+
+    if fgi.get("available") and fgi.get("score") is not None:
+        facts.append(f"恐惧贪婪指数 {fgi.get('score')}（{fgi.get('label') or '—'}）")
+    elif mname:
         flow = f"，净流入 {_fmt2(yi, 1)} 亿" if yi is not None else ""
         facts.append(f"当日主线 {mname}{flow}")
     else:
         facts.append("当日主线不明确")
 
+    # 保证第三条：主线或拥挤度
+    if len(facts) < 3:
+        if mname and not any("主线" in f for f in facts):
+            flow = f"，净流入 {_fmt2(yi, 1)} 亿" if yi is not None else ""
+            facts.append(f"当日主线 {mname}{flow}")
+        elif crowding.get("available"):
+            high_n = int(crowding.get("high_count") or 0)
+            top = (crowding.get("rows") or [{}])[0]
+            tname = top.get("board_name") or "—"
+            facts.append(f"高拥挤行业 {high_n} 个，靠前 {tname}")
+        elif mname:
+            flow = f"，净流入 {_fmt2(yi, 1)} 亿" if yi is not None else ""
+            facts.append(f"当日主线 {mname}{flow}")
+        else:
+            facts.append("当日主线不明确")
+
     watch: List[str] = []
     if mname:
-        watch.append(f"观察主线「{mname}」次日涨跌幅与净流入是否仍为正")
+        crowd_bit = ""
+        if main.get("high_crowding"):
+            crowd_bit = f"（拥挤度 {main.get('crowding')}，已高拥挤）"
+        elif main.get("crowding") is not None:
+            crowd_bit = f"（拥挤度 {main.get('crowding')}）"
+        watch.append(f"观察主线「{mname}」次日涨跌幅与净流入是否仍为正{crowd_bit}")
     else:
         watch.append("观察是否出现净流入为正的行业主线")
     ret = today.get("prev_cb_return")
@@ -486,11 +512,14 @@ def build_sentiment(
         watch.append(f"观察昨日高标溢价（今日昨连板收益 {_fmt2(ret)}%）")
     else:
         watch.append("观察昨日高标溢价")
-    gap = env.get("sh_gap_to_high20")
-    if gap is not None:
-        watch.append(f"上证距近20日高点还差约 {float(gap):.0f} 点")
+    if fgi.get("available") and fgi.get("score") is not None:
+        watch.append(f"观察恐惧贪婪是否离开「{fgi.get('label') or '—'}」区间（当前 {fgi.get('score')}）")
     else:
-        watch.append("上证距近20日高点：指数数据不足")
+        gap = env.get("sh_gap_to_high20")
+        if gap is not None:
+            watch.append(f"上证距近20日高点还差约 {float(gap):.0f} 点")
+        else:
+            watch.append("上证距近20日高点：指数数据不足")
     return {"facts": facts[:3], "watch": watch[:3]}
 
 

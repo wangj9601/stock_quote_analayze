@@ -88,6 +88,16 @@ async def list_smc_events(
     trend: Optional[str] = Query(None, description="uptrend|downtrend|transition|range|insufficient"),
     price_adjust: Optional[str] = Query(None, description="qfq | none"),
     exclude_st: bool = Query(False, description="排除名称含 ST / 退 的个股"),
+    trade_grade: bool = Query(
+        False,
+        description="仅交易级：默认 CHOCH+同向价区，排除 structure_shift_unconfirmed",
+    ),
+    min_abs_excess_pct: Optional[float] = Query(
+        None, description="交易级破位超幅下限（百分点，默认 0.8）"
+    ),
+    include_bos_continuation: bool = Query(
+        False, description="交易级是否纳入 BOS+同向OB（等级 C，默认关）"
+    ),
     market_type: str = Query("CN"),
     period: str = Query("daily"),
     sort_by: str = Query("trade_date", description="trade_date|excess_pct|excess_pct_raw|code|active_ob_count|open_fvg_count"),
@@ -109,6 +119,9 @@ async def list_smc_events(
         trend=trend,
         price_adjust=price_adjust,
         exclude_st=exclude_st,
+        trade_grade=trade_grade,
+        min_abs_excess_pct=min_abs_excess_pct,
+        include_bos_continuation=include_bos_continuation,
         market_type=market_type,
         period=period,
         sort_by=sort_by,
@@ -167,6 +180,9 @@ async def export_smc_events_csv(
     trend: Optional[str] = Query(None),
     price_adjust: Optional[str] = Query(None),
     exclude_st: bool = Query(False),
+    trade_grade: bool = Query(False, description="仅导出交易级事件"),
+    min_abs_excess_pct: Optional[float] = Query(None),
+    include_bos_continuation: bool = Query(False),
     market_type: str = Query("CN"),
     period: str = Query("daily"),
     db: Session = Depends(get_db),
@@ -184,6 +200,9 @@ async def export_smc_events_csv(
         trend=trend,
         price_adjust=price_adjust,
         exclude_st=exclude_st,
+        trade_grade=trade_grade,
+        min_abs_excess_pct=min_abs_excess_pct,
+        include_bos_continuation=include_bos_continuation,
         market_type=market_type,
         period=period,
         limit=10000,
@@ -192,32 +211,42 @@ async def export_smc_events_csv(
     buf = io.StringIO()
     buf.write("\ufeff")  # UTF-8 BOM for Excel
     writer = csv.writer(buf)
-    writer.writerow(
-        [
-            "交易日",
-            "代码",
-            "名称",
-            "市场",
-            "周期",
-            "事件类型",
-            "方向",
-            "事件Key",
-            "事件说明",
-            "结构偏向",
-            "日线趋势",
-            "破位关键价",
-            "摆动点日期",
-            "当日收盘",
-            "超幅%",
-            "ATR(14)",
-            "活跃OB数",
-            "最近活跃OB",
-            "未补FVG数",
-            "最近未补FVG",
-            "价格口径",
-            "SMC摘要",
-        ]
-    )
+    headers = [
+        "交易日",
+        "代码",
+        "名称",
+        "市场",
+        "周期",
+        "事件类型",
+        "方向",
+        "事件Key",
+        "事件说明",
+        "结构偏向",
+        "日线趋势",
+        "破位关键价",
+        "摆动点日期",
+        "当日收盘",
+        "超幅%",
+        "ATR(14)",
+        "活跃OB数",
+        "最近活跃OB",
+        "未补FVG数",
+        "最近未补FVG",
+        "价格口径",
+        "SMC摘要",
+    ]
+    if trade_grade:
+        headers.extend(
+            [
+                "交易等级",
+                "交易方向",
+                "价区类型",
+                "价区下沿",
+                "价区上沿",
+                "交易提示",
+            ]
+        )
+    writer.writerow(headers)
     for r in rows:
         ob_str = (
             f"{r.get('nearest_ob_direction') or ''} [{r.get('nearest_ob_low')}~{r.get('nearest_ob_high')}]"
@@ -229,34 +258,48 @@ async def export_smc_events_csv(
             if r.get("nearest_fvg_low") is not None
             else ""
         )
-        writer.writerow(
-            [
-                r.get("trade_date") or "",
-                r.get("code") or "",
-                r.get("name") or "",
-                r.get("market_type") or "",
-                r.get("period") or "",
-                (r.get("event_type") or "").upper(),
-                r.get("direction") or "",
-                r.get("event_key") or "",
-                r.get("event_key_label") or "",
-                r.get("structure_bias_label") or r.get("structure_bias") or "",
-                r.get("trend_label") or r.get("trend") or "",
-                r.get("level") if r.get("level") is not None else "",
-                r.get("level_date") or "",
-                r.get("close") if r.get("close") is not None else "",
-                r.get("excess_pct") if r.get("excess_pct") is not None else "",
-                r.get("atr") if r.get("atr") is not None else "",
-                r.get("active_ob_count") or 0,
-                ob_str,
-                r.get("open_fvg_count") or 0,
-                fvg_str,
-                r.get("price_adjust") or "",
-                r.get("smc_summary") or "",
-            ]
-        )
+        row_out = [
+            r.get("trade_date") or "",
+            r.get("code") or "",
+            r.get("name") or "",
+            r.get("market_type") or "",
+            r.get("period") or "",
+            (r.get("event_type") or "").upper(),
+            r.get("direction") or "",
+            r.get("event_key") or "",
+            r.get("event_key_label") or "",
+            r.get("structure_bias_label") or r.get("structure_bias") or "",
+            r.get("trend_label") or r.get("trend") or "",
+            r.get("level") if r.get("level") is not None else "",
+            r.get("level_date") or "",
+            r.get("close") if r.get("close") is not None else "",
+            r.get("excess_pct") if r.get("excess_pct") is not None else "",
+            r.get("atr") if r.get("atr") is not None else "",
+            r.get("active_ob_count") or 0,
+            ob_str,
+            r.get("open_fvg_count") or 0,
+            fvg_str,
+            r.get("price_adjust") or "",
+            r.get("smc_summary") or "",
+        ]
+        if trade_grade:
+            row_out.extend(
+                [
+                    r.get("trade_grade") or "",
+                    r.get("trade_side_label") or r.get("trade_side") or "",
+                    r.get("trade_zone_kind") or "",
+                    r.get("trade_zone_low") if r.get("trade_zone_low") is not None else "",
+                    r.get("trade_zone_high") if r.get("trade_zone_high") is not None else "",
+                    r.get("trade_hint") or "",
+                ]
+            )
+        writer.writerow(row_out)
 
-    filename = f"smc_events_{trade_date or start_date or 'latest'}.csv"
+    filename = (
+        f"smc_trade_grade_{trade_date or start_date or 'latest'}.csv"
+        if trade_grade
+        else f"smc_events_{trade_date or start_date or 'latest'}.csv"
+    )
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
@@ -397,7 +440,15 @@ def recompute_smc_events(
                     merged["ok"] = False
                     merged["error"] = failures[-1]
             else:
-                for k in ("screened", "hit_count", "saved", "deleted_stale"):
+                for k in (
+                    "screened",
+                    "hit_count",
+                    "saved",
+                    "deleted_stale",
+                    "sweep_hit_count",
+                    "sweep_saved",
+                    "sweep_deleted_stale",
+                ):
                     try:
                         merged[k] = int(merged.get(k) or 0) + int(one.get(k) or 0)
                     except (TypeError, ValueError):

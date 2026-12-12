@@ -390,7 +390,8 @@ NODE_DEFS: List[CollectionNodeDef] = [
         param_schema=_SMC_EVENTS_SCHEMA,
         description=(
             "全市场 A 股日线 SMC 结构事件（CHOCH/BOS/结构位移未确认）+ 触发股 OB/FVG 摘要入库"
-            " smc_structure_events；本地只读复权因子算前复权；支持指定单日或区间重跑"
+            " smc_structure_events；同一次扫描把当日扫单写入 smc_liquidity_sweeps；"
+            "本地只读复权因子算前复权；支持指定单日或区间重跑"
         ),
     ),
     _n(

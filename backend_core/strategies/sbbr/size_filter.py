@@ -1,4 +1,4 @@
-"""做小：总市值 / 流通股本过滤（默认任一满足即通过）。"""
+"""做小：总市值过滤。`match_mode=all` 时还要求流通股本达标。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,33 @@ def calc_mv_yi(shares: Optional[float], close: Optional[float]) -> Optional[floa
     if s <= 0 or c <= 0:
         return None
     return s * c / 1e8
+
+
+def market_value_yi(raw: Any) -> Optional[float]:
+    """行情表总市值换算成亿元。东财入库为元（通常远大于 100 万）；更小的正数视为已经是亿元。"""
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0:
+        return None
+    if v >= 1_000_000:
+        return v / 1e8
+    return v
+
+
+def finalize_share_info(info: Dict[str, Any], as_of_date: Optional[str]) -> Dict[str, Any]:
+    """指定历史日期时，没有该日及之前的市值就不用今天的股本。"""
+    if not as_of_date:
+        return info
+    if info.get("total_mv_yi") is None:
+        info["total_shares"] = None
+        info["free_float_shares"] = None
+        info["circ_mv_yi"] = None
+        info["shares_source"] = "missing_asof"
+    else:
+        info["shares_source"] = "realtime_asof"
+    return info
 
 
 def calc_shares_yi(shares: Optional[float]) -> Optional[float]:
@@ -49,17 +76,16 @@ def evaluate_size(
     free_float_shares: Optional[float],
     close: Optional[float],
     config: Dict[str, Any],
+    total_mv_yi: Optional[float] = None,
+    circ_mv_yi: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """做小过滤：默认总市值 OR 流通股本任一达标即通过。
+    """做小过滤：总市值必须落在区间内。
 
-    - 总市值：`total_mv`（亿元），默认 20~300
-    - 流通股本：`circ_shares_yi`（亿股），默认 **大于** 5（无上限）
-    - `match_mode`：`any`（默认，OR）/ `all`（AND）
-    - `circ_mv`（流通市值亿元）仅作展示，不参与默认过滤
+    流通股本不再单独放行大市值。`match_mode=all` 时还要求流通股本达到下限。
     """
     size_cfg = (config or {}).get("size") or {}
-    total_mv = calc_mv_yi(total_shares, close)
-    circ_mv = calc_mv_yi(free_float_shares, close)
+    total_mv = market_value_yi(total_mv_yi) if total_mv_yi is not None else calc_mv_yi(total_shares, close)
+    circ_mv = market_value_yi(circ_mv_yi) if circ_mv_yi is not None else calc_mv_yi(free_float_shares, close)
     circ_shares_yi = calc_shares_yi(free_float_shares)
 
     unknown = total_mv is None and circ_shares_yi is None
@@ -91,27 +117,16 @@ def evaluate_size(
     else:
         shares_ok = s_min < circ_shares_yi <= s_max
 
-    # 单侧缺数时只看有值侧；双侧都有时按 match_mode
+    # 总市值是做小的硬条件。all 模式再要求流通股本达标。
     if total_mv is None:
-        size_ok = shares_ok
-        reason = "circ_shares_only"
-    elif circ_shares_yi is None:
-        size_ok = total_ok
-        reason = "total_only"
+        size_ok = False
+        reason = "unknown_mv"
     elif match_mode == "all":
         size_ok = total_ok and shares_ok
         reason = "ok" if size_ok else "out_of_range"
     else:
-        size_ok = total_ok or shares_ok
-        if size_ok:
-            if total_ok and shares_ok:
-                reason = "ok"
-            elif total_ok:
-                reason = "total_ok"
-            else:
-                reason = "circ_shares_ok"
-        else:
-            reason = "out_of_range"
+        size_ok = total_ok
+        reason = "total_ok" if size_ok else "out_of_range"
 
     return {
         "size_ok": bool(size_ok),

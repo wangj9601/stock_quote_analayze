@@ -414,14 +414,42 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
                 idx_body,
                 ["22%", "16%", "14%", "18%", "30%"],
             )
+        fgi = env.get("fgi") if isinstance(env.get("fgi"), dict) else {}
+        if fgi.get("available") and fgi.get("score") is not None:
+            env_html += (
+                f"<h3>恐惧贪婪指数</h3>"
+                f"<p>读数 {_esc(fgi.get('score'))}（{_esc(fgi.get('label') or '—')}）。"
+                f"{_esc(fgi.get('disclaimer') or '')}</p>"
+            )
 
     sector = mainline.get("sector") or {}
     sector_html = ""
     if isinstance(sector, dict) and sector.get("main"):
         main = sector.get("main") or {}
+        crowd_bit = ""
+        if main.get("crowding") is not None:
+            crowd_bit = f"，拥挤度 {_esc(main.get('crowding'))}"
+            if main.get("high_crowding"):
+                crowd_bit += "（高）"
         sector_html = (
             f"<p>当日主线：{_esc(main.get('board_name'))}，"
-            f"净流入 {_esc(_yi_cell(main))} 亿</p>"
+            f"净流入 {_esc(_yi_cell(main))} 亿{crowd_bit}</p>"
+        )
+    crowding = sector.get("crowding") if isinstance(sector.get("crowding"), dict) else {}
+    if crowding.get("available") and (crowding.get("rows") or []):
+        crow_body = [
+            [
+                r.get("board_name") or r.get("board_code"),
+                r.get("crowding"),
+                r.get("amount_share_pct"),
+                "高" if r.get("high_crowding") else "",
+            ]
+            for r in (crowding.get("rows") or [])[:8]
+        ]
+        sector_html += "<h3>板块拥挤度</h3>" + _table(
+            ["板块", "拥挤度", "额占比%", "标记"],
+            crow_body,
+            ["40%", "20%", "20%", "20%"],
         )
     sentiment = (rules.get("sentiment") or {}) if isinstance(rules, dict) else {}
     fact_html = ""
@@ -478,6 +506,7 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
                 body.append(
                     [
                         _stock_line(r, with_trigger=True),
+                        r.get("concept") or "—",
                         "、".join(r.get("strategies") or []) or "—",
                         stance,
                         f"{sup} / {res}",
@@ -488,9 +517,9 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
             parts.append("<h3>可跟踪</h3>")
             parts.append(
                 _table(
-                    ["个股与触发", "策略", "立场", "支撑/压力", "形态", "指标"],
+                    ["个股与触发", "概念", "策略", "立场", "支撑/压力", "形态", "指标"],
                     body,
-                    ["28%", "14%", "12%", "16%", "12%", "18%"],
+                    ["24%", "12%", "12%", "10%", "14%", "12%", "16%"],
                 )
             )
         sideline = picks.get("sideline") or []

@@ -27,6 +27,7 @@ SOURCE_TRIPLE_VOLUME = "triple_volume"
 SOURCE_STOCK_ANALYSIS = "stock_analysis"
 SOURCE_GANN_TREND = "gann_trend"
 SOURCE_RECOMMEND = "recommend"
+SOURCE_MARKET_REVIEW = "market_review"
 
 VALID_SOURCES = frozenset(
     {
@@ -39,6 +40,7 @@ VALID_SOURCES = frozenset(
         SOURCE_STOCK_ANALYSIS,
         SOURCE_GANN_TREND,
         SOURCE_RECOMMEND,
+        SOURCE_MARKET_REVIEW,
     }
 )
 

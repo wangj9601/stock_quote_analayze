@@ -177,21 +177,24 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
     pcfg = (config or {}).get("premium") or {}
     ch = result.get("channel") or {}
     sq_days = float(ch.get("squeeze_days") or 0)
-    squeeze_days_score = min(25.0, sq_days * 1.2)
+    # 粘合天数在约 20 日附近最高，过短或过长都降分。
+    squeeze_days_score = max(0.0, 25.0 - abs(sq_days - 20.0) * 1.25)
 
-    prem_days = float(pcfg.get("squeeze_days_min", 30))
+    band_lo = float(pcfg.get("squeeze_band_lo", 16))
+    band_hi = float(pcfg.get("squeeze_band_hi", 25))
     prem_pts = float(pcfg.get("squeeze_bonus", 8.0))
-    squeeze_premium = prem_pts if sq_days >= prem_days else 0.0
+    squeeze_premium = prem_pts if band_lo <= sq_days <= band_hi else 0.0
     spring_pts = float(pcfg.get("spring_bonus", 6.0)) if result.get("spring_ok") else 0.0
 
     sq_pct = ch.get("squeeze_pct")
     if sq_pct is not None:
-        squeeze_pct_score = max(0.0, 15.0 * (1.0 - float(sq_pct) / 0.06))
+        # 带宽约 2% 最高，极窄或明显张开都降分。
+        squeeze_pct_score = max(0.0, 15.0 * (1.0 - abs(float(sq_pct) - 0.02) / 0.02))
     else:
         squeeze_pct_score = 0.0
 
     touches = float(result.get("touch_count") or 0)
-    touch_score = min(15.0, touches * 4.0)
+    touch_score = max(0.0, 15.0 - abs(touches - 4.5) * 4.0)
 
     dry_ok = bool((result.get("dry_vol") or {}).get("dry_ok"))
     dry_score = 10.0 if dry_ok else 0.0
@@ -209,6 +212,13 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
         vol_ref = 2.0
     if signal_type == CSB_PROBE:
         entry_bonus = 12.0
+        probe_vr = result.get("vol_ratio_5_20")
+        if probe_vr is not None:
+            try:
+                if float(probe_vr) > 0:
+                    vol_bonus = min(10.0, 10.0 * float(probe_vr) / vol_ref)
+            except (TypeError, ValueError):
+                vol_bonus = 0.0
     elif signal_type == CSB_BREAKOUT:
         entry_bonus = 20.0
         # 倍数是比值，不能直接当分数：达到突破阈值即满分，更高倍数不再加分。
@@ -237,13 +247,13 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
                 "score": round(squeeze_days_score, 2),
                 "max": 25.0,
                 "value": sq_days,
-                "formula": "min(25, squeeze_days × 1.2)",
+                "formula": "max(0, 25 − |squeeze_days − 20| × 1.25)",
             },
             "squeeze_premium": {
                 "score": round(squeeze_premium, 2),
                 "max": prem_pts,
                 "value": sq_days,
-                "formula": f"粘合≥{prem_days:.0f}日 +{prem_pts:.0f}",
+                "formula": f"粘合 {band_lo:.0f}～{band_hi:.0f} 日 +{prem_pts:.0f}",
             },
             "spring": {
                 "score": round(spring_pts, 2),
@@ -255,13 +265,13 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
                 "score": round(squeeze_pct_score, 2),
                 "max": 15.0,
                 "value": float(sq_pct) if sq_pct is not None else None,
-                "formula": "max(0, 15 × (1 − squeeze_pct / 0.06))",
+                "formula": "max(0, 15 × (1 − |squeeze_pct − 0.02| / 0.02))",
             },
             "touches": {
                 "score": round(touch_score, 2),
                 "max": 15.0,
                 "value": touches,
-                "formula": "min(15, touch_count × 4)",
+                "formula": "max(0, 15 − |touch_count − 4.5| × 4)",
             },
             "dry_vol": {
                 "score": round(dry_score, 2),
@@ -285,7 +295,7 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
                 "score": round(vol_bonus, 2),
                 "max": 10.0,
                 "value": float(vm) if vm is not None else None,
-                "formula": f"仅 BREAKOUT：min(10, 10×放量倍数/{vol_ref:g})，达到突破阈值即满分",
+                "formula": f"PROBE 用 vol_ratio_5_20，BREAKOUT 用放量倍数：min(10, 10×倍数/{vol_ref:g})",
             },
         },
     }

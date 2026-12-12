@@ -205,6 +205,9 @@ const menuItems: MenuItem[] = [
       leaf('/urt-management', '上升趋势 URT'),
       leaf('/csb-management', '通道突破 CSB'),
       leaf('/smc-events', 'SMC 结构事件'),
+      leaf('/smc-liquidity', 'SMC 扫荡池'),
+      leaf('/smc-events-thirdparty', 'SMC 结构事件-第三方组件'),
+      leaf('/smc-liquidity-thirdparty', 'SMC 扫荡池-第三方组件'),
     ],
   },
   {

@@ -506,6 +506,47 @@ def build_csb_trade_meta(
     }
 
 
+def _index_above_ma20_map(db: Session, dates: Sequence[str]) -> Optional[Dict[str, bool]]:
+    """上证收盘是否在 MA20 之上。指数不可用时返回 None，调用方不拦截。"""
+    if not dates:
+        return {}
+    try:
+        from sqlalchemy import text
+
+        end = str(dates[-1])[:10]
+        rows = db.execute(
+            text(
+                """
+                SELECT CAST(date AS TEXT) AS d, close
+                FROM index_historical_quotes
+                WHERE ts_code = '000001.SH' AND CAST(date AS TEXT) <= :end
+                ORDER BY CAST(date AS TEXT) DESC
+                LIMIT 400
+                """
+            ),
+            {"end": end},
+        ).fetchall()
+    except Exception:
+        logger.debug("CSB 指数均线过滤不可用", exc_info=True)
+        return None
+    closes = []
+    for row in reversed(rows or []):
+        try:
+            closes.append((str(row[0])[:10], float(row[1])))
+        except (TypeError, ValueError):
+            continue
+    if len(closes) < 20:
+        return None
+    out: Dict[str, bool] = {}
+    for i, (day, close) in enumerate(closes):
+        if i < 19:
+            continue
+        window = [c for _, c in closes[i - 19 : i + 1]]
+        ma = sum(window) / 20.0
+        out[day] = close > ma
+    return out
+
+
 def run_csb_backtest(
     db: Session,
     *,
@@ -565,6 +606,7 @@ def run_csb_backtest(
     dates = _trading_dates(db, start_date, end_date)
     if not dates:
         return {"summary": {"total_signals": 0, "message": "区间内无交易日"}, "details": []}
+    index_ok = _index_above_ma20_map(db, dates) if bool((cfg.get("backtest") or {}).get("require_index_above_ma20", True)) else None
 
     loader = CSBDataLoader(db)
     engine = CSBStrategyEngine(loader, cfg)
@@ -708,6 +750,13 @@ def run_csb_backtest(
         loaded_before_filter += len(signals)
 
         signals = filter_backtest_signals(signals, cfg)
+        if index_ok is not None and index_ok.get(d) is False:
+            signals = []
+        board_cap = int((cfg.get("backtest") or {}).get("max_signals_per_board") or 0)
+        if board_cap > 0 and signals:
+            from backend_core.strategies.execution import cap_signals_by_board
+
+            signals = cap_signals_by_board(signals, board_cap)
         kept_after_filter += len(signals)
 
         for sig in signals:
@@ -724,7 +773,20 @@ def run_csb_backtest(
                 continue
             entry_date = future[0]["date"]
             entry_price = float(future[0]["open"])
-            target_lo_px = entry_price * (1.0 + target_lo)
+            from backend_core.strategies.execution import unfillable_limit_up
+
+            sig_close = sig.get("close")
+            if unfillable_limit_up(code, sig_close, future[0]):
+                continue
+            row_target_lo = float(target_lo)
+            if "PROBE" in str(sig.get("signal_type") or "").upper():
+                probe_cap = (cfg.get("backtest") or {}).get("probe_target_pct")
+                try:
+                    if probe_cap is not None and float(probe_cap) > 0:
+                        row_target_lo = min(row_target_lo, float(probe_cap))
+                except (TypeError, ValueError):
+                    pass
+            target_lo_px = entry_price * (1.0 + row_target_lo)
             target_hi_px = entry_price * (1.0 + target_hi)
 
             max_high = entry_price
@@ -737,7 +799,7 @@ def run_csb_backtest(
 
             max_gain = max_high / entry_price - 1.0
             band = classify_target_hits(
-                entry_price=entry_price, max_high=max_high, target_lo=target_lo, target_hi=target_hi
+                entry_price=entry_price, max_high=max_high, target_lo=row_target_lo, target_hi=target_hi
             )
 
             if mode == "hit_rate":
@@ -793,6 +855,7 @@ def run_csb_backtest(
                     signal_type=str(sig.get("signal_type") or ""),
                     channel_lower=channel_lower,
                     smc_stop_price=smc_stop,
+                    min_hold_bars=1,
                 )
             else:
                 exit_info = evaluate_risk_exit_rules(

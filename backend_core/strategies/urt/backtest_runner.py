@@ -865,6 +865,14 @@ def run_urt_backtest(
                 continue
             entry_date = future[0]["date"]
             entry_price = float(future[0]["open"])
+            from backend_core.strategies.execution import gap_up_exceeds, unfillable_limit_up
+
+            sig_close = sig.get("close")
+            if sig_close is None and isinstance(sig.get("score_detail"), dict):
+                sig_close = sig.get("score_detail", {}).get("close")
+            max_gap = float(cfg.get("max_entry_gap_pct") or 0.03)
+            if unfillable_limit_up(code, sig_close, future[0]) or gap_up_exceeds(sig_close, entry_price, max_gap):
+                continue
             target_lo_px = entry_price * (1.0 + float(target_lo))
             target_hi_px = entry_price * (1.0 + float(target_hi))
 
@@ -1048,6 +1056,15 @@ def run_urt_backtest(
                 struct_levels["confluence_ok"] = sig_st.get("confluence_ok")
                 if not struct_levels.get("structure_source"):
                     struct_levels["structure_source"] = structure_source
+                stop_px = struct_levels.get("stop_price")
+                stop_basis = str(struct_levels.get("stop_basis") or "")
+                if stop_px is not None and "fallback" not in stop_basis:
+                    try:
+                        dist = (float(entry_price) - float(stop_px)) / float(entry_price)
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        dist = None
+                    if dist is not None and dist < float(cfg.get("min_stop_distance_pct") or 0.03):
+                        continue
                 exit_date = future[-1].get("date") or entry_date
                 exit_price = float(future[-1].get("close") or entry_price)
                 exit_reason = "horizon_end"
@@ -1271,8 +1288,12 @@ def run_urt_backtest(
             pnl_pct = (exit_price - entry_price) / entry_price * 100.0
             if mode == "structure_exit" and struct_levels.get("_weighted_pnl_pct") is not None:
                 pnl_pct = float(struct_levels["_weighted_pnl_pct"])
-            # 去重窗口=完整观察期结束日（对齐 GMS block_until_obs_end）
-            cooldown[code] = exit_date
+            # 结构止损后冷却到原观察期末，避免同一窗口内再次开仓。
+            obs_end_cd = str((future[-1].get("date") if future else "") or exit_date or "")
+            if str(exit_reason or "") == "structure_stop" and obs_end_cd:
+                cooldown[code] = obs_end_cd
+            else:
+                cooldown[code] = exit_date
             row_out: Dict[str, Any] = {
                 "code": code,
                 "name": sig.get("name") or "",

@@ -206,7 +206,7 @@
                 <span class="label-with-tip">
                   单笔仓位(%)
                   <el-tooltip
-                    content="每笔建仓资金占当前组合权益的比例；余下为现金（不计收益）。最终盈利、净值曲线与导出列「按仓位计收益率」均按此折算。"
+                    content="每笔占用当时组合权益的这个比例。同时持仓达到上限，或剩余现金不够这一笔时，新信号不进净值。"
                     placement="top"
                   >
                     <el-icon class="tip-icon"><QuestionFilled /></el-icon>
@@ -217,6 +217,30 @@
                 v-model="positionFractionPercent"
                 :min="1"
                 :max="100"
+                :step="1"
+                :precision="0"
+                controls-position="right"
+                class="w-full"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item>
+              <template #label>
+                <span class="label-with-tip">
+                  最多同时持有
+                  <el-tooltip
+                    content="组合账本同时持有的股票只数上限。超出的信号仍保留在明细里，但不计入复利净值和回撤。"
+                    placement="top"
+                  >
+                    <el-icon class="tip-icon"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
+              <el-input-number
+                v-model="form.max_open_positions"
+                :min="1"
+                :max="50"
                 :step="1"
                 :precision="0"
                 controls-position="right"
@@ -608,6 +632,7 @@ function applyFormPreferences(raw: Record<string, unknown>) {
   assignNum('partial_take_ratio', raw.partial_take_ratio)
   assignNum('time_stop_bars', raw.time_stop_bars)
   assignNum('position_fraction', raw.position_fraction)
+  assignNum('max_open_positions', raw.max_open_positions)
   assignStr('stock_pool_mode', raw.stock_pool_mode)
   assignStr('stock_code', raw.stock_code)
   assignStr('stock_list', raw.stock_list)
@@ -699,6 +724,7 @@ const form = reactive({
   partial_take_ratio: 0.4,
   time_stop_bars: 15,
   position_fraction: 1,
+  max_open_positions: 5,
   stock_pool_mode: 'all',
   stock_code: '',
   stock_list: ''
@@ -1024,6 +1050,7 @@ async function createTask() {
       body.partial_take_ratio = form.partial_take_ratio
       body.time_stop_bars = form.time_stop_bars
       body.position_fraction = form.position_fraction
+      body.max_open_positions = form.max_open_positions
     }
     if (form.stock_pool_mode === 'single') body.stock_code = form.stock_code.trim()
     if (form.stock_pool_mode === 'custom') {
@@ -1068,6 +1095,7 @@ function resetForm() {
   tradePreset.value = 'balanced'
   applyTradePreset('balanced')
   form.position_fraction = 1
+  form.max_open_positions = 5
   form.stock_pool_mode = 'all'
   form.stock_code = ''
   form.stock_list = ''

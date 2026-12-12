@@ -31,20 +31,26 @@ class GMSSignalDetector(ISignalDetector):
     def detect_left_buy(self, indicators: GMSIndicators) -> bool:
         """
         左侧买点（均值吸附）：
-        - 优先用均值收敛态等级 S/A 判断
-        - 前置：F > Z 且 d₂₀ < d₁（即 delta < 0）
+        - 方向必须成立：F > Z 且 delta < 0。S/A 只表示分数档，不跳过方向。
         - 极度粘合：|Δ/d₂₀| < 1.5%
         - 地量洗盘：m₂₀ < 0.8m
         - 可选：均值收敛态得分 ≥ min_accumulation_score（配置为 0 时不启用）
+        - 可选：成交额下限 min_amount；指标上没有成交额时不拦截
         """
-        if getattr(indicators, "accumulation_grade", None) in ("S", "A"):
-            pass
-        else:
-            if indicators.rising_days <= 0:
-                return False
-            if indicators.falling_days <= indicators.rising_days:  # F > Z
-                return False
-            if indicators.delta >= 0:  # d20 < d1 => delta < 0
+        if indicators.rising_days <= 0:
+            return False
+        if indicators.falling_days <= indicators.rising_days:  # F > Z
+            return False
+        if indicators.delta >= 0:  # d20 < d1 => delta < 0
+            return False
+
+        min_amount = float((self.config.get("left_buy") or {}).get("min_amount") or 0)
+        amount = getattr(indicators, "amount", None)
+        if min_amount > 0 and amount is not None:
+            try:
+                if float(amount) < min_amount:
+                    return False
+            except (TypeError, ValueError):
                 return False
 
         if indicators.ratio_d20 is not None:
@@ -69,17 +75,13 @@ class GMSSignalDetector(ISignalDetector):
     def detect_right_buy(self, indicators: GMSIndicators) -> bool:
         """
         右侧买点（动量引爆）：
-        - 优先用动量溢出态等级 全速切入/分批买入 判断
-        - 前置：d₂₀ > d 且 Δ > 0
+        - 方向必须成立：收盘在均线上方且 Δ > 0。等级只表示分数档，不跳过方向。
         - 位移放量：m₂₀ > 1.5m
         """
-        if getattr(indicators, "momentum_grade", None) in ("全速切入", "分批买入"):
-            pass
-        else:
-            if indicators.instant_deviation <= 0:  # d20 > d
-                return False
-            if indicators.delta <= 0:  # Δ > 0
-                return False
+        if indicators.instant_deviation <= 0:  # d20 > d
+            return False
+        if indicators.delta <= 0:  # Δ > 0
+            return False
         if indicators.volume_ratio is None or indicators.volume_ratio < self.volume_ratio_min:
             return False
         return True

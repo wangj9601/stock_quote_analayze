@@ -61,6 +61,41 @@
         <p v-else>区间内暂无宽广度 / 阿姆士数据。请先完成日复盘，再重算本区间。</p>
       </el-card>
       <el-card shadow="never" class="dr-block">
+        <template #header>恐惧贪婪指数</template>
+        <template v-if="data.fgi?.available">
+          <p>
+            日均 {{ fmt(data.fgi.avg_score) }}（{{ fmt(data.fgi.min_score) }}–{{ fmt(data.fgi.max_score) }}）；
+            极恐 {{ data.fgi.extreme_fear_days || 0 }} 天、恐慌 {{ data.fgi.fear_days || 0 }} 天、
+            贪婪 {{ data.fgi.greed_days || 0 }} 天、极贪 {{ data.fgi.extreme_greed_days || 0 }} 天。
+          </p>
+          <p class="dr-desc">{{ data.fgi.disclaimer || '' }}</p>
+          <el-table :data="data.fgi.series || []" size="small" border empty-text="暂无">
+            <el-table-column prop="trade_date" label="日期" />
+            <el-table-column label="指数"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
+            <el-table-column prop="label" label="档位" />
+          </el-table>
+        </template>
+        <p v-else>{{ data.fgi?.note || '区间内暂无恐惧贪婪指数。请先重算日复盘。' }}</p>
+      </el-card>
+      <el-card shadow="never" class="dr-block">
+        <template #header>板块拥挤度</template>
+        <template v-if="data.crowding?.available">
+          <p>
+            高拥挤交易日 {{ data.crowding.high_crowding_days || 0 }}/{{ data.crowding.covered_days || 0 }}
+            （阈值 ≥{{ data.crowding.threshold ?? 80 }}）。
+          </p>
+          <p class="dr-desc">{{ data.crowding.disclaimer || '' }}</p>
+          <el-table :data="data.crowding.boards || []" size="small" border empty-text="暂无">
+            <el-table-column prop="board_name" label="板块" />
+            <el-table-column label="高拥挤天数"><template #default="{ row }">{{ row.high_days || 0 }}</template></el-table-column>
+            <el-table-column label="上榜天数"><template #default="{ row }">{{ row.appear_days || 0 }}</template></el-table-column>
+            <el-table-column label="日均拥挤度"><template #default="{ row }">{{ fmt(row.avg_crowding) }}</template></el-table-column>
+            <el-table-column label="期末拥挤度"><template #default="{ row }">{{ fmt(row.last_crowding) }}</template></el-table-column>
+          </el-table>
+        </template>
+        <p v-else>{{ data.crowding?.note || '区间内暂无板块拥挤度。请先重算日复盘。' }}</p>
+      </el-card>
+      <el-card shadow="never" class="dr-block">
         <template #header>趋势路径</template>
         <p>高度 {{ deltaText(data.delta?.height, '板', 0) }}；连板 {{ deltaText(data.delta?.cb_count, '家', 0) }}</p>
         <el-table :data="data.path || []" size="small" border empty-text="暂无">
@@ -92,6 +127,78 @@
         <p>情绪 {{ (data.seasons || []).join(' → ') || '—' }}，切换 {{ data.season_switches || 0 }} 次，期末 {{ data.end_season || '—' }}。</p>
       </el-card>
       <el-card shadow="never" class="dr-block">
+        <template #header>启动观察（区间）</template>
+        <p>低迷后拐头：汇总每日启动/观察/不确认天数。周持续：启动≥2 或启动+观察≥3；月持续：启动≥3 或启动+观察占比≥30%。</p>
+        <p>{{ data.startup?.summary || '暂无板块启动观察汇总。' }}</p>
+        <p v-if="data.startup?.gap_note">{{ data.startup.gap_note }}</p>
+        <h4>行业</h4>
+        <el-table
+          :data="data.startup?.industry?.rows || []"
+          size="small"
+          border
+          empty-text="暂无"
+          :row-class-name="periodStartupRowClass"
+        >
+          <el-table-column prop="board_name" label="板块" />
+          <el-table-column prop="startup_days" label="启动天数" />
+          <el-table-column prop="watch_days" label="观察天数" />
+          <el-table-column prop="hollow_days" label="不确认" />
+          <el-table-column label="期末判断">
+            <template #default="{ row }">
+              <span :class="{ 'dr-stance-startup': isStartupStance(row.last_stance) }">{{ row.last_stance || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="last_signal_label" label="信号" />
+          <el-table-column label="持续改善"><template #default="{ row }">{{ row.persistent ? '是' : '否' }}</template></el-table-column>
+        </el-table>
+        <h4>概念</h4>
+        <el-table
+          :data="data.startup?.concept?.rows || []"
+          size="small"
+          border
+          empty-text="暂无"
+          :row-class-name="periodStartupRowClass"
+        >
+          <el-table-column prop="board_name" label="板块" />
+          <el-table-column prop="startup_days" label="启动天数" />
+          <el-table-column prop="watch_days" label="观察天数" />
+          <el-table-column prop="hollow_days" label="不确认" />
+          <el-table-column label="期末判断">
+            <template #default="{ row }">
+              <span :class="{ 'dr-stance-startup': isStartupStance(row.last_stance) }">{{ row.last_stance || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="last_signal_label" label="信号" />
+          <el-table-column label="持续改善"><template #default="{ row }">{{ row.persistent ? '是' : '否' }}</template></el-table-column>
+        </el-table>
+      </el-card>
+      <el-card shadow="never" class="dr-block">
+        <template #header>启动观察（个股·区间）</template>
+        <p>启动须 SMC 结构确认；涨停/连板不计入启动。区间汇总不等于买卖点。</p>
+        <p>{{ data.stock_startup?.summary || '暂无个股启动观察汇总。' }}</p>
+        <p v-if="data.stock_startup?.disclaimer">{{ data.stock_startup.disclaimer }}</p>
+        <el-table
+          :data="data.stock_startup?.rows || []"
+          size="small"
+          border
+          empty-text="暂无"
+          :row-class-name="periodStartupRowClass"
+        >
+          <el-table-column label="个股"><template #default="{ row }"><a :href="link(row)" target="_blank">{{ row.name }} {{ row.code }}</a></template></el-table-column>
+          <el-table-column prop="startup_days" label="启动天数" />
+          <el-table-column prop="watch_days" label="观察天数" />
+          <el-table-column prop="hollow_days" label="不确认" />
+          <el-table-column label="期末判断">
+            <template #default="{ row }">
+              <span :class="{ 'dr-stance-startup': isStartupStance(row.last_stance) }">{{ row.last_stance || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="行业"><template #default="{ row }">{{ industryText(row.board_name) }}</template></el-table-column>
+          <el-table-column prop="last_signal_label" label="板信号" />
+          <el-table-column label="持续改善"><template #default="{ row }">{{ row.persistent ? '是' : '否' }}</template></el-table-column>
+        </el-table>
+      </el-card>
+      <el-card shadow="never" class="dr-block">
         <template #header>{{ nxt }}个股</template>
         <p>{{ data.picks?.disclaimer }}</p>
         <p>{{ data.picks?.note }}</p>
@@ -105,6 +212,7 @@
         <h4>可跟踪</h4>
         <el-table :data="data.picks?.track || []" size="small" border empty-text="暂无">
           <el-table-column label="个股"><template #default="{ row }"><a :href="link(row)" target="_blank">{{ row.name }} {{ row.code }}</a></template></el-table-column>
+          <el-table-column prop="concept" label="概念" min-width="100" />
           <el-table-column label="行业"><template #default="{ row }">{{ industryText(row.industry) }}</template></el-table-column>
           <el-table-column prop="stance" label="立场" />
           <el-table-column label="区间涨跌%"><template #default="{ row }"><span :class="tone(row.period_pct)">{{ fmt(row.period_pct) }}</span></template></el-table-column>
@@ -210,6 +318,14 @@ function tone(v: any) {
   const n = Number(v)
   if (!Number.isFinite(n) || n === 0) return ''
   return n > 0 ? 'dr-up' : 'dr-down'
+}
+
+function isStartupStance(stance: any): boolean {
+  return String(stance || '').trim() === '启动'
+}
+
+function periodStartupRowClass({ row }: { row: any }): string {
+  return isStartupStance(row?.last_stance) ? 'dr-row-startup' : ''
 }
 
 function deltaText(pair: any, unit = '', digits = 2) {
@@ -322,4 +438,7 @@ async function exportFile(ext: 'md' | 'pdf') {
 .dr-block { margin-top: 4px; }
 .dr-up { color: #dc2626; font-weight: 600; }
 .dr-down { color: #16a34a; font-weight: 600; }
+.dr-stance-startup { color: #c2410c; font-weight: 700; }
+:deep(.dr-row-startup > td) { background: #fff7ed !important; }
+:deep(.el-table__body tr.dr-row-startup:hover > td) { background: #ffedd5 !important; }
 </style>

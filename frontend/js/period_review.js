@@ -9,6 +9,8 @@ function createPeriodReview(kind, prefix) {
         data: null,
         _loadedAnchor: null,
         _seq: 0,
+        _stockStartupObserved: new Set(),
+        _stockStartupRowsByCode: Object.create(null),
 
         init() {
             const dateEl = document.getElementById(prefix + 'TradeDate');
@@ -86,7 +88,8 @@ function createPeriodReview(kind, prefix) {
                     return;
                 }
                 this.data = payload.data || {};
-                this.render(this.data);
+                await this.render(this.data);
+                if (seq !== this._seq) return;
                 this._loadedAnchor = anchor;
                 this.setStatus(`已加载 ${this.data.period_key || anchor}`, 'ok');
             } catch (e) {
@@ -109,7 +112,8 @@ function createPeriodReview(kind, prefix) {
                 if (!resp.ok || !payload.success) throw new Error(payload.message || '重算失败');
                 if (seq !== this._seq) return;
                 this.data = payload.data || {};
-                this.render(this.data);
+                await this.render(this.data);
+                if (seq !== this._seq) return;
                 this._loadedAnchor = anchor;
                 this.setStatus(`已重算 ${this.data.period_key || ''}`, 'ok');
             } catch (e) {
@@ -146,7 +150,7 @@ function createPeriodReview(kind, prefix) {
                 const payload = await resp.json().catch(() => ({}));
                 if (!resp.ok || !payload.success) throw new Error(payload.message || '保存失败');
                 this.data = payload.data || {};
-                this.render(this.data);
+                await this.render(this.data);
                 this.setStatus(`${this.data.period_key || ''} 观点/建议已保存`.trim(), 'ok');
             } catch (e) {
                 this.setStatus(e.message || '保存失败', 'error');
@@ -197,18 +201,146 @@ function createPeriodReview(kind, prefix) {
             URL.revokeObjectURL(a.href);
         },
 
-        render(data) {
+        async refreshStockStartupObserved() {
+            this._stockStartupObserved = new Set();
+            try {
+                const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+                const res = await fetchFn(
+                    `${this.API_BASE_URL}/api/stock/trade-observe/codes?source=market_review`
+                );
+                if (!res.ok) return;
+                const list = await res.json().catch(() => []);
+                if (!Array.isArray(list)) return;
+                list.forEach((item) => {
+                    const raw = String(item || '');
+                    const code = raw.includes(':') ? raw.split(':').pop() : raw;
+                    if (code) this._stockStartupObserved.add(code);
+                });
+            } catch (e) {
+                console.warn('[period_review] load market_review observe codes failed', e);
+            }
+        },
+
+        stockStartupObserveBtn(row) {
+            const code = String((row && row.code) || '').trim();
+            const name = String((row && (row.name || row.code)) || '').trim();
+            if (!code) return '—';
+            if (this._stockStartupObserved.has(code)) {
+                return '<button type="button" class="btn btn-secondary btn-sm is-added" disabled>已加入</button>';
+            }
+            const label = this.kind === 'month' ? '每月复盘启动' : '每周复盘启动';
+            return `<button type="button" class="btn btn-secondary btn-sm" data-pr-observe
+                data-code="${esc(code)}" data-name="${esc(name)}"
+                title="加入交易观察（来源：${esc(label)}）">加入观察</button>`;
+        },
+
+        bindStockStartupObserve(root) {
+            if (!root) return;
+            root.querySelectorAll('[data-pr-observe]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const code = btn.getAttribute('data-code') || '';
+                    const name = btn.getAttribute('data-name') || '';
+                    this.addStockStartupObserve(code, name, btn);
+                });
+            });
+        },
+
+        async addStockStartupObserve(code, name, btn) {
+            const c = String(code || '').trim();
+            if (!c) return;
+            const row = this._stockStartupRowsByCode[c] || {};
+            const signalDate = (this.data && this.data.end_date) || this._loadedAnchor || this.anchor() || null;
+            const prevText = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.setAttribute('aria-busy', 'true');
+                btn.textContent = '加入中…';
+            }
+            try {
+                const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+                const res = await fetchFn(`${this.API_BASE_URL}/api/stock/trade-observe/add`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        source: 'market_review',
+                        code: c,
+                        market: 'CN',
+                        name: name || row.name || c,
+                        signal_date: signalDate,
+                        snapshot: {
+                            source: 'market_review',
+                            period_type: this.kind,
+                            period_key: (this.data && this.data.period_key) || null,
+                            code: c,
+                            name: name || row.name || c,
+                            trade_date: signalDate,
+                            signal_date: signalDate,
+                            stance: row.last_stance || null,
+                            reason: row.last_reason || null,
+                            board_name: row.board_name || null,
+                            board_signal: row.last_signal_label || null,
+                            startup_days: row.startup_days != null ? row.startup_days : null,
+                            watch_days: row.watch_days != null ? row.watch_days : null,
+                            hollow_days: row.hollow_days != null ? row.hollow_days : null,
+                            persistent: !!row.persistent,
+                            note: row.last_reason || null,
+                        },
+                    }),
+                });
+                const payload = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    const msg = payload.detail || payload.message || `加入失败(${res.status})`;
+                    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+                }
+                this._stockStartupObserved.add(c);
+                if (btn) {
+                    btn.removeAttribute('data-pr-observe');
+                    btn.removeAttribute('aria-busy');
+                    btn.classList.add('is-added');
+                    btn.disabled = true;
+                    btn.textContent = '已加入';
+                }
+                if (window.CommonUtils) {
+                    CommonUtils.showToast(`已将 ${name || c} 加入交易观察`, 'success');
+                }
+            } catch (e) {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.removeAttribute('aria-busy');
+                    btn.textContent = prevText || '加入观察';
+                }
+                if (window.CommonUtils) {
+                    CommonUtils.showToast((e && e.message) || '加入观察失败', 'error');
+                }
+            }
+        },
+
+        async render(data) {
             const root = document.getElementById(this.prefix + 'Body');
             if (!root) return;
             if (!data) {
                 this._loadedAnchor = null;
+                this._stockStartupRowsByCode = Object.create(null);
                 root.innerHTML = '<section class="dr-section"><p class="dr-empty">暂无该区间快照。可点击「重算」汇总区间内已有的日复盘。</p></section>';
                 if (window.AnalysisPage && typeof window.AnalysisPage.syncReviewScrollFabSoon === 'function') {
                     window.AnalysisPage.syncReviewScrollFabSoon(80);
                 }
                 return;
             }
+            const stockRows = ((data.stock_startup || {}).rows) || [];
+            const byCode = Object.create(null);
+            stockRows.forEach((r) => {
+                const code = String((r && r.code) || '').trim();
+                if (code) byCode[code] = r;
+            });
+            this._stockStartupRowsByCode = byCode;
+            if (stockRows.length) {
+                await this.refreshStockStartupObserved();
+            } else {
+                this._stockStartupObserved = new Set();
+            }
             const picks = data.picks || {};
+            const observeBtn = (r) => this.stockStartupObserveBtn(r);
             root.innerHTML = `
                 <section class="dr-section"><h3>大盘</h3>
                     <p class="dr-summary">${esc(data.note || '')}</p>
@@ -219,6 +351,12 @@ function createPeriodReview(kind, prefix) {
                 </section>
                 <section class="dr-section"><h3>宽广度 / 阿姆士</h3>
                     ${breadthSection(data.breadth)}
+                </section>
+                <section class="dr-section"><h3>恐惧贪婪指数</h3>
+                    ${fgiSection(data.fgi)}
+                </section>
+                <section class="dr-section"><h3>板块拥挤度</h3>
+                    ${crowdingSection(data.crowding)}
                 </section>
                 <section class="dr-section"><h3>趋势路径</h3>
                     <p class="dr-summary">高度 ${esc(deltaText(data.delta && data.delta.height, '板', 0))}；连板 ${esc(deltaText(data.delta && data.delta.cb_count, '家', 0))}</p>
@@ -237,6 +375,7 @@ function createPeriodReview(kind, prefix) {
                     ]))}
                     <p class="dr-summary">${esc((data.industry_confirm || {}).summary || '')}</p>
                 </section>
+                ${startupPeriodSection(data.startup, data.stock_startup, observeBtn)}
                 <section class="dr-section"><h3>情绪路径</h3>
                     <p class="dr-summary">${esc((data.seasons || []).join(' → ') || '—')}。切换 ${data.season_switches || 0} 次，期末 ${esc(data.end_season || '—')}。</p>
                     <p class="dr-summary">Lo ${esc(deltaText(data.curve && data.curve.lo))}；Hi ${esc(deltaText(data.curve && data.curve.hi))}；Sp ${esc(deltaText(data.curve && data.curve.sp))}</p>
@@ -246,18 +385,18 @@ function createPeriodReview(kind, prefix) {
                     <p class="dr-summary">${esc(picks.note || '')}</p>
                     <h3 class="dr-subhead">不追</h3>
                     ${table(['个股', '连板', '封单(亿)', '立场', '区间涨跌%'], (picks.no_chase || []).map(r => [
-                        stock(r), intText(r.board_count), fmt(r.seal_yi), esc(r.stance), tone(r.period_pct, fmt(r.period_pct))
+                        stockLink(r), intText(r.board_count), fmt(r.seal_yi), esc(r.stance), tone(r.period_pct, fmt(r.period_pct))
                     ]))}
                     <h3 class="dr-subhead">可跟踪</h3>
-                    ${table(['个股', '行业', '立场', '区间涨跌%', '形态', '触发'], (picks.track || []).map(r => [
-                        stock(r), industryText(r.industry), esc(r.stance), tone(r.period_pct, fmt(r.period_pct)), esc(r.pattern), esc(r.trigger)
+                    ${table(['个股', '概念', '行业', '立场', '区间涨跌%', '形态', '触发'], (picks.track || []).map(r => [
+                        stockLink(r), esc(r.concept || '—'), industryText(r.industry), esc(r.stance), tone(r.period_pct, fmt(r.period_pct)), esc(r.pattern), esc(r.trigger)
                     ]))}
                     <h3 class="dr-subhead">支线只观察</h3>
                     ${table(['个股', '行业', '区间涨跌%', '立场'], (picks.sideline || []).map(r => [
-                        stock(r), industryText(r.industry), tone(r.period_pct, fmt(r.period_pct)), esc(r.stance || '只观察')
+                        stockLink(r), industryText(r.industry), tone(r.period_pct, fmt(r.period_pct)), esc(r.stance || '只观察')
                     ]))}
                     <h3 class="dr-subhead">回避</h3>
-                    ${table(['个股', '原因', '立场'], (picks.avoid || []).map(r => [stock(r), esc(r.reason), '回避']))}
+                    ${table(['个股', '原因', '立场'], (picks.avoid || []).map(r => [stockLink(r), esc(r.reason), '回避']))}
                 </section>
                 <section class="dr-section dr-editors">
                     <div><h3>观点与盘面分析</h3>
@@ -267,11 +406,114 @@ function createPeriodReview(kind, prefix) {
                         <textarea id="${this.prefix}Advice" rows="5">${esc(data.advice_md || '')}</textarea>
                     </div>
                 </section>`;
+            this.bindStockStartupObserve(root);
             if (window.AnalysisPage && typeof window.AnalysisPage.syncReviewScrollFabSoon === 'function') {
                 window.AnalysisPage.syncReviewScrollFabSoon(80);
             }
         },
     };
+}
+
+function isStartupStance(stance) {
+    return String(stance || '').trim() === '启动';
+}
+
+function stanceCell(stance) {
+    const text = esc(stance || '—');
+    if (!isStartupStance(stance)) return text;
+    return `<span class="dr-stance-startup">${text}</span>`;
+}
+
+function startupPeriodSection(startup, stockStartup, observeBtn) {
+    const board = startup || {};
+    const stockPack = stockStartup || {};
+    const industry = (board.industry && board.industry.rows) || [];
+    const concept = (board.concept && board.concept.rows) || [];
+    const stocks = stockPack.rows || [];
+    const boardTable = (rows) => {
+        const list = rows.length ? rows : [{}];
+        const cells = list.map((r) => rows.length ? [
+            esc(r.board_name),
+            String(r.startup_days || 0),
+            String(r.watch_days || 0),
+            String(r.hollow_days || 0),
+            stanceCell(r.last_stance),
+            esc(r.last_signal_label || '—'),
+            r.persistent ? '是' : '否',
+        ] : ['暂无', '—', '—', '—', '—', '—', '—']);
+        const rowCls = list.map((r) => (rows.length && isStartupStance(r.last_stance) ? 'dr-row-startup' : ''));
+        return table(
+            ['板块', '启动天数', '观察天数', '不确认', '期末判断', '信号', '持续改善'],
+            cells,
+            rowCls
+        );
+    };
+    const stockList = stocks.length ? stocks : [{}];
+    const stockCells = stockList.map((r) => stocks.length ? [
+        stockLink(r),
+        String(r.startup_days || 0),
+        String(r.watch_days || 0),
+        String(r.hollow_days || 0),
+        stanceCell(r.last_stance),
+        industryText(r.board_name),
+        esc(r.last_signal_label || '—'),
+        r.persistent ? '是' : '否',
+        typeof observeBtn === 'function' ? observeBtn(r) : '—',
+    ] : ['暂无', '—', '—', '—', '—', '—', '—', '—', '—']);
+    const stockRowCls = stockList.map((r) => (stocks.length && isStartupStance(r.last_stance) ? 'dr-row-startup' : ''));
+    return `
+        <section class="dr-section"><h3>启动观察（区间）</h3>
+            <p class="dr-summary">低迷后拐头：汇总每日启动/观察/不确认天数。周持续：启动≥2 或启动+观察≥3；月持续：启动≥3 或启动+观察占比≥30%。全面走强与主升确认不在日名单中。</p>
+            <p class="dr-summary">${esc(board.summary || '暂无板块启动观察汇总。重算本区间前，请先确保日复盘含启动观察。')}</p>
+            ${board.gap_note ? `<p class="dr-summary">${esc(board.gap_note)}</p>` : ''}
+            <h3 class="dr-subhead">行业</h3>
+            ${boardTable(industry)}
+            <h3 class="dr-subhead">概念</h3>
+            ${boardTable(concept)}
+        </section>
+        <section class="dr-section"><h3>启动观察（个股·区间）</h3>
+            <p class="dr-summary">启动须 SMC 结构确认；涨停/连板不计入启动。区间汇总不等于买卖点。</p>
+            <p class="dr-summary">${esc(stockPack.summary || '暂无个股启动观察汇总。')}</p>
+            ${stockPack.disclaimer ? `<p class="dr-summary">${esc(stockPack.disclaimer)}</p>` : ''}
+            ${table(
+                ['个股', '启动天数', '观察天数', '不确认', '期末判断', '行业', '板信号', '持续改善', '操作'],
+                stockCells,
+                stockRowCls
+            )}
+        </section>
+    `;
+}
+
+function fgiSection(fgi) {
+    const f = fgi || {};
+    if (!f.available) {
+        return `<p class="dr-summary">${esc(f.note || '区间内暂无恐惧贪婪指数。请先重算日复盘，再重算本区间。')}</p>`;
+    }
+    const series = f.series || [];
+    const start = f.start || {};
+    const end = f.end || {};
+    return `
+        <p class="dr-summary">日均 ${fmt(f.avg_score)}（${fmt(f.min_score)}–${fmt(f.max_score)}）；极恐 ${f.extreme_fear_days || 0} 天、恐慌 ${f.fear_days || 0} 天、中性 ${f.neutral_days || 0} 天、贪婪 ${f.greed_days || 0} 天、极贪 ${f.extreme_greed_days || 0} 天。</p>
+        <p class="dr-summary">期初 ${esc(start.trade_date || '—')} ${fmt(start.score)}（${esc(start.label || '—')}）→ 期末 ${esc(end.trade_date || '—')} ${fmt(end.score)}（${esc(end.label || '—')}）。</p>
+        ${f.disclaimer ? `<p class="dr-summary">${esc(f.disclaimer)}</p>` : ''}
+        ${table(['日期', '指数', '档位'], series.map((r) => [
+            esc(r.trade_date), fmt(r.score), esc(r.label || '—')
+        ]))}
+    `;
+}
+
+function crowdingSection(crowding) {
+    const c = crowding || {};
+    if (!c.available) {
+        return `<p class="dr-summary">${esc(c.note || '区间内暂无板块拥挤度。请先重算日复盘，再重算本区间。')}</p>`;
+    }
+    return `
+        <p class="dr-summary">高拥挤交易日 ${c.high_crowding_days || 0}/${c.covered_days || 0}（阈值 ≥${c.threshold != null ? c.threshold : 80}）。</p>
+        ${c.disclaimer ? `<p class="dr-summary">${esc(c.disclaimer)}</p>` : ''}
+        ${table(['板块', '高拥挤天数', '上榜天数', '日均拥挤度', '期末拥挤度'], (c.boards || []).map((r) => [
+            esc(r.board_name || r.board_code), String(r.high_days || 0), String(r.appear_days || 0), fmt(r.avg_crowding), fmt(r.last_crowding)
+        ]))}
+    `;
 }
 
 function breadthSection(breadth) {
@@ -375,7 +617,7 @@ function localDate(d) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function stock(row) {
+function stockLink(row) {
     const code = row.code || '';
     const name = row.name || code || '—';
     if (!code) return `<span class="dr-stock">${esc(name)}</span>`;
@@ -385,12 +627,19 @@ function stock(row) {
 
 const NUM_HEADERS = ['期初收盘', '期末收盘', '区间涨跌%', '高度', '连板', '成交(万亿)', '达标天数', '上榜天数', '封单(亿)', '上涨', '下跌', '上涨占比', '涨额占比', '额价差', 'TRIN'];
 
-function table(headers, rows) {
+function table(headers, rows, rowClasses) {
     const numAt = headers.map((h) => NUM_HEADERS.indexOf(h) >= 0);
-    const cls = (i) => (numAt[i] ? ' class="num"' : '');
+    const cls = (i) => {
+        if (headers[i] === '操作') return ' class="dr-op-cell"';
+        if (numAt[i]) return ' class="num"';
+        return '';
+    };
     const th = headers.map((h, i) => `<th${cls(i)}>${esc(h)}</th>`).join('');
     const body = rows.length
-        ? rows.map((r) => `<tr>${r.map((c, i) => `<td${cls(i)}>${c}</td>`).join('')}</tr>`).join('')
+        ? rows.map((r, idx) => {
+            const rowCls = rowClasses && rowClasses[idx] ? ` class="${esc(rowClasses[idx])}"` : '';
+            return `<tr${rowCls}>${r.map((c, i) => `<td${cls(i)}>${c}</td>`).join('')}</tr>`;
+        }).join('')
         : `<tr><td colspan="${headers.length}" class="dr-empty-cell">暂无</td></tr>`;
     return `<div class="dr-table-wrap"><table class="dr-table"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
 }

@@ -13,6 +13,7 @@ const UnifiedTradeObserve = {
         stock_analysis: '个股分析',
         gann_trend: '江恩趋势',
         recommend: '策略推荐',
+        market_review: '复盘启动',
     },
     FORMAL_SOURCES: new Set(['gms', 'urt', 'sbbr', 'rpe']),
     LOTS_SOURCES: new Set(['gms', 'urt']),

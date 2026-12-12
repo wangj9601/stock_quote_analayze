@@ -15,26 +15,22 @@ def classify_regime(
     market_slope_20: Optional[float],
     board_slope_20: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """用 20 日斜率划分 range / trend。"""
-    slopes = []
-    for s in (market_slope_20, board_slope_20):
-        if s is None:
-            continue
+    """用指数 20 日斜率划分 range / trend。斜率缺失为 unknown，不用板块斜率抬成主升。"""
+    ref = None
+    if market_slope_20 is not None:
         try:
-            slopes.append(float(s))
+            ref = float(market_slope_20)
         except (TypeError, ValueError):
-            continue
-    ref = max(slopes) if slopes else None
-    if ref is not None and ref >= float(REGIME_TREND_SLOPE_MIN):
+            ref = None
+    if ref is None:
+        regime = "unknown"
+        note = "指数斜率缺失 → unknown"
+    elif ref >= float(REGIME_TREND_SLOPE_MIN):
         regime = "trend"
-        note = f"20日斜率 {ref:.6f} ≥ {REGIME_TREND_SLOPE_MIN:g} → trend"
+        note = f"指数20日斜率 {ref:.6f} ≥ {REGIME_TREND_SLOPE_MIN:g} → trend"
     else:
         regime = "range"
-        note = (
-            f"20日斜率 {ref:.6f} → range"
-            if ref is not None
-            else "斜率缺失 → range"
-        )
+        note = f"指数20日斜率 {ref:.6f} → range"
     return {
         "regime": regime,
         "market_slope_20": market_slope_20,
@@ -45,7 +41,9 @@ def classify_regime(
 
 
 def regime_quality_weights(regime: str) -> Dict[str, float]:
-    """质量加权：不删策略，仅倾斜 CSB/GMS。"""
+    """质量加权：不删策略，仅倾斜 CSB/GMS。环境未知时各策略权重都是 1。"""
+    if regime == "unknown":
+        return {"gms": 1.0, "csb": 1.0, "urt": 1.0, "sbbr": 1.0, "rpe": 1.0, "zhab": 1.0}
     if regime == "trend":
         return {"gms": 1.25, "csb": 0.75, "urt": 1.0, "sbbr": 1.0, "rpe": 1.0, "zhab": 1.15}
     return {"csb": 1.25, "gms": 0.75, "urt": 1.0, "sbbr": 1.0, "rpe": 1.0, "zhab": 1.1}

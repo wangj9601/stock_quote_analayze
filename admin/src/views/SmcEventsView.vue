@@ -5,6 +5,7 @@
         <h2 class="page-title">SMC 结构事件查询</h2>
         <p class="page-sub">
           {{ periodLabel }} CHOCH / BOS / 结构位移未确认 · Point-in-Time 收盘入库 · 本地复权因子前复权
+          <template v-if="filters.trade_grade"> · 当前：交易级（少而准，默认 A/B）</template>
           <template v-if="filters.period === 'weekly'"> · 周五标签 / 仅已收盘周</template>
           <template v-else-if="filters.period === 'monthly'"> · 月末交易日标签 / 仅已收盘月</template>
         </p>
@@ -143,6 +144,15 @@
         </el-form-item>
 
         <el-form-item>
+          <el-checkbox v-model="filters.trade_grade" @change="onTradeGradeChange">仅交易级</el-checkbox>
+        </el-form-item>
+        <el-form-item v-if="filters.trade_grade">
+          <el-checkbox v-model="filters.include_bos_continuation" @change="handleSearch">
+            含 BOS 延续(C)
+          </el-checkbox>
+        </el-form-item>
+
+        <el-form-item>
           <el-button type="primary" @click="handleSearch">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
@@ -208,6 +218,23 @@
                 {{ (row.event_type || '').toUpperCase() }} · {{ row.direction === 'bullish' ? '看涨' : '看跌' }}
               </el-tag>
               <span class="event-zh">{{ row.event_key_label || row.event_key }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column v-if="filters.trade_grade" label="交易级" width="168">
+          <template #default="{ row }">
+            <div class="event-cell">
+              <el-tag size="small" :type="tradeGradeTagType(row.trade_grade)" effect="dark">
+                {{ row.trade_grade || '--' }}
+              </el-tag>
+              <span class="event-zh">{{ row.trade_side_label || row.trade_side || '--' }}</span>
+              <span v-if="row.trade_zone_label" class="muted small-txt mono">
+                {{ row.trade_zone_label }}
+                <template v-if="row.trade_zone_low != null">
+                  [{{ fmtNum(row.trade_zone_low) }}–{{ fmtNum(row.trade_zone_high) }}]
+                </template>
+              </span>
             </div>
           </template>
         </el-table-column>
@@ -338,7 +365,34 @@
             <el-descriptions-item label="破位缓冲倍数">
               {{ detailItem.buffer_mult ?? '--' }}
             </el-descriptions-item>
+            <template v-if="detailItem.trade_grade">
+              <el-descriptions-item label="交易等级">
+                <el-tag size="small" :type="tradeGradeTagType(detailItem.trade_grade)" effect="dark">
+                  {{ detailItem.trade_grade }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="交易方向">
+                {{ detailItem.trade_side_label || detailItem.trade_side || '--' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="观察价区" :span="2">
+                <span v-if="detailItem.trade_zone_label" class="mono">
+                  {{ detailItem.trade_zone_label }}
+                  <template v-if="detailItem.trade_zone_low != null">
+                    [{{ fmtNum(detailItem.trade_zone_low) }}–{{ fmtNum(detailItem.trade_zone_high) }}]
+                  </template>
+                </span>
+                <span v-else>--</span>
+              </el-descriptions-item>
+            </template>
           </el-descriptions>
+
+          <el-alert
+            v-if="detailItem.trade_hint"
+            type="warning"
+            :closable="false"
+            class="mb-3"
+            :title="detailItem.trade_hint"
+          />
 
           <el-alert
             v-if="detailItem.smc_summary"
@@ -347,6 +401,23 @@
             class="mb-3"
             :title="detailItem.smc_summary"
           />
+
+          <h4 v-if="priceActionAnswers.length" class="sec-title">事件链</h4>
+          <el-descriptions
+            v-if="priceActionAnswers.length"
+            :column="1"
+            border
+            size="small"
+            class="mb-3"
+          >
+            <el-descriptions-item
+              v-for="row in priceActionAnswers"
+              :key="row.asked"
+              :label="row.asked"
+            >
+              {{ row.text }}
+            </el-descriptions-item>
+          </el-descriptions>
 
           <h4 class="sec-title">订单块 OB（{{ (detailItem.detail?.order_blocks || []).length }}）</h4>
           <el-table :data="detailItem.detail?.order_blocks || []" size="small" border class="mb-3">
@@ -521,6 +592,8 @@ const filters = reactive({
   trend: '',
   price_adjust: '',
   exclude_st: false,
+  trade_grade: false,
+  include_bos_continuation: false,
   sort_by: 'trade_date',
   sort_order: 'desc',
   market_type: 'CN',
@@ -573,16 +646,28 @@ const summary = reactive<SmcEventSummary>({
   },
 })
 
-const eventKeyCards = [
+const eventKeyCardsAll = [
   { key: 'choch_bullish', label: '看涨性质转换', sub: 'CHOCH ↑', tone: 'bull' },
   { key: 'bos_bullish', label: '看涨结构延续', sub: 'BOS ↑', tone: 'bull-soft' },
   { key: 'choch_bearish', label: '看跌性质转换', sub: 'CHOCH ↓', tone: 'bear' },
   { key: 'bos_bearish', label: '看跌结构延续', sub: 'BOS ↓', tone: 'bear-soft' },
   { key: 'structure_shift_unconfirmed', label: '结构位移未确认', sub: '中性破位', tone: 'neu' },
 ]
+const eventKeyCards = computed(() =>
+  filters.trade_grade
+    ? eventKeyCardsAll.filter((c) => c.key !== 'structure_shift_unconfirmed')
+    : eventKeyCardsAll
+)
 
 const drawerVisible = ref(false)
 const detailItem = ref<SmcEventItem | null>(null)
+const priceActionAnswers = computed(() => {
+  const answers = detailItem.value?.detail?.price_action?.answers
+  if (!answers) return []
+  return ['imbalance_after_sweep', 'structure_shift', 'retest', 'next_liquidity']
+    .map((key) => answers[key])
+    .filter((row): row is { asked: string; text: string; value?: string } => !!row?.asked && !!row?.text)
+})
 
 const recomputeVisible = ref(false)
 const recomputeForm = reactive({
@@ -609,6 +694,9 @@ function buildQueryParams(includePaging = true): SmcEventQueryParams {
     trend: filters.trend || undefined,
     price_adjust: filters.price_adjust || undefined,
     exclude_st: filters.market_type === 'CN' || filters.market_type === 'HK' ? filters.exclude_st : false,
+    trade_grade: filters.trade_grade || undefined,
+    include_bos_continuation:
+      filters.trade_grade && filters.include_bos_continuation ? true : undefined,
     sort_by: filters.sort_by,
     sort_order: filters.sort_order,
     market_type: filters.market_type || 'CN',
@@ -714,12 +802,24 @@ function handleReset() {
   filters.trend = ''
   filters.price_adjust = ''
   filters.exclude_st = false
+  filters.trade_grade = false
+  filters.include_bos_continuation = false
   filters.sort_by = 'trade_date'
   filters.sort_order = 'desc'
   filters.market_type = 'CN'
   filters.period = 'daily'
   page.value = 1
   refreshAll()
+}
+
+function onTradeGradeChange() {
+  if (!filters.trade_grade) {
+    filters.include_bos_continuation = false
+  }
+  if (filters.trade_grade && filters.event_key === 'structure_shift_unconfirmed') {
+    filters.event_key = ''
+  }
+  handleSearch()
 }
 
 function selectEventKey(key: string) {
@@ -741,7 +841,18 @@ async function openDetail(row: SmcEventItem) {
   try {
     const res = await smcEventsService.detail(row.id)
     if (res?.data) {
-      detailItem.value = res.data
+      // 详情接口不带交易级字段，保留列表行上的交易级标注
+      detailItem.value = {
+        ...res.data,
+        trade_grade: row.trade_grade ?? res.data.trade_grade,
+        trade_side: row.trade_side ?? res.data.trade_side,
+        trade_side_label: row.trade_side_label ?? res.data.trade_side_label,
+        trade_zone_kind: row.trade_zone_kind ?? res.data.trade_zone_kind,
+        trade_zone_low: row.trade_zone_low ?? res.data.trade_zone_low,
+        trade_zone_high: row.trade_zone_high ?? res.data.trade_zone_high,
+        trade_zone_label: row.trade_zone_label ?? res.data.trade_zone_label,
+        trade_hint: row.trade_hint ?? res.data.trade_hint,
+      }
     }
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || e?.message || '加载明细失败')
@@ -777,7 +888,11 @@ function formatRecomputeSuccess(d: Record<string, any>): string {
   const skipped = Array.isArray(d.skipped_markets) && d.skipped_markets.length
     ? `；部分类型跳过：${d.skipped_markets.join('；')}`
     : ''
-  return `补算完成：${span}扫描 ${d.screened ?? 0}，命中 ${d.hit_count ?? 0}，写入 ${d.saved ?? 0}${skipped}`
+  const sweeps =
+    d.sweep_hit_count != null
+      ? `，扫单 ${d.sweep_hit_count}（写入 ${d.sweep_saved ?? 0}）`
+      : ''
+  return `补算完成：${span}扫描 ${d.screened ?? 0}，命中 ${d.hit_count ?? 0}，写入 ${d.saved ?? 0}${sweeps}${skipped}`
 }
 
 async function runRecompute(payload: Record<string, any>, loadingText: string) {
@@ -939,6 +1054,14 @@ function dirZh(dir: string | null | undefined): string {
 function eventTagType(row: SmcEventItem): 'danger' | 'success' | 'warning' | 'info' {
   if (row.event_key === 'structure_shift_unconfirmed') return 'warning'
   return row.direction === 'bullish' ? 'danger' : 'success'
+}
+
+function tradeGradeTagType(grade: string | null | undefined): 'danger' | 'warning' | 'info' | 'success' {
+  const g = String(grade || '').toUpperCase()
+  if (g === 'A') return 'danger'
+  if (g === 'B') return 'warning'
+  if (g === 'C') return 'info'
+  return 'success'
 }
 
 function trendTagType(trend: string | null | undefined): 'danger' | 'success' | 'warning' | 'info' {

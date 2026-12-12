@@ -179,11 +179,17 @@ def assemble_period_picks(
         daily_n = int((daily_track_counts or {}).get(code) or 0)
         role = (roles or {}).get(code) or ""
         score = overlap * 10.0 + role_bonus(role) + min(daily_n, 5) * 2.0
+        if meta.get("startup_concept"):
+            score += 5.0
+        if meta.get("concept"):
+            score += 3.0
         ranked.append(
             {
                 "code": code,
                 "name": st.get("name") or meta.get("name") or code,
                 "industry": meta.get("industry") or "",
+                "concept": meta.get("concept") or "",
+                "startup_concept": bool(meta.get("startup_concept")),
                 "stance": "可跟踪",
                 "role": role,
                 "score": round(score, 2),

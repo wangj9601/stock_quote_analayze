@@ -1541,6 +1541,7 @@ def compute_market_env(
         "breadth_series_days": BREADTH_SERIES_DAYS,
         "sh_gap_to_high20": sh_gap,
         "margin": margin,
+        # fgi 在 build_review_snapshot 中补算（依赖百分位与 metrics）
     }
 
 
@@ -1674,6 +1675,23 @@ def build_review_snapshot(
     yesterday = hist[-2] if len(hist) >= 2 else None
     y_vol = (yesterday or {}).get("vol_trillion")
     market_env = compute_market_env(db, d, metrics.get("vol_trillion"), y_vol)
+    try:
+        from backend_core.market_review.fear_greed import compute_fear_greed
+
+        market_env["fgi"] = compute_fear_greed(
+            db, d, metrics=metrics, market_env=market_env
+        )
+    except Exception:
+        logger.exception("恐惧贪婪指数计算失败 %s", d)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        market_env["fgi"] = {
+            "available": False,
+            "trade_date": d,
+            "error": "恐惧贪婪指数计算失败",
+        }
     sector = build_sector_pack(db, d, mainline.get("industry_confirm"))
     focus = _focus_names({"main": sector.get("main"), "sidelines": sector.get("sidelines")})
     source_rows = mainline.get("rows_all") or mainline.get("rows") or []
@@ -1687,6 +1705,32 @@ def build_review_snapshot(
     sector["main_flow_top"] = tape_detail.get("main_flow_top")
     sector["market_leader"] = tape_detail.get("market_leader")
     sector["capital_focus"] = tape_detail.get("capital_focus")
+    try:
+        from backend_core.market_review.sector_crowding import (
+            annotate_sector_with_crowding,
+            compute_sector_crowding,
+        )
+
+        focus_codes = []
+        if sector.get("main") and sector["main"].get("board_code"):
+            focus_codes.append(str(sector["main"]["board_code"]))
+        for side in sector.get("sidelines") or []:
+            if side and side.get("board_code"):
+                focus_codes.append(str(side["board_code"]))
+        crowding = compute_sector_crowding(db, d, focus_codes=focus_codes)
+        annotate_sector_with_crowding(sector, crowding)
+    except Exception:
+        logger.exception("板块拥挤度计算失败 %s", d)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        sector["crowding"] = {
+            "available": False,
+            "trade_date": d,
+            "rows": [],
+            "error": "板块拥挤度计算失败",
+        }
     mainline["sector"] = sector
     try:
         from backend_core.market_review.startup import build_startup_watch
@@ -1748,12 +1792,14 @@ def build_review_snapshot(
     focus_main = []
     if sector.get("main") and sector["main"].get("board_name"):
         focus_main.append(str(sector["main"]["board_name"]))
-    concept_codes = []
-    for row in mainline.get("rows") or []:
-        if not concept_matches_focus(row.get("board_name"), focus_main):
-            continue
-        if row.get("board_code"):
-            concept_codes.append(str(row["board_code"]))
+    from backend_core.market_review.picks import collect_daily_concept_focus
+
+    concept_focus = collect_daily_concept_focus(
+        mainline.get("rows") or [],
+        mainline.get("startup"),
+        focus_main,
+    )
+    concept_codes = [str(x.get("board_code")) for x in concept_focus if x.get("board_code")]
     prev_for_picks = str((yesterday or {}).get("trade_date") or "")[:10] or None
     try:
         rules["picks"] = build_review_picks(
@@ -1765,6 +1811,7 @@ def build_review_snapshot(
             gates=gates,
             concept_board_codes=concept_codes,
             prev_date=prev_for_picks,
+            concept_focus=concept_focus,
         )
     except Exception:
         logger.exception("复盘个股短名单失败")

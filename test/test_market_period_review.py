@@ -6,12 +6,15 @@ from datetime import date
 from backend_core.market_review.compute import calc_arms_trin
 from backend_core.market_review.period import (
     aggregate_daily_rows,
+    aggregate_period_board_startup,
+    aggregate_period_stock_startup,
     breadth_blurb,
     draft_period_text,
     period_bounds,
     previous_bounds,
     reconstruct_period_pct,
     select_persistent,
+    select_persistent_startup,
     summarize_period_breadth,
     weekday_gaps,
 )
@@ -348,3 +351,139 @@ def test_markdown_height_integer_and_pdf_smoke():
     pdf = build_period_review_pdf_bytes(snap)
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 500
+
+
+def _startup_row(kind, code, name, stance, signal="improve_bid"):
+    return {
+        "board_kind": kind,
+        "board_code": code,
+        "board_name": name,
+        "stance": stance,
+        "signal_key": signal,
+        "signal_label": "改善承接" if signal == "improve_bid" else signal,
+    }
+
+
+def test_select_persistent_startup_week_and_month():
+    rows = [
+        {"board_code": "A", "startup_days": 2, "watch_days": 0, "last_stance": "启动"},
+        {"board_code": "B", "startup_days": 1, "watch_days": 2, "last_stance": "观察"},
+        {"board_code": "C", "startup_days": 0, "watch_days": 1, "last_stance": "观察"},
+    ]
+    week = select_persistent_startup(rows, 4, "week")
+    assert {r["board_code"] for r in week} == {"A", "B"}
+    short = select_persistent_startup(rows, 2, "week")
+    assert {r["board_code"] for r in short} == {"A", "B", "C"}
+    month = select_persistent_startup(
+        [
+            {"board_code": "D", "startup_days": 3, "watch_days": 0, "last_stance": "启动"},
+            {"board_code": "E", "startup_days": 1, "watch_days": 3, "last_stance": "观察"},
+            {"board_code": "F", "startup_days": 1, "watch_days": 0, "last_stance": "启动"},
+        ],
+        10,
+        "month",
+    )
+    assert {r["board_code"] for r in month} == {"D", "E"}
+
+
+def test_period_startup_aggregates_board_and_stock():
+    rows = [
+        {
+            "trade_date": "2026-09-14",
+            "mainline_json": {
+                "startup": {
+                    "summary": "day1",
+                    "rows": [
+                        _startup_row("industry", "I1", "IT服务", "启动"),
+                        _startup_row("concept", "C1", "人工智能", "观察", "left_ambush"),
+                    ],
+                },
+                "stock_startup": {
+                    "rows": [
+                        {
+                            "code": "000001",
+                            "name": "平安银行",
+                            "stance": "观察",
+                            "board_name": "银行",
+                            "board_signal": "改善承接",
+                            "reason": "板已改善",
+                        }
+                    ]
+                },
+            },
+        },
+        {
+            "trade_date": "2026-09-15",
+            "mainline_json": {"rows": []},
+        },
+        {
+            "trade_date": "2026-09-16",
+            "mainline_json": {
+                "startup": {
+                    "summary": "day3",
+                    "rows": [
+                        _startup_row("industry", "I1", "IT服务", "启动"),
+                        _startup_row("industry", "I2", "软件开发", "观察", "left_ambush"),
+                        _startup_row("concept", "C1", "人工智能", "启动"),
+                    ],
+                },
+                "stock_startup": {
+                    "rows": [
+                        {
+                            "code": "000001",
+                            "name": "平安银行",
+                            "stance": "启动",
+                            "board_name": "银行",
+                            "board_signal": "改善承接",
+                            "reason": "结构确认",
+                        },
+                        {
+                            "code": "600519",
+                            "name": "贵州茅台",
+                            "stance": "不确认",
+                            "board_name": "白酒",
+                            "board_signal": "改善虚火",
+                        },
+                    ]
+                },
+            },
+        },
+    ]
+    board = aggregate_period_board_startup(rows, kind="week", n_days=3)
+    assert board["covered_days"] == 2
+    assert "缺字段" in board["gap_note"]
+    ind = {r["board_code"]: r for r in board["industry"]["rows"]}
+    assert ind["I1"]["startup_days"] == 2
+    assert ind["I1"]["persistent"] is True
+    assert ind["I2"]["watch_days"] == 1
+    assert ind["I2"]["persistent"] is False
+    con = {r["board_code"]: r for r in board["concept"]["rows"]}
+    assert con["C1"]["startup_days"] == 1
+    assert con["C1"]["watch_days"] == 1
+
+    stock = aggregate_period_stock_startup(rows, kind="week", n_days=3)
+    assert stock["covered_days"] == 2
+    by_code = {r["code"]: r for r in stock["rows"]}
+    assert by_code["000001"]["startup_days"] == 1
+    assert by_code["000001"]["watch_days"] == 1
+    assert by_code["000001"]["last_stance"] == "启动"
+    assert by_code["600519"]["hollow_days"] == 1
+
+    snap = aggregate_daily_rows(
+        rows,
+        kind="week",
+        start=date(2026, 9, 14),
+        end=date(2026, 9, 20),
+        period_key="2026-W38",
+    )
+    assert snap["startup"]["industry"]["rows"][0]["board_name"] == "IT服务"
+    assert snap["stock_startup"]["totals"]["startup"] == 1
+    viewpoint, _ = draft_period_text(snap)
+    assert "持续改善" in viewpoint or "个股启动" in viewpoint or "IT服务" in viewpoint
+    md = render_period_markdown(snap)
+    assert "## 启动观察（区间）" in md
+    assert "## 启动观察（个股·区间）" in md
+    assert "IT服务" in md
+    assert "平安银行" in md
+    pdf = build_period_review_pdf_bytes({**snap, "viewpoint_md": "v", "advice_md": "a", "picks": {}})
+    assert pdf.startswith(b"%PDF")

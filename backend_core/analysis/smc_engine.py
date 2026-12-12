@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""日线 SMC 子集：CHOCH/BOS、订单块（OB）、公允价值缺口（FVG）。
+"""日线 SMC：CHOCH/BOS、订单块（OB）、公允价值缺口（FVG），以及扫单事件链。
 
-复用 ZigZag 标注点与收盘破位缓冲；不替代形态 tactical，不入策略硬筛。
+复用 ZigZag 标注点与收盘破位缓冲。事件链回答扫单后的失衡、结构是否因此转换、
+回踩是否成立、下一笔流动性在哪里。不替代形态 tactical，不入策略硬筛。
 """
 
 from __future__ import annotations
@@ -937,7 +938,9 @@ def analyze_smc(
     zone_merge_ratio: float = ZONE_MERGE_OVERLAP_RATIO,
     remote_pct: float = REMOTE_DISTANCE_PCT,
 ) -> Dict[str, Any]:
-    """完整 SMC 子集分析。"""
+    """SMC 结构，外加扫单事件链的四个回答。"""
+    from backend_core.analysis.smc_price_action import build_price_action_chain
+
     ohlc = parse_ohlc_bars(bars)
     empty = {
         "ok": False,
@@ -946,6 +949,15 @@ def analyze_smc(
         "order_blocks": [],
         "fvgs": [],
         "summary": "样本不足，暂无 SMC 结构事件。",
+        "price_action": build_price_action_chain(
+            [],
+            labeled_zigzag or [],
+            [],
+            [],
+            [],
+            confirm_right=confirm_right,
+            atr=atr,
+        ),
     }
     empty.update(structure_bias_meta("neutral"))
     if len(ohlc) < 3 or len(labeled_zigzag) < 2:
@@ -969,17 +981,30 @@ def analyze_smc(
             last_event = snap
 
     last_close = float(ohlc[-1]["close"])
-    # 先多取再合并/降权，避免截断吃掉可合并成员
-    raw_obs = detect_order_blocks(
-        ohlc, events, max_blocks=max(3, int(max_order_blocks) * 3)
+    # 事件链要用全部 OB/FVG；展示列表仍只合并近端，避免把更早的缺口挤进面板。
+    raw_obs_all = detect_order_blocks(
+        ohlc,
+        events,
+        max_blocks=max(len(events), int(max_order_blocks) * 3, 1),
     )
+    raw_fvgs_all = detect_fvgs(ohlc, atr=atr, max_fvgs=max(len(ohlc), 1))
+    price_action = build_price_action_chain(
+        ohlc,
+        labeled_zigzag,
+        events,
+        raw_obs_all,
+        raw_fvgs_all,
+        confirm_right=confirm_right,
+        atr=atr,
+    )
+    raw_obs = raw_obs_all[: max(3, int(max_order_blocks) * 3)]
     order_blocks = merge_order_blocks(
         raw_obs,
         limit=None,
         last_close=last_close,
         min_overlap_ratio=zone_merge_ratio,
     )
-    raw_fvgs = detect_fvgs(ohlc, atr=atr, max_fvgs=max(4, int(max_fvgs) * 3))
+    raw_fvgs = raw_fvgs_all[: max(4, int(max_fvgs) * 3)]
     fvgs = merge_fvgs(raw_fvgs, limit=None, min_overlap_ratio=zone_merge_ratio)
     _apply_zone_relevance(order_blocks, last_close=last_close, remote_pct=remote_pct)
     _apply_zone_relevance(fvgs, last_close=last_close, remote_pct=remote_pct)
@@ -995,6 +1020,7 @@ def analyze_smc(
         "order_blocks": order_blocks,
         "fvgs": fvgs,
         "summary": summary,
+        "price_action": price_action,
         "params": {
             "confirm_right": int(confirm_right),
             "break_mult_up": BOS_BREAK_MULT_UP,
@@ -1008,6 +1034,8 @@ def analyze_smc(
             "max_fvgs": int(max_fvgs),
             "zone_merge_ratio": float(zone_merge_ratio),
             "remote_distance_pct": float(remote_pct),
+            "displacement_bars": price_action["params"]["displacement_bars"],
+            "structure_link_bars": price_action["params"]["structure_link_bars"],
         },
     }
 

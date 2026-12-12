@@ -54,7 +54,7 @@ def evaluate_structure_hard_gate(
 ) -> Dict[str, Any]:
     """
     混合硬闸：破位支撑 / 贴·超阻力 / 悬空 → 否决正式买点。
-    RR 偏低不在此闸。KDE 无效或无支撑/无阻力（无法判定对应项）时不误杀。
+    RR 偏低不在此闸。KDE 无效时正式买点不成立，不再因为算不出结构而放行。
     """
     cfg = cfg or {}
     enabled = cfg.get("structure_rr_hard_gate_enabled")
@@ -63,7 +63,12 @@ def evaluate_structure_hard_gate(
 
     st = structure if isinstance(structure, dict) else {}
     if not st.get("kde_ok"):
-        return {"blocked": False, "reasons": [], "enabled": True, "skipped": "kde_not_ok"}
+        return {
+            "blocked": True,
+            "reasons": ["结构无效"],
+            "enabled": True,
+            "skipped": "kde_not_ok",
+        }
 
     reasons: List[str] = []
     reason = ""

@@ -189,6 +189,7 @@ def evaluate_structure_exit_rules(
     signal_type: Optional[str] = None,
     channel_lower: Optional[float] = None,
     smc_stop_price: Optional[float] = None,
+    min_hold_bars: int = 0,
 ) -> Dict[str, Any]:
     """
     结构出场：假突破（仅 BREAKOUT）→ 基准止损 → 派发 → 阶梯跟踪 → 到期。
@@ -200,7 +201,7 @@ def evaluate_structure_exit_rules(
     false_days = int(dcfg.get("false_break_days", 3))
     trail_ma = int(dcfg.get("trail_ma", 20))
     trail_fast = int(dcfg.get("trail_ma_fast", 10))
-    arm_gain = float(dcfg.get("trail_arm_gain", 0.03))
+    arm_gain = float(dcfg.get("trail_arm_gain", 0.055))
     lock_gain = max(0.0, float(dcfg.get("profit_lock_gain", 0.10)))
     lock_floor_pct = max(0.0, float(dcfg.get("profit_lock_floor_pct", 0.05)))
     lock_giveback = max(0.0, float(dcfg.get("profit_lock_giveback_pct", 0.08)))
@@ -227,6 +228,9 @@ def evaluate_structure_exit_rules(
             return fb
 
     stop_px = baseline_stop_price(entry_low, buffer)
+    from backend_core.strategies.execution import cap_loss_stop
+
+    stop_px = cap_loss_stop(entry_price, stop_px, float(dcfg.get("max_loss_pct", 0.06)))
     if st == CSB_BREAKOUT and smc_stop_price is not None:
         from backend_core.analysis.smc_price import combine_breakout_stop
 
@@ -257,6 +261,7 @@ def evaluate_structure_exit_rules(
     anchor = str(signal_date or "")[:10]
     below_floor_streak = 0
     below_stop_streak = 0
+    held_bars = 0
 
     for bar in bars_after_entry:
         cl = _f(bar.get("close")) or entry_price
@@ -274,12 +279,30 @@ def evaluate_structure_exit_rules(
             running_high = max(running_high, hi)
             continue
 
+        # A 股入场当日不卖。min_hold_bars=1 时跳过第一根可交易 K 线的出场判断。
+        if held_bars < int(min_hold_bars or 0):
+            held_bars += 1
+            running_high = max(running_high, hi)
+            closes.append(cl)
+            v1 = _f(bar.get("volume"))
+            t1 = _f(bar.get("turnover_rate"))
+            if v1:
+                vols.append(v1)
+            if t1:
+                tos.append(t1)
+            path.append(bar)
+            continue
+        held_bars += 1
+
         if stop_px is not None:
             if cl is not None and cl <= float(stop_px):
                 below_stop_streak += 1
                 if below_stop_streak >= stop_confirm:
                     hit = evaluate_baseline_stop(bar, stop_price=stop_px)
                     if hit:
+                        op = _f(bar.get("open"))
+                        if op is not None and op <= float(stop_px):
+                            hit["exit_price"] = op
                         return hit
             else:
                 below_stop_streak = 0

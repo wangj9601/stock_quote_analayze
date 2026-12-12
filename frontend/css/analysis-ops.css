@@ -1449,6 +1449,19 @@ body.ops-map[data-channel="analyze"] .dr-table td.is-bad {
     color: var(--ops-alert) !important;
 }
 
+body.ops-map[data-channel="analyze"] .dr-stance-startup {
+    color: var(--ops-gold) !important;
+    font-weight: 700;
+}
+
+body.ops-map[data-channel="analyze"] .dr-table tbody tr.dr-row-startup td {
+    background: rgba(201, 162, 39, 0.14) !important;
+}
+
+body.ops-map[data-channel="analyze"] .dr-table tbody tr.dr-row-startup:hover td {
+    background: rgba(201, 162, 39, 0.22) !important;
+}
+
 body.ops-map[data-channel="analyze"] .dr-section .dr-table a.dr-board-link,
 body.ops-map[data-channel="analyze"] .dr-section .dr-table a.dr-stock-link {
     color: var(--ops-gold) !important;

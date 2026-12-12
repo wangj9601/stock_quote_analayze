@@ -204,6 +204,7 @@ class GMSStrategyEngine:
                     buy_type = "左侧"
                 elif right:
                     buy_type = "右侧"
+                both_sides = bool(left and right)
 
                 st = ind.score_total
                 signal_strength = st / 100.0 if st is not None and st > 0 else 0.0
@@ -295,6 +296,7 @@ class GMSStrategyEngine:
                     "momentum_grade": getattr(ind, "momentum_grade", ""),
                     "signal_strength": signal_strength,
                     "buy_type": buy_type,
+                    "signal_mix": "双侧" if both_sides else buy_type,
                     "left_buy_signal": left,
                     "right_buy_signal": right,
                     "sell_signal": sell,

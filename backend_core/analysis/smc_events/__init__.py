@@ -17,6 +17,11 @@ from backend_core.analysis.smc_events.storage import (
     query_smc_events,
     upsert_smc_events,
 )
+from backend_core.analysis.smc_events.trade_grade import (
+    classify_trade_grade,
+    filter_trade_grade_rows,
+    is_trade_grade,
+)
 
 __all__ = [
     "compute_smc_events_for_date",
@@ -29,4 +34,7 @@ __all__ = [
     "get_smc_event_detail",
     "list_available_event_dates",
     "export_smc_events_rows",
+    "classify_trade_grade",
+    "filter_trade_grade_rows",
+    "is_trade_grade",
 ]

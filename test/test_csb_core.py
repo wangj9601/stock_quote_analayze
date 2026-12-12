@@ -72,10 +72,11 @@ def test_compute_score_detail_probe_parts():
         "signal_type": CSB_PROBE,
     }
     sd = compute_score_detail(result, get_default_csb_config())
-    # min(25, 19*1.2)=22.8 + max(0,15*(1-0.022/0.06))=9.5 + min(15,16)=15 +10 +10 +12 = 79.3
-    assert sd["parts"]["squeeze_days"]["score"] == 22.8
+    # 天数峰值 20：25-|19-20|*1.25=23.75；带宽峰值 2%：15*(1-|0.022-0.02|/0.02)=13.5
+    # 回踩峰值 4.5：15-|4-4.5|*4=13；16～25 日加权 8；地量 10 + 换手 10 + PROBE 12
+    assert sd["parts"]["squeeze_days"]["score"] == 23.75
     assert sd["parts"]["entry_type"]["score"] == 12.0
-    assert abs(sd["total"] - 79.3) < 1e-9
+    assert abs(sd["total"] - 90.25) < 1e-9
 
 
 def test_score_premium_after_30_squeeze_days():
@@ -89,7 +90,7 @@ def test_score_premium_after_30_squeeze_days():
         "vol_expand_mult": 2.0,
     }
     sd = compute_score_detail(result, get_default_csb_config())
-    assert sd["parts"]["squeeze_premium"]["score"] == 8.0
+    assert sd["parts"]["squeeze_premium"]["score"] == 0.0
     assert sd["parts"]["spring"]["score"] == 6.0
     # 放量 2.0 倍等于突破阈值，记满分 10，而不是把倍数 2 直接当 2 分
     assert sd["parts"]["vol_expand"]["score"] == 10.0
@@ -283,9 +284,9 @@ def test_breakout_uses_prior_day_setup_when_today_setup_fails():
     bars[-1] = {
         "date": "2024-04-21",
         "open": 10.0,
-        "high": 10.35,
+        "high": 10.50,
         "low": 9.95,
-        "close": 10.30,
+        "close": 10.42,
         "volume": 100,
         "turnover_rate": 3.0,
     }
@@ -319,16 +320,16 @@ def test_breakout_uses_turnover_and_channel_upper():
     bars[-1] = {
         "date": "2024-04-21",
         "open": 10.0,
-        "high": 10.32,
+        "high": 10.50,
         "low": 9.95,
-        "close": 10.30,
+        "close": 10.42,
         "volume": 100,
         "turnover_rate": 3.0,
     }
-    setup = {"setup_ok": True, "channel": {"upper": 10.0, "lower": 9.5, "hh20": 12.0}}
+    setup = {"setup_ok": True, "channel": {"upper": 10.0, "lower": 9.5, "hh20": 10.1}}
     r = detect_breakout(bars, setup, get_default_csb_config())
     assert r["entry_signal"] is True
-    assert r["resistance"] == 10.0
+    assert r["resistance"] == 10.1
     assert r["vol_expand_mult"] == 3.0
 
 

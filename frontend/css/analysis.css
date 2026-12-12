@@ -3185,6 +3185,24 @@ body.ssa-png-capturing .ms-zigzag-svg,
     line-height: 1.45;
     max-width: 52em;
 }
+.ms-pa { margin: 8px 0 10px; max-width: 52em; }
+.ms-pa-list { margin: 4px 0 0; padding-left: 1.2em; }
+.ms-pa-item { margin: 0 0 8px; }
+.ms-pa-q {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+}
+.ms-pa-a {
+    display: block;
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+.ms-pa-a--yes { color: #0f172a; font-weight: 600; }
+.ms-pa-a--wait { color: #9a3412; }
+.ms-pa-a--no { color: #475569; }
 .ms-smc-badge {
     display: inline-block;
     margin-left: 6px;
@@ -5001,6 +5019,13 @@ html.analysis-popup-window .analysis-tabs {
 .dr-pair > div > h3.dr-subhead:first-child { margin-top: 0.35rem; }
 .dr-section ol.dr-summary { margin: 0 0 0.5rem 1.2rem; padding: 0; }
 .dr-summary { margin: 0 0 0.55rem; color: #334155; line-height: 1.55; }
+.dr-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  user-select: none;
+}
 .dr-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem 1rem; align-items: start; }
 .dr-ladder { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0 0 0.7rem; }
 .dr-chip {
@@ -5059,6 +5084,19 @@ html.analysis-popup-window .analysis-tabs {
 .dr-up { color: #dc2626; font-weight: 600; }
 .dr-down { color: #16a34a; font-weight: 600; }
 .dr-flat { color: #64748b; }
+.dr-stance-startup {
+    color: #c2410c;
+    font-weight: 700;
+}
+.dr-table tbody tr.dr-row-startup td {
+    background: #fff7ed;
+}
+.dr-table tbody tr.dr-row-startup:hover td {
+    background: #ffedd5;
+}
+.dr-table tbody tr.dr-row-startup .dr-stance-startup {
+    color: #c2410c;
+}
 .dr-stock { display: inline-flex; align-items: baseline; gap: 0.4rem; flex-wrap: wrap; }
 .dr-code { color: #94a3b8; font-size: 0.78rem; font-variant-numeric: tabular-nums; font-weight: 500; }
 .dr-table a.dr-board-link,
@@ -5073,6 +5111,13 @@ html.analysis-popup-window .analysis-tabs {
 .dr-table a.dr-stock-link:focus {
   text-decoration: underline;
   color: #1e40af;
+}
+.dr-table td.dr-op-cell {
+  white-space: nowrap;
+}
+.dr-table td.dr-op-cell .btn.is-added {
+  opacity: 0.75;
+  cursor: default;
 }
 .dr-editors { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .dr-editors textarea { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.55rem 0.65rem; font-family: inherit; line-height: 1.5; }

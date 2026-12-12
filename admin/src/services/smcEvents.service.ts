@@ -35,6 +35,15 @@ export interface SmcEventItem {
   nearest_fvg_high: number | null
   smc_summary: string
   updated_at: string | null
+  /** 交易级过滤开启时返回 */
+  trade_grade?: string | null
+  trade_side?: string | null
+  trade_side_label?: string | null
+  trade_zone_kind?: string | null
+  trade_zone_low?: number | null
+  trade_zone_high?: number | null
+  trade_zone_label?: string | null
+  trade_hint?: string | null
   detail?: {
     last_event?: Record<string, any>
     order_blocks?: Array<Record<string, any>>
@@ -43,6 +52,9 @@ export interface SmcEventItem {
     trend_meta?: Record<string, any>
     params?: Record<string, any>
     structure_bias_note?: string
+    price_action?: {
+      answers?: Record<string, { asked?: string; value?: string; text?: string }>
+    }
   }
 }
 
@@ -83,6 +95,11 @@ export interface SmcEventQueryParams {
   trend?: string
   price_adjust?: string
   exclude_st?: boolean
+  /** 仅交易级：默认 CHOCH+同向价区，排除 structure_shift_unconfirmed */
+  trade_grade?: boolean
+  min_abs_excess_pct?: number
+  /** 交易级是否纳入 BOS+同向OB（等级 C，默认关） */
+  include_bos_continuation?: boolean
   market_type?: string
   period?: string
   sort_by?: string

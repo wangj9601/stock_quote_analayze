@@ -65,6 +65,14 @@
         </el-table-column>
         <el-table-column prop="note" label="备注" min-width="120" />
       </el-table>
+      <h4>恐惧贪婪指数</h4>
+      <p>{{ fgiSummary }}</p>
+      <el-table v-if="fgiComponentRows.length" :data="fgiComponentRows" size="small" stripe border>
+        <el-table-column prop="name" label="分项" min-width="140" />
+        <el-table-column label="分位" width="100">
+          <template #default="{ row }">{{ fmt(row.score, 1) }}</template>
+        </el-table-column>
+      </el-table>
     </el-card>
 
     <el-card v-if="data" class="dr-block" shadow="never">
@@ -98,6 +106,20 @@
     <el-card v-if="data" class="dr-block" shadow="never">
       <template #header>当日结构</template>
       <p>{{ mainSideText }}</p>
+      <h4>板块拥挤度</h4>
+      <p>{{ crowdingSummary }}</p>
+      <el-table :data="crowdingRows" size="small" stripe border empty-text="暂无">
+        <el-table-column prop="board_name" label="板块" min-width="120" />
+        <el-table-column label="拥挤度" width="90">
+          <template #default="{ row }">{{ fmt(row.crowding, 1) }}</template>
+        </el-table-column>
+        <el-table-column label="额占比%" width="90">
+          <template #default="{ row }">{{ fmt(row.amount_share_pct) }}</template>
+        </el-table-column>
+        <el-table-column label="标记" width="70">
+          <template #default="{ row }">{{ row.high_crowding ? '高' : '' }}</template>
+        </el-table-column>
+      </el-table>
       <h4>领涨行业</h4>
       <el-table :data="visibleLeaders" size="small" stripe border empty-text="暂无">
         <el-table-column prop="board_name" label="板块" min-width="120" />
@@ -257,7 +279,14 @@
       <p class="muted">低迷后的拐头：改善承接为启动，左侧潜伏为观察，改善虚火为不确认。不改主线上榜。全面走强和主升确认不在此列。</p>
       <p class="muted">{{ startupSummary }}</p>
       <p>行业</p>
-      <el-table :data="startupIndustryRows" size="small" stripe border empty-text="暂无">
+      <el-table
+        :data="startupIndustryRows"
+        size="small"
+        stripe
+        border
+        empty-text="暂无"
+        :row-class-name="startupRowClass"
+      >
         <el-table-column label="板块" min-width="120">
           <template #default="{ row }">
             <a
@@ -270,7 +299,11 @@
             <span v-else>{{ row.board_name || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column label="判断" width="80">
+          <template #default="{ row }">
+            <span :class="{ 'dr-stance-startup': isStartupStance(row.stance) }">{{ row.stance || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="signal_label" label="信号" width="110" />
         <el-table-column label="涨跌幅%" width="90">
           <template #default="{ row }"><span :class="tone(row.change_percent)">{{ fmt(row.change_percent) }}</span></template>
@@ -281,7 +314,14 @@
         <el-table-column prop="slope_note" label="斜率" min-width="160" />
       </el-table>
       <p>概念</p>
-      <el-table :data="startupConceptRows" size="small" stripe border empty-text="暂无">
+      <el-table
+        :data="startupConceptRows"
+        size="small"
+        stripe
+        border
+        empty-text="暂无"
+        :row-class-name="startupRowClass"
+      >
         <el-table-column label="板块" min-width="120">
           <template #default="{ row }">
             <a
@@ -294,7 +334,11 @@
             <span v-else>{{ row.board_name || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column label="判断" width="80">
+          <template #default="{ row }">
+            <span :class="{ 'dr-stance-startup': isStartupStance(row.stance) }">{{ row.stance || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="signal_label" label="信号" width="110" />
         <el-table-column label="涨跌幅%" width="90">
           <template #default="{ row }"><span :class="tone(row.change_percent)">{{ fmt(row.change_percent) }}</span></template>
@@ -307,18 +351,83 @@
     </el-card>
 
     <el-card v-if="data" class="dr-block" shadow="never">
+      <template #header>
+        <div class="dr-card-head">
+          <span>交易级 SMC</span>
+          <el-checkbox v-model="smcIncludeBos" size="small" @change="loadSmcTradeGrade">
+            含 BOS 延续(C)
+          </el-checkbox>
+        </div>
+      </template>
+      <p class="muted">
+        少而准：默认 CHOCH + 同向 OB/FVG（A/B），排除结构位移未确认；不自动下单，价区仅供人工确认。
+      </p>
+      <p class="muted">{{ smcTradeGradeSummary }}</p>
+      <el-table
+        v-loading="smcTradeGradeLoading"
+        :data="smcTradeGradeRows"
+        size="small"
+        stripe
+        border
+        empty-text="当日无交易级事件"
+      >
+        <el-table-column label="个股" min-width="140">
+          <template #default="{ row }">
+            <a class="dr-stock-link" :href="stockDetailUrl(row.code, row.name)" target="_blank" rel="noopener noreferrer">{{ row.name || row.code }}</a>
+            <span class="dr-code">{{ row.code }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="等级" width="64">
+          <template #default="{ row }">
+            <el-tag size="small" :type="smcGradeTag(row.trade_grade)" effect="dark">{{ row.trade_grade || '—' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="方向" width="110">
+          <template #default="{ row }">{{ row.trade_side_label || row.trade_side || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="结构" min-width="120">
+          <template #default="{ row }">{{ row.event_key_label || row.event_key || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="超幅%" width="80">
+          <template #default="{ row }"><span :class="tone(row.excess_pct)">{{ fmt(row.excess_pct) }}</span></template>
+        </el-table-column>
+        <el-table-column label="观察价区" min-width="160">
+          <template #default="{ row }">
+            <span v-if="row.trade_zone_low != null">
+              {{ row.trade_zone_label || row.trade_zone_kind || '' }}
+              [{{ fmt(row.trade_zone_low) }}–{{ fmt(row.trade_zone_high) }}]
+            </span>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="trade_hint" label="提示" min-width="200" show-overflow-tooltip />
+      </el-table>
+    </el-card>
+
+    <el-card v-if="data" class="dr-block" shadow="never">
       <template #header>启动观察（个股）</template>
       <p class="muted">低迷后的拐头：启动须 SMC 结构确认；涨停/连板不进启动。不给买卖点，价位见结构资金。与「明日个股·可跟踪」不同。</p>
       <p class="muted">{{ stockStartupSummary }}</p>
       <p class="muted">{{ stockStartupDisclaimer }}</p>
-      <el-table :data="stockStartupRows" size="small" stripe border empty-text="暂无">
+      <el-table
+        :data="stockStartupRows"
+        size="small"
+        stripe
+        border
+        empty-text="暂无"
+        :row-class-name="startupRowClass"
+      >
         <el-table-column label="个股" min-width="140">
           <template #default="{ row }">
             <a class="dr-stock-link" :href="stockDetailUrl(row.code, row.name)" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
             <span class="dr-code">{{ row.code }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="stance" label="判断" width="80" />
+        <el-table-column label="判断" width="80">
+          <template #default="{ row }">
+            <span :class="{ 'dr-stance-startup': isStartupStance(row.stance) }">{{ row.stance || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="reason" label="原因" min-width="100" />
         <el-table-column label="行业" min-width="100">
           <template #default="{ row }">
@@ -388,6 +497,7 @@
         <el-table-column label="个股" min-width="140">
           <template #default="{ row }">{{ row.name }}({{ row.code }})</template>
         </el-table-column>
+        <el-table-column prop="concept" label="概念" min-width="100" />
         <el-table-column label="策略" min-width="100">
           <template #default="{ row }">{{ (row.strategies || []).join('、') || '—' }}</template>
         </el-table-column>
@@ -482,6 +592,7 @@ import {
   exportDailyReviewMd,
   exportDailyReviewPdf,
   getDailyReview,
+  getSmcTradeGrade,
   saveDailyReviewText,
 } from '@/services/marketReview.service'
 import { boardDetailUrl, stockDetailUrl } from '@/utils/publicStockLinks'
@@ -491,6 +602,26 @@ const status = ref('')
 const data = ref<any>(null)
 const viewpoint = ref('')
 const advice = ref('')
+const smcTradeGradeLoading = ref(false)
+const smcTradeGradeRows = ref<any[]>([])
+const smcTradeGradeTotal = ref(0)
+const smcTradeGradeBull = ref(0)
+const smcTradeGradeBear = ref(0)
+const smcIncludeBos = ref(false)
+const smcTradeGradeSummary = computed(() => {
+  if (smcTradeGradeLoading.value) return '加载交易级 SMC…'
+  if (!smcTradeGradeTotal.value) return '当日无交易级事件（默认 A/B）。'
+  return `共 ${smcTradeGradeTotal.value} 条 · 多 ${smcTradeGradeBull.value} / 空 ${smcTradeGradeBear.value}${
+    smcIncludeBos.value ? '（含 BOS C）' : '（仅 CHOCH A/B）'
+  }`
+})
+function smcGradeTag(grade: any): 'danger' | 'warning' | 'info' | 'success' {
+  const g = String(grade || '').toUpperCase()
+  if (g === 'A') return 'danger'
+  if (g === 'B') return 'warning'
+  if (g === 'C') return 'info'
+  return 'success'
+}
 function yesterday(): string {
   const d = new Date()
   d.setDate(d.getDate() - 1)
@@ -644,8 +775,57 @@ const metricCards = computed(() => {
     { label: 'Hi', value: curveCard(d, 'hi', d.hi_value) },
     { label: 'Sp', value: curveCard(d, 'sp', d.sp_value) },
     { label: '盘面', value: (d.rules_json && d.rules_json.tape && d.rules_json.tape.label) || '—' },
+    {
+      label: '恐贪',
+      value: (() => {
+        const f = d?.rules_json?.market_env?.fgi
+        if (!f || f.score == null) return '—'
+        return `${fmt(f.score, 1)}${f.label ? `（${f.label}）` : ''}`
+      })(),
+    },
   ]
 })
+
+const fgiSummary = computed(() => {
+  const f = data.value?.rules_json?.market_env?.fgi
+  if (!f) return '恐惧贪婪：暂无数据（重算日复盘后生成）。'
+  if (f.available && f.score != null) {
+    let s = `读数 ${fmt(f.score, 1)}（${f.label || '—'}），有效分项 ${f.component_count ?? '—'}，历史 ${f.hist_days ?? '—'} 日。`
+    if (f.disclaimer) s += ` ${f.disclaimer}`
+    return s
+  }
+  return f.error || f.note || '恐惧贪婪：暂无读数。'
+})
+
+const fgiComponentRows = computed(() => {
+  const comps = data.value?.rules_json?.market_env?.fgi?.components || {}
+  const names: Record<string, string> = {
+    momentum: '动量(上证涨跌)',
+    breadth: '宽度(上涨占比)',
+    volume: '量能',
+    leverage: '杠杆(两融)',
+    limit_ratio: '涨跌停结构',
+    trin_inv: '阿姆士(反向)',
+    dual_curve: '双曲线',
+    prev_cb: '昨连板溢价',
+  }
+  return Object.keys(names)
+    .filter((k) => comps[k] != null)
+    .map((k) => ({ name: names[k], score: comps[k] }))
+})
+
+const crowdingSummary = computed(() => {
+  const c = data.value?.mainline_json?.sector?.crowding
+  if (!c) return '板块拥挤度：暂无数据。'
+  if (c.available) {
+    let s = `高拥挤（≥${c.threshold ?? 80}）行业 ${c.high_count ?? 0} 个 / 覆盖 ${c.board_count ?? 0} 个。`
+    if (c.disclaimer) s += ` ${c.disclaimer}`
+    return s
+  }
+  return c.error || c.note || '板块拥挤度：暂无数据。'
+})
+
+const crowdingRows = computed(() => data.value?.mainline_json?.sector?.crowding?.rows || [])
 
 function breadthText(d: any): string {
   const b = d?.rules_json?.market_env?.breadth
@@ -752,6 +932,14 @@ function tone(v: any): string {
   return n > 0 ? 'dr-up' : 'dr-down'
 }
 
+function isStartupStance(stance: any): boolean {
+  return String(stance || '').trim() === '启动'
+}
+
+function startupRowClass({ row }: { row: any }): string {
+  return isStartupStance(row?.stance) ? 'dr-row-startup' : ''
+}
+
 function boardHref(kind: 'industry' | 'concept', row: any): string {
   return boardDetailUrl({
     boardKind: kind,
@@ -769,6 +957,40 @@ function applyData(d: any) {
   laggardsExpanded.value = false
 }
 
+async function loadSmcTradeGrade() {
+  if (!tradeDate.value) {
+    smcTradeGradeRows.value = []
+    smcTradeGradeTotal.value = 0
+    return
+  }
+  smcTradeGradeLoading.value = true
+  try {
+    const res = await getSmcTradeGrade(tradeDate.value, {
+      includeBosContinuation: smcIncludeBos.value,
+      pageSize: 50,
+    })
+    if (!res.success) {
+      smcTradeGradeRows.value = []
+      smcTradeGradeTotal.value = 0
+      smcTradeGradeBull.value = 0
+      smcTradeGradeBear.value = 0
+      return
+    }
+    const pack = res.data || {}
+    smcTradeGradeRows.value = pack.items || []
+    smcTradeGradeTotal.value = pack.total || 0
+    smcTradeGradeBull.value = pack.summary?.bullish || 0
+    smcTradeGradeBear.value = pack.summary?.bearish || 0
+  } catch {
+    smcTradeGradeRows.value = []
+    smcTradeGradeTotal.value = 0
+    smcTradeGradeBull.value = 0
+    smcTradeGradeBear.value = 0
+  } finally {
+    smcTradeGradeLoading.value = false
+  }
+}
+
 async function load() {
   if (!tradeDate.value) return
   loading.value = true
@@ -778,6 +1000,8 @@ async function load() {
     if (!res.success || !res.data) {
       status.value = res.message || '暂无快照，请重算'
       data.value = null
+      smcTradeGradeRows.value = []
+      smcTradeGradeTotal.value = 0
       return
     }
     applyData(res.data)
@@ -785,6 +1009,7 @@ async function load() {
     status.value = res.fallback_used
       ? `已加载 ${resolved}（你选择的是 ${tradeDate.value}，自动回退到最近交易日）`
       : `已加载 ${resolved}`
+    await loadSmcTradeGrade()
   } catch (e: any) {
     status.value = e?.message || '加载失败'
   } finally {
@@ -806,6 +1031,7 @@ async function compute() {
     applyData(res.data)
     status.value = `重算完成 · ${res.data?.limit_source || ''} · ${res.data?.season || ''}`
     ElMessage.success('复盘重算完成')
+    await loadSmcTradeGrade()
   } catch (e: any) {
     status.value = e?.message || '重算失败'
     ElMessage.error(status.value)
@@ -933,6 +1159,13 @@ onMounted(() => {
 .dr-block {
   margin-top: 4px;
 }
+.dr-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
 .muted {
   color: #64748b;
   font-size: 13px;
@@ -950,6 +1183,9 @@ onMounted(() => {
 }
 .dr-up { color: #dc2626; font-weight: 600; }
 .dr-down { color: #16a34a; font-weight: 600; }
+.dr-stance-startup { color: #c2410c; font-weight: 700; }
+:deep(.dr-row-startup > td) { background: #fff7ed !important; }
+:deep(.el-table__body tr.dr-row-startup:hover > td) { background: #ffedd5 !important; }
 .dr-code { margin-left: 6px; color: #94a3b8; font-size: 12px; }
 .dr-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
 .dr-index-table { margin-top: 12px; }

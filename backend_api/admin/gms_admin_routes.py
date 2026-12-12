@@ -437,6 +437,12 @@ class BacktestCreateBody(BaseModel):
         le=1,
         description="单笔仓位：每笔投入占组合权益的比例(0~1]，仅 trade_simulation；1 为全仓",
     )
+    max_open_positions: int = Field(
+        5,
+        ge=1,
+        le=50,
+        description="组合最多同时持有的只数；现金或名额不够的新开仓不计入净值",
+    )
     stock_pool_mode: Optional[str] = Field(
         "all",
         description="股票池: all / single / custom / watchlist / gms_watchlist / industry_board / concept_board",
@@ -624,6 +630,7 @@ async def create_backtest(body: BacktestCreateBody, db: Session = Depends(get_db
             "partial_take_ratio": body.partial_take_ratio,
             "time_stop_bars": body.time_stop_bars,
             "position_fraction": body.position_fraction,
+            "max_open_positions": body.max_open_positions,
             "stock_pool_mode": mode,
         }
         if cn_seg:

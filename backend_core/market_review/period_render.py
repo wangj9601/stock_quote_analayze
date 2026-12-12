@@ -30,6 +30,138 @@ def clean_industry_name(name: Any) -> str:
     return s
 
 
+def _startup_period_markdown(snap: Dict[str, Any]) -> List[str]:
+    lines: List[str] = []
+    startup = snap.get("startup") if isinstance(snap.get("startup"), dict) else {}
+    stock = snap.get("stock_startup") if isinstance(snap.get("stock_startup"), dict) else {}
+    lines.append("")
+    lines.append("## 启动观察（区间）")
+    lines.append("")
+    lines.append(
+        "低迷后拐头：区间内统计每日「启动 / 观察 / 不确认」天数；"
+        "持续改善按周启动≥2 或启动+观察≥3，月启动≥3 或启动+观察占比≥30%。"
+        "全面走强与主升确认不在日名单中。"
+    )
+    lines.append("")
+    lines.append(str(startup.get("summary") or "暂无板块启动观察汇总。"))
+    if startup.get("gap_note"):
+        lines.append("")
+        lines.append(str(startup.get("gap_note")))
+    for label, key in (("行业", "industry"), ("概念", "concept")):
+        side = startup.get(key) if isinstance(startup.get(key), dict) else {}
+        rows = list(side.get("rows") or [])
+        lines.append("")
+        lines.append(f"### {label}")
+        lines.append("")
+        lines.append("| 板块 | 启动天数 | 观察天数 | 不确认天数 | 期末判断 | 信号 | 持续改善 |")
+        lines.append("| --- | ---: | ---: | ---: | --- | --- | --- |")
+        if not rows:
+            lines.append("| 暂无 | — | — | — | — | — | — |")
+        else:
+            for row in rows[:40]:
+                lines.append(
+                    f"| {row.get('board_name') or '—'} | {int(row.get('startup_days') or 0)} | "
+                    f"{int(row.get('watch_days') or 0)} | {int(row.get('hollow_days') or 0)} | "
+                    f"{row.get('last_stance') or '—'} | {row.get('last_signal_label') or '—'} | "
+                    f"{'是' if row.get('persistent') else '否'} |"
+                )
+    lines.append("")
+    lines.append("## 启动观察（个股·区间）")
+    lines.append("")
+    lines.append(
+        "启动须 SMC 结构确认；涨停/连板不计入启动。区间汇总不等于买卖点。"
+    )
+    lines.append("")
+    lines.append(str(stock.get("summary") or "暂无个股启动观察汇总。"))
+    if stock.get("disclaimer"):
+        lines.append("")
+        lines.append(str(stock.get("disclaimer")))
+    lines.append("")
+    lines.append("| 个股 | 启动天数 | 观察天数 | 不确认天数 | 期末判断 | 行业 | 板信号 | 持续改善 |")
+    lines.append("| --- | ---: | ---: | ---: | --- | --- | --- | --- |")
+    stock_rows = list(stock.get("rows") or [])
+    if not stock_rows:
+        lines.append("| 暂无 | — | — | — | — | — | — | — |")
+    else:
+        for row in stock_rows[:50]:
+            name = f"{row.get('name') or ''} {row.get('code') or ''}".strip() or "—"
+            lines.append(
+                f"| {name} | {int(row.get('startup_days') or 0)} | "
+                f"{int(row.get('watch_days') or 0)} | {int(row.get('hollow_days') or 0)} | "
+                f"{row.get('last_stance') or '—'} | {clean_industry_name(row.get('board_name')) or '—'} | "
+                f"{row.get('last_signal_label') or '—'} | "
+                f"{'是' if row.get('persistent') else '否'} |"
+            )
+    return lines
+
+
+def _startup_side_html(side: Any, empty: str = "暂无") -> str:
+    pack = side if isinstance(side, dict) else {}
+    rows = list(pack.get("rows") or [])
+    body = [
+        [
+            row.get("board_name") or "—",
+            int(row.get("startup_days") or 0),
+            int(row.get("watch_days") or 0),
+            int(row.get("hollow_days") or 0),
+            row.get("last_stance") or "—",
+            row.get("last_signal_label") or "—",
+            "是" if row.get("persistent") else "否",
+        ]
+        for row in rows[:40]
+    ]
+    if not body:
+        body = [[empty, "—", "—", "—", "—", "—", "—"]]
+    return _table(
+        ["板块", "启动天数", "观察天数", "不确认", "期末判断", "信号", "持续"],
+        body,
+        ["22%", "12%", "12%", "10%", "12%", "20%", "12%"],
+    )
+
+
+def _startup_period_html(snap: Dict[str, Any]) -> str:
+    startup = snap.get("startup") if isinstance(snap.get("startup"), dict) else {}
+    stock = snap.get("stock_startup") if isinstance(snap.get("stock_startup"), dict) else {}
+    stock_body = [
+        [
+            f"{row.get('name') or ''} {row.get('code') or ''}".strip() or "—",
+            int(row.get("startup_days") or 0),
+            int(row.get("watch_days") or 0),
+            int(row.get("hollow_days") or 0),
+            row.get("last_stance") or "—",
+            clean_industry_name(row.get("board_name")) or "—",
+            row.get("last_signal_label") or "—",
+            "是" if row.get("persistent") else "否",
+        ]
+        for row in (stock.get("rows") or [])[:50]
+    ]
+    if not stock_body:
+        stock_body = [["暂无", "—", "—", "—", "—", "—", "—", "—"]]
+    parts = [
+        "<h2>启动观察（区间）</h2>",
+        "<p class='muted'>低迷后拐头：汇总每日启动/观察/不确认天数；持续改善口径与周月主线同类。</p>",
+        f"<p>{_esc(startup.get('summary') or '暂无板块启动观察汇总。')}</p>",
+    ]
+    if startup.get("gap_note"):
+        parts.append(f"<p class='muted'>{_esc(startup.get('gap_note'))}</p>")
+    parts.append("<h3>行业</h3>")
+    parts.append(_startup_side_html(startup.get("industry")))
+    parts.append("<h3>概念</h3>")
+    parts.append(_startup_side_html(startup.get("concept")))
+    parts.append("<h2>启动观察（个股·区间）</h2>")
+    parts.append(f"<p>{_esc(stock.get('summary') or '暂无个股启动观察汇总。')}</p>")
+    if stock.get("disclaimer"):
+        parts.append(f"<p class='muted'>{_esc(stock.get('disclaimer'))}</p>")
+    parts.append(
+        _table(
+            ["个股", "启动天数", "观察天数", "不确认", "期末判断", "行业", "板信号", "持续"],
+            stock_body,
+            ["18%", "10%", "10%", "10%", "10%", "14%", "14%", "14%"],
+        )
+    )
+    return "\n".join(parts)
+
+
 def _num(v: Any, digits: int = 2) -> str:
     if v is None or v == "":
         return "—"
@@ -98,6 +230,8 @@ def render_period_markdown(snap: Dict[str, Any]) -> str:
         lines.append("| — | — | — | — |")
     lines.append("")
     lines.extend(_breadth_md(snap))
+    lines.extend(_fgi_md(snap))
+    lines.extend(_crowding_md(snap))
     lines.append("## 趋势路径")
     lines.append("")
     delta = snap.get("delta") or {}
@@ -138,6 +272,7 @@ def render_period_markdown(snap: Dict[str, Any]) -> str:
     if ind.get("summary"):
         lines.append("")
         lines.append(f"期末行业赛道：{ind.get('summary')}")
+    lines.extend(_startup_period_markdown(snap))
     lines.append("")
     lines.append("## 情绪路径")
     lines.append("")
@@ -182,6 +317,66 @@ def _mult_text(trin: Any) -> str:
     if mult is None:
         return ""
     return f"，上涨股人均成交额约为下跌股的 {mult} 倍"
+
+
+def _fgi_md(snap: Dict[str, Any]) -> List[str]:
+    fgi = snap.get("fgi") if isinstance(snap.get("fgi"), dict) else {}
+    lines = ["## 恐惧贪婪指数", ""]
+    if not fgi.get("available"):
+        lines.append(str(fgi.get("note") or "区间内暂无恐惧贪婪指数。请先重算日复盘。"))
+        lines.append("")
+        return lines
+    lines.append(
+        f"日均 {_num(fgi.get('avg_score'), 1)}（{_num(fgi.get('min_score'), 1)}–"
+        f"{_num(fgi.get('max_score'), 1)}）；极恐 {int(fgi.get('extreme_fear_days') or 0)} 天、"
+        f"恐慌 {int(fgi.get('fear_days') or 0)} 天、中性 {int(fgi.get('neutral_days') or 0)} 天、"
+        f"贪婪 {int(fgi.get('greed_days') or 0)} 天、极贪 {int(fgi.get('extreme_greed_days') or 0)} 天。"
+    )
+    start = fgi.get("start") or {}
+    end = fgi.get("end") or {}
+    lines.append(
+        f"期初 {start.get('trade_date') or '—'} {_num(start.get('score'), 1)}"
+        f"（{start.get('label') or '—'}）→ 期末 {end.get('trade_date') or '—'} "
+        f"{_num(end.get('score'), 1)}（{end.get('label') or '—'}）。"
+    )
+    if fgi.get("disclaimer"):
+        lines.append(str(fgi.get("disclaimer")))
+    lines.append("")
+    lines.append("| 日期 | 指数 | 档位 |")
+    lines.append("| --- | ---: | --- |")
+    for row in fgi.get("series") or []:
+        lines.append(
+            f"| {row.get('trade_date') or '—'} | {_num(row.get('score'), 1)} | "
+            f"{row.get('label') or '—'} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _crowding_md(snap: Dict[str, Any]) -> List[str]:
+    crowding = snap.get("crowding") if isinstance(snap.get("crowding"), dict) else {}
+    lines = ["## 板块拥挤度", ""]
+    if not crowding.get("available"):
+        lines.append(str(crowding.get("note") or "区间内暂无板块拥挤度。请先重算日复盘。"))
+        lines.append("")
+        return lines
+    lines.append(
+        f"高拥挤交易日 {int(crowding.get('high_crowding_days') or 0)}/"
+        f"{int(crowding.get('covered_days') or 0)}（阈值 ≥{_num(crowding.get('threshold'), 0)}）。"
+    )
+    if crowding.get("disclaimer"):
+        lines.append(str(crowding.get("disclaimer")))
+    lines.append("")
+    lines.append("| 板块 | 高拥挤天数 | 上榜天数 | 日均拥挤度 | 期末拥挤度 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: |")
+    for row in crowding.get("boards") or []:
+        lines.append(
+            f"| {row.get('board_name') or row.get('board_code') or '—'} | "
+            f"{int(row.get('high_days') or 0)} | {int(row.get('appear_days') or 0)} | "
+            f"{_num(row.get('avg_crowding'), 1)} | {_num(row.get('last_crowding'), 1)} |"
+        )
+    lines.append("")
+    return lines
 
 
 def _breadth_md(snap: Dict[str, Any]) -> List[str]:
@@ -292,6 +487,74 @@ def _breadth_html(snap: Dict[str, Any]) -> str:
     )
 
 
+def _fgi_html(snap: Dict[str, Any]) -> str:
+    fgi = snap.get("fgi") if isinstance(snap.get("fgi"), dict) else {}
+    if not fgi.get("available"):
+        note = fgi.get("note") or "区间内暂无恐惧贪婪指数。请先重算日复盘。"
+        return f"<h2>恐惧贪婪指数</h2><p>{_esc(note)}</p>"
+    start = fgi.get("start") or {}
+    end = fgi.get("end") or {}
+    summary = (
+        f"日均 {_esc(_num(fgi.get('avg_score'), 1))}（{_esc(_num(fgi.get('min_score'), 1))}–"
+        f"{_esc(_num(fgi.get('max_score'), 1))}）；极恐 {int(fgi.get('extreme_fear_days') or 0)} 天、"
+        f"恐慌 {int(fgi.get('fear_days') or 0)} 天、贪婪 {int(fgi.get('greed_days') or 0)} 天、"
+        f"极贪 {int(fgi.get('extreme_greed_days') or 0)} 天。"
+        f"期初 {_esc(start.get('trade_date') or '—')} {_esc(_num(start.get('score'), 1))} → "
+        f"期末 {_esc(end.get('trade_date') or '—')} {_esc(_num(end.get('score'), 1))}。"
+    )
+    body = [
+        [row.get("trade_date"), _num(row.get("score"), 1), row.get("label") or "—"]
+        for row in (fgi.get("series") or [])
+    ]
+    disc = (
+        f"<p class='muted'>{_esc(fgi.get('disclaimer'))}</p>"
+        if fgi.get("disclaimer")
+        else ""
+    )
+    return (
+        "<h2>恐惧贪婪指数</h2>"
+        f"<p>{summary}</p>"
+        f"{disc}"
+        + _table(["日期", "指数", "档位"], body, ["34%", "33%", "33%"])
+    )
+
+
+def _crowding_html(snap: Dict[str, Any]) -> str:
+    crowding = snap.get("crowding") if isinstance(snap.get("crowding"), dict) else {}
+    if not crowding.get("available"):
+        note = crowding.get("note") or "区间内暂无板块拥挤度。请先重算日复盘。"
+        return f"<h2>板块拥挤度</h2><p>{_esc(note)}</p>"
+    summary = (
+        f"高拥挤交易日 {int(crowding.get('high_crowding_days') or 0)}/"
+        f"{int(crowding.get('covered_days') or 0)}（阈值 ≥{_esc(_num(crowding.get('threshold'), 0))}）。"
+    )
+    body = [
+        [
+            row.get("board_name") or row.get("board_code"),
+            int(row.get("high_days") or 0),
+            int(row.get("appear_days") or 0),
+            _num(row.get("avg_crowding"), 1),
+            _num(row.get("last_crowding"), 1),
+        ]
+        for row in (crowding.get("boards") or [])
+    ]
+    disc = (
+        f"<p class='muted'>{_esc(crowding.get('disclaimer'))}</p>"
+        if crowding.get("disclaimer")
+        else ""
+    )
+    return (
+        "<h2>板块拥挤度</h2>"
+        f"<p>{summary}</p>"
+        f"{disc}"
+        + _table(
+            ["板块", "高拥挤天数", "上榜天数", "日均拥挤度", "期末拥挤度"],
+            body,
+            ["28%", "18%", "18%", "18%", "18%"],
+        )
+    )
+
+
 def _picks_md(picks: Dict[str, Any], nxt: str) -> List[str]:
     lines = [f"## {nxt}个股", "", picks.get("disclaimer") or "", ""]
     if picks.get("note"):
@@ -313,11 +576,11 @@ def _picks_md(picks: Dict[str, Any], nxt: str) -> List[str]:
     if track:
         lines.append("### 可跟踪")
         lines.append("")
-        lines.append("| 个股 | 行业 | 立场 | 区间涨跌% | 形态 | 触发 |")
-        lines.append("| --- | --- | --- | ---: | --- | --- |")
+        lines.append("| 个股 | 概念 | 行业 | 立场 | 区间涨跌% | 形态 | 触发 |")
+        lines.append("| --- | --- | --- | --- | ---: | --- | --- |")
         for row in track:
             lines.append(
-                f"| {_name(row)} | {_industry_cell(row)} | {row.get('stance') or '—'} | "
+                f"| {_name(row)} | {row.get('concept') or '—'} | {_industry_cell(row)} | {row.get('stance') or '—'} | "
                 f"{_num(row.get('period_pct'))} | {_pattern_zh(row.get('pattern'))} | {row.get('trigger') or '—'} |"
             )
         lines.append("")
@@ -403,6 +666,8 @@ def build_period_review_html(snap: Dict[str, Any]) -> str:
     curve = snap.get("curve") or {}
     picks_html = _picks_html(picks, nxt)
     breadth_html = _breadth_html(snap)
+    fgi_html = _fgi_html(snap)
+    crowding_html = _crowding_html(snap)
     css = f"""
     @page {{ size: A4; margin: 12mm 11mm 14mm 11mm; }}
     body {{ font-family: {font}; font-size: 9.5pt; color: #1f2937; line-height: 1.45; }}
@@ -436,6 +701,8 @@ def build_period_review_html(snap: Dict[str, Any]) -> str:
 <p>日均成交 {_esc(_num(snap.get('vol_avg')))} 万亿，上一期日均 {_esc(_num(snap.get('prev_vol_avg')))} 万亿。</p>
 {_table(["指数", "期初收盘", "期末收盘", "区间涨跌%"], idx_body, ["28%", "24%", "24%", "24%"])}
 {breadth_html}
+{fgi_html}
+{crowding_html}
 <h2>趋势路径</h2>
 <p>高度 {_esc(_delta_line(delta.get('height') or {}, '板', 0))}；连板 {_esc(_delta_line(delta.get('cb_count') or {}, '家', 0))}。</p>
 {_table(["日期", "高度", "连板", "季节", "成交(万亿)", "盘面"], path_body, ["18%", "12%", "12%", "14%", "22%", "22%"])}
@@ -443,6 +710,7 @@ def build_period_review_html(snap: Dict[str, Any]) -> str:
 {_table(["门槛", "标准", "达标天数"], gate_body, ["34%", "40%", "26%"])}
 <h2>主线持续性</h2>
 {_table(["概念", "上榜天数", "期末定性", "持续"], main_body, ["34%", "18%", "28%", "20%"])}
+{_startup_period_html(snap)}
 <h2>情绪路径</h2>
 <p>{_esc(seasons)}。切换 {snap.get('season_switches') or 0} 次。</p>
 <h2>双曲线</h2>
@@ -477,6 +745,7 @@ def _picks_html(picks: Dict[str, Any], nxt: str) -> str:
         body = [
             [
                 f"{r.get('name') or ''} {r.get('code') or ''}",
+                r.get("concept") or "—",
                 _industry_cell(r),
                 r.get("stance") or "—",
                 _signed(r.get("period_pct")),
@@ -486,7 +755,13 @@ def _picks_html(picks: Dict[str, Any], nxt: str) -> str:
             for r in track
         ]
         parts.append("<h3>可跟踪</h3>")
-        parts.append(_table(["个股", "行业", "立场", "区间涨跌%", "形态", "触发"], body, ["18%", "14%", "12%", "14%", "14%", "28%"]))
+        parts.append(
+            _table(
+                ["个股", "概念", "行业", "立场", "区间涨跌%", "形态", "触发"],
+                body,
+                ["16%", "14%", "12%", "10%", "12%", "12%", "24%"],
+            )
+        )
     sideline = picks.get("sideline") or []
     if sideline:
         body = [

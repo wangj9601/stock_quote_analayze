@@ -53,11 +53,11 @@ def test_size_filter_or_total_ok_shares_fail():
 
 def test_size_filter_or_shares_ok_total_fail():
     cfg = get_default_sbbr_config()
-    # 总市值过大，流通股本 20 亿股 > 5 → OR 通过
+    # 总市值过大时，流通股本再多也不算做小
     r = evaluate_size(total_shares=1e10, free_float_shares=20e8, close=100, config=cfg)
-    assert r["size_ok"] is True
+    assert r["size_ok"] is False
     assert r["circ_shares_yi"] == 20.0
-    assert r["size_reason"] == "circ_shares_ok"
+    assert r["size_reason"] == "out_of_range"
 
 
 def test_size_filter_circ_shares_too_small_and_tiny_mv():

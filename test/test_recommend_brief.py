@@ -204,7 +204,7 @@ def test_normalize_minmax_and_rpe():
     urt_norms = sorted(r["quality_norm"] for r in normed["urt"])
     assert urt_norms[0] == 0.0
     assert urt_norms[1] == 100.0
-    assert normed["sbbr"][0]["quality_norm"] == 50.0
+    assert normed["sbbr"][0]["quality_norm"] is None
     assert normed["rpe"][0]["quality_norm"] is not None
 
     merged = {

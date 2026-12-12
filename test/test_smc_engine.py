@@ -189,6 +189,8 @@ def test_analyze_smc_keys():
     assert "order_blocks" in smc
     assert "fvgs" in smc
     assert "summary" in smc
+    assert "price_action" in smc
+    assert "answers" in smc["price_action"]
     assert smc["structure_bias"] in ("bullish", "bearish", "neutral")
     assert smc["structure_bias_basis"] == "hh_hl_trend"
     assert smc["structure_bias_label"] in ("看涨", "看跌", "中性")
@@ -418,3 +420,85 @@ def test_atr_buffer_filters_noise_break():
     assert not any(e.get("direction") == "bullish" for e in noisy)
     plain = detect_structure_events(ohlc, labeled, confirm_right=0)
     assert any(e.get("direction") == "bullish" for e in plain)
+
+
+def _chain_bars(last_leg):
+    """空头摆动后，在 index 40 扫等低，其后走势由 last_leg 决定。"""
+    base = date(2024, 1, 1)
+    bars = []
+    for i in range(40):
+        bars.append(_bar(base + timedelta(days=i), 16.0, 16.15, 15.85, 16.0))
+    for i, leg in enumerate(last_leg):
+        o, h, l, c = leg
+        bars.append(_bar(base + timedelta(days=40 + i), o, h, l, c))
+    labeled = [
+        {"index": 6, "kind": "high", "price": 19.0, "date": "2024-01-07", "structure": "—"},
+        {"index": 12, "kind": "low", "price": 15.2, "date": "2024-01-13", "structure": "—"},
+        {"index": 18, "kind": "high", "price": 17.5, "date": "2024-01-19", "structure": "LH"},
+        {"index": 24, "kind": "low", "price": 14.05, "date": "2024-01-25", "structure": "LL"},
+        {"index": 30, "kind": "high", "price": 16.4, "date": "2024-01-31", "structure": "LH"},
+        {"index": 36, "kind": "low", "price": 14.0, "date": "2024-02-06", "structure": "LL"},
+    ]
+    return bars, labeled
+
+
+def _answers(last_leg):
+    bars, labeled = _chain_bars(last_leg)
+    smc = analyze_smc(bars, labeled, confirm_right=2, atr=0.5)
+    assert smc["ok"] is True
+    return smc["price_action"]["answers"]
+
+
+def test_sweep_chain_answers_imbalance_choch_retest_and_target():
+    """扫等低 → 看涨 FVG → CHOCH → 离开后再回踩守住 → 上方未扫高点。"""
+    answers = _answers(
+        [
+            (14.4, 14.8, 13.4, 14.5),  # 40 扫 14.00
+            (14.6, 15.3, 14.5, 15.1),  # 41
+            (15.4, 17.2, 15.7, 17.0),  # 42 缺口 + CHOCH
+            (16.4, 16.8, 16.2, 16.6),  # 43 离开缺口
+            (16.5, 16.7, 16.3, 16.5),  # 44
+            (16.2, 16.3, 15.2, 15.9),  # 45 回到缺口且守住
+        ]
+    )
+    assert answers["imbalance_after_sweep"]["value"] == "yes"
+    assert "等低点" in answers["imbalance_after_sweep"]["text"]
+    assert answers["structure_shift"]["value"] == "choch"
+    assert answers["structure_shift"]["event_key"] == "choch_bullish"
+    assert answers["retest"]["value"] == "held"
+    assert answers["next_liquidity"]["value"] == "found"
+    assert answers["next_liquidity"]["price"] == 17.5
+    assert answers["next_liquidity"]["side"] == "buy_side"
+    assert "进场目标" not in answers["next_liquidity"]["text"]
+
+
+def test_structure_without_imbalance_is_not_caused_by_the_sweep():
+    """扫单后直接拉升、没有缺口时，即使收盘破了摆动高，也不算这次扫单造成的转换。"""
+    answers = _answers(
+        [
+            (14.4, 16.2, 13.4, 14.5),
+            (14.7, 16.3, 14.6, 14.8),
+            (15.2, 17.2, 15.3, 17.0),
+            (16.4, 16.9, 16.2, 16.7),
+            (16.5, 16.8, 16.4, 16.6),
+        ]
+    )
+    assert answers["imbalance_after_sweep"]["value"] == "no"
+    assert answers["structure_shift"]["value"] == "no"
+    assert "不能算这次扫单造成的" in answers["structure_shift"]["text"]
+    assert answers["retest"]["value"] == "not_ready"
+
+
+def test_retest_fails_when_close_breaks_the_gap():
+    answers = _answers(
+        [
+            (14.4, 14.8, 13.4, 14.5),
+            (14.6, 15.3, 14.5, 15.1),
+            (15.4, 17.2, 15.7, 17.0),
+            (16.0, 16.2, 13.8, 14.0),
+        ]
+    )
+    assert answers["imbalance_after_sweep"]["value"] == "yes"
+    assert answers["structure_shift"]["value"] == "choch"
+    assert answers["retest"]["value"] == "failed"
+    assert "不再作为这笔扫单的进场目标" in answers["next_liquidity"]["text"]

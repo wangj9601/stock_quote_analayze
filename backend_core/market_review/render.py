@@ -181,8 +181,8 @@ def _picks_markdown(picks: Dict[str, Any]) -> List[str]:
             [
                 "## **可跟踪**",
                 "",
-                "| 个股 | 策略 | 立场 | 支撑 | 压力 | 明日触发 | 形态 | MACD | RSI | KDJ | 趋势 |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "| 个股 | 概念 | 策略 | 立场 | 支撑 | 压力 | 明日触发 | 形态 | MACD | RSI | KDJ | 趋势 |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ]
         )
         for row in track:
@@ -192,7 +192,7 @@ def _picks_markdown(picks: Dict[str, Any]) -> List[str]:
             if brief:
                 stance = f"{stance}（简报{brief}）"
             lines.append(
-                f"| {_name_cell(row)} | {strategies} | {stance} | {_fmt(row.get('p_sup'))} | "
+                f"| {_name_cell(row)} | {row.get('concept') or '--'} | {strategies} | {stance} | {_fmt(row.get('p_sup'))} | "
                 f"{_fmt(row.get('p_res'))} | {row.get('trigger') or '--'} | {row.get('pattern') or '--'} | "
                 f"{row.get('macd') or '--'} | {_fmt(row.get('rsi'))} | {row.get('kdj') or '--'} | {row.get('trend') or '--'} |"
             )
@@ -380,6 +380,42 @@ def render_markdown(snapshot: Dict[str, Any]) -> str:
                 f"> {margin.get('disclaimer') or '两融为公开披露旁证，不能证明机构爆仓。'}"
             )
             lines.append("")
+        fgi = env.get("fgi") if isinstance(env.get("fgi"), dict) else {}
+        if fgi.get("available") and fgi.get("score") is not None:
+            lines.append("### **恐惧贪婪指数**")
+            lines.append("")
+            lines.append(
+                f"读数 **{fgi.get('score')}**（{fgi.get('label') or '--'}），"
+                f"有效分项 {fgi.get('component_count') or '--'} / 历史 {fgi.get('hist_days') or '--'} 日。"
+            )
+            if fgi.get("note"):
+                lines.append(str(fgi.get("note")))
+            comps = fgi.get("components") or {}
+            if comps:
+                lines.append("")
+                lines.extend(
+                    [
+                        "| 分项 | 分位 |",
+                        "| :--- | :--- |",
+                    ]
+                )
+                _comp_names = {
+                    "momentum": "动量(上证涨跌)",
+                    "breadth": "宽度(上涨占比)",
+                    "volume": "量能",
+                    "leverage": "杠杆(两融)",
+                    "limit_ratio": "涨跌停结构",
+                    "trin_inv": "阿姆士(反向)",
+                    "dual_curve": "双曲线",
+                    "prev_cb": "昨连板溢价",
+                }
+                for key, title in _comp_names.items():
+                    if comps.get(key) is None:
+                        continue
+                    lines.append(f"| {title} | {_fmt(comps.get(key), 1)} |")
+            lines.append("")
+            lines.append(f"> {fgi.get('disclaimer') or ''}")
+            lines.append("")
 
     lines.extend(
         [
@@ -445,13 +481,19 @@ def render_markdown(snapshot: Dict[str, Any]) -> str:
         or sector.get("flow_top")
         or sector.get("market_leader")
         or sector.get("capital_focus")
+        or (isinstance(sector.get("crowding"), dict) and sector["crowding"].get("available"))
     ):
         main = sector.get("main") or {}
         if main.get("board_name"):
             yi = _yi_cell(main)
+            crowd_bit = ""
+            if main.get("crowding") is not None:
+                crowd_bit = f"，拥挤度 {_fmt(main.get('crowding'), 1)}"
+                if main.get("high_crowding"):
+                    crowd_bit += "（高）"
             lines.append(
                 f"**当日主线**：{main.get('board_name')}，涨跌幅 {_fmt(main.get('change_percent'))}%，"
-                f"净流入 {yi} 亿。"
+                f"净流入 {yi} 亿{crowd_bit}。"
             )
         else:
             lines.append("**当日主线**：不明确。")
@@ -459,6 +501,30 @@ def render_markdown(snapshot: Dict[str, Any]) -> str:
         if sides:
             lines.append(f"**支线**：{'、'.join(sides)}。")
         lines.append("")
+
+        crowding = sector.get("crowding") if isinstance(sector.get("crowding"), dict) else {}
+        if crowding.get("available") and (crowding.get("rows") or []):
+            lines.append("## **板块拥挤度**")
+            lines.append("")
+            lines.append(
+                f"高拥挤（≥{_fmt(crowding.get('threshold'), 0)}）行业 "
+                f"{crowding.get('high_count') or 0} 个 / 覆盖 {crowding.get('board_count') or 0} 个。"
+            )
+            lines.append("")
+            lines.append("| 板块 | 拥挤度 | 额占比% | 额占比分位 | 相对量分位 | 涨跌幅% | 净流入(亿) |")
+            lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+            for row in (crowding.get("rows") or [])[:10]:
+                flag = "⚠" if row.get("high_crowding") else ""
+                lines.append(
+                    f"| {row.get('board_name') or row.get('board_code')}{flag} | "
+                    f"{_fmt(row.get('crowding'), 1)} | {_fmt(row.get('amount_share_pct'))} | "
+                    f"{_fmt(row.get('amount_share_percentile'), 1)} | "
+                    f"{_fmt(row.get('rel_volume_percentile'), 1)} | "
+                    f"{_fmt(row.get('change_percent'))} | {_fmt(row.get('main_net_inflow_yi'))} |"
+                )
+            lines.append("")
+            lines.append(f"> {crowding.get('disclaimer') or ''}")
+            lines.append("")
 
         def _chg_table(title: str, rows: List[Dict[str, Any]], *, top_n: int = 10) -> None:
             if not rows:

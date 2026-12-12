@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from urllib.parse import quote
 
 from backend_api.database import get_db
+from backend_core.analysis.smc_events.storage import query_smc_events
 from backend_core.market_review.compute import (
     build_review_snapshot,
     get_review_snapshot,
@@ -182,6 +183,37 @@ async def api_get_daily(
         "resolved_trade_date": d,
         "fallback_used": False,
     }
+
+
+@router.get("/smc-trade-grade")
+async def api_smc_trade_grade(
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    include_bos_continuation: bool = Query(
+        False, description="是否纳入 BOS+同向OB（等级 C，默认关）"
+    ),
+    exclude_st: bool = Query(True, description="排除名称含 ST / 退"),
+    market_type: str = Query("CN"),
+    period: str = Query("daily"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """复盘页交易级 SMC 列表：CHOCH+同向价区，默认不含 BOS 延续。"""
+    d = _norm_date(trade_date)
+    data = query_smc_events(
+        db,
+        trade_date=d,
+        exclude_st=exclude_st,
+        trade_grade=True,
+        include_bos_continuation=include_bos_continuation,
+        market_type=str(market_type or "CN").strip().upper() or "CN",
+        period=str(period or "daily").strip().lower() or "daily",
+        sort_by="excess_pct",
+        sort_order="desc",
+        page=page,
+        page_size=page_size,
+    )
+    return {"success": True, "data": data, "trade_date": d}
 
 
 @router.put("/daily")

@@ -1,0 +1,35 @@
+{
+  "generated_at": "2026-12-12T21:46:56",
+  "start": "2026-11-11",
+  "end": "2026-12-12",
+  "min_abs_excess_pct": 0.8,
+  "include_bos_continuation": false,
+  "exclude_st": true,
+  "wide_event_count": 8310,
+  "trade_grade_count": 2247,
+  "compression_ratio": 0.2704,
+  "by_grade": {
+    "A": 2145,
+    "B": 102
+  },
+  "by_side": {
+    "long": 1972,
+    "short": 275
+  },
+  "by_event_key": {
+    "choch_bullish": 1972,
+    "choch_bearish": 275
+  },
+  "out_dir": "/opt/stock_quote/shared/reports/smc_trade_grade/20261212_214650",
+  "rules": {
+    "exclude": [
+      "structure_shift_unconfirmed"
+    ],
+    "grades": {
+      "A": "CHOCH + 同向活跃 OB（默认开）",
+      "B": "CHOCH + 同向未补 FVG（默认开）",
+      "C": "BOS + 同向活跃 OB（默认关，--include-bos）"
+    },
+    "note": "不自动下单；价区仅供观察/人工确认。"
+  }
+}
