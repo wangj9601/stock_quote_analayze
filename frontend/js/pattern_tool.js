@@ -19,6 +19,7 @@ const PatternTool = {
     cup_with_handle: '带柄茶杯',
     kangaroo_tail_bullish: '看涨袋鼠尾',
     kangaroo_tail_bearish: '看跌袋鼠尾',
+    range_box: '箱体震荡',
   },
 
   PIVOT_ROLE_LABELS: {
@@ -117,6 +118,7 @@ const PatternTool = {
     'wedge_flag',
     'cup_handle',
     'kangaroo_tail',
+    'range_box',
   ],
 
   /** 与 levels 一致：adjust=qfq|none；UI 默认勾选前复权 */
@@ -628,9 +630,23 @@ const PatternTool = {
   keyLevelsText(levels) {
     if (!levels || typeof levels !== 'object') return '--';
     const parts = [];
-    ['neckline', 'upper', 'lower', 'head', 'l1', 'l2', 'h1', 'h2', 'last_close'].forEach((k) => {
+    [
+      'box_high',
+      'box_low',
+      'neckline',
+      'upper',
+      'lower',
+      'head',
+      'l1',
+      'l2',
+      'h1',
+      'h2',
+      'last_close',
+    ].forEach((k) => {
       if (levels[k] != null && levels[k] !== '') {
-        parts.push(`${k}:${this._fmtPx(levels[k])}`);
+        const label =
+          k === 'box_high' ? '箱体压力' : k === 'box_low' ? '箱体支撑' : k;
+        parts.push(`${label}:${this._fmtPx(levels[k])}`);
       }
     });
     return parts.slice(0, 4).join(' ') || '--';
@@ -742,19 +758,30 @@ const PatternTool = {
     return (items || []).filter((h) => h && h.status !== 'invalidated');
   },
 
-  /** 命中是否带双顶双底互斥箱体标记 */
+  /** 命中是否带箱体标记（独立 range_box 或双顶双底互斥） */
   _isRangeBoxHit(h) {
     if (!h || typeof h !== 'object') return false;
+    if (h.pattern_type === 'range_box') return true;
     const lv = h.key_levels && typeof h.key_levels === 'object' ? h.key_levels : {};
     return !!(h.range_box || h.bias_mix || lv.range_box || lv.bias_mix);
   },
 
   /**
-   * 从 items 提取箱体震荡上下沿（双顶+双底 bias_mix/range_box）。
+   * 从 items 提取箱体震荡上下沿（独立 range_box 优先；否则双顶+双底 bias_mix）。
    * @returns {{low:number, high:number}|null}
    */
   _findRangeBox(items) {
     const list = (items || []).filter((h) => h && h.status !== 'invalidated');
+    const boxes = list.filter((h) => h.pattern_type === 'range_box');
+    if (boxes.length) {
+      const pick = boxes[0];
+      const lv = (pick && pick.key_levels) || {};
+      let low = this._num(lv.box_low != null ? lv.box_low : lv.lower != null ? lv.lower : pick.box_low);
+      let high = this._num(
+        lv.box_high != null ? lv.box_high : lv.upper != null ? lv.upper : pick.box_high
+      );
+      if (low != null && high != null) return { low, high };
+    }
     const tops = list.filter((h) => h.pattern_type === 'double_top' && this._isRangeBoxHit(h));
     const bottoms = list.filter(
       (h) => h.pattern_type === 'double_bottom' && this._isRangeBoxHit(h)
@@ -901,6 +928,7 @@ const PatternTool = {
     bull_flag: true,
     bear_flag: true,
     cup_with_handle: true,
+    range_box: true,
   },
 
   /**
@@ -1448,7 +1476,18 @@ const PatternTool = {
       out.push({ price: p, name, role, source: src, observing, confirmed, conf });
     };
 
-    if (t === 'double_top') {
+    if (t === 'range_box') {
+      const hi = lv.box_high != null ? lv.box_high : lv.upper;
+      const lo = lv.box_low != null ? lv.box_low : lv.lower;
+      add(hi, '箱体上沿', confirmed ? '突破后转支撑' : '上方压力');
+      add(lo, '箱体下沿', confirmed ? '突破后转阻力' : '下方支撑');
+    } else if (t === 'double_top') {
+      const boxHi = this._num(lv.box_high != null ? lv.box_high : h.box_high);
+      const boxLo = this._num(lv.box_low != null ? lv.box_low : h.box_low);
+      if (boxHi != null && boxLo != null && this._isRangeBoxHit(h)) {
+        add(boxHi, '箱体上沿', '上方压力');
+        add(boxLo, '箱体下沿', '下方支撑');
+      }
       add(lv.neckline, '颈线', '观察失守');
       const h1 = this._num(lv.h1);
       const h2 = this._num(lv.h2);
@@ -1464,6 +1503,12 @@ const PatternTool = {
         add(h1 != null ? h1 : h2, '双峰高点', '上方压力');
       }
     } else if (t === 'double_bottom') {
+      const boxHi = this._num(lv.box_high != null ? lv.box_high : h.box_high);
+      const boxLo = this._num(lv.box_low != null ? lv.box_low : h.box_low);
+      if (boxHi != null && boxLo != null && this._isRangeBoxHit(h)) {
+        add(boxHi, '箱体上沿', '上方压力');
+        add(boxLo, '箱体下沿', '下方支撑');
+      }
       add(lv.neckline, '颈线', '观察站稳');
       const l1 = this._num(lv.l1);
       const l2 = this._num(lv.l2);
@@ -1518,6 +1563,8 @@ const PatternTool = {
   _mergeNearLevels(raw) {
     const namePrefer = {
       颈线: 3,
+      箱体上沿: 3,
+      箱体下沿: 3,
       双峰高点: 2,
       双谷低点: 2,
       头部高点: 2,

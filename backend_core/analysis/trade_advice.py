@@ -1418,6 +1418,9 @@ def build_trade_advice(
     if kde_r is not None:
         key_levels["resistance"] = round(float(kde_r), 2)
 
+    box_s_out = _f(row.get("box_support"))
+    box_r_out = _f(row.get("box_resistance"))
+
     return {
         "action": action,
         "buy_zone": buy_zone,
@@ -1430,6 +1433,8 @@ def build_trade_advice(
         "confidence": confidence,
         "kde_support": round(float(kde_s), 2) if kde_s is not None else None,
         "kde_resistance": round(float(kde_r), 2) if kde_r is not None else None,
+        "box_support": round(float(box_s_out), 2) if box_s_out is not None else None,
+        "box_resistance": round(float(box_r_out), 2) if box_r_out is not None else None,
         "structure_rr": round(float(structure_rr), 2) if structure_rr is not None else None,
         "plan_rr": plan_rr,
         "key_levels": key_levels or None,

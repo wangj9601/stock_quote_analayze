@@ -40,6 +40,7 @@ CONSOLIDATION = frozenset(
         "bull_flag",
         "bear_flag",
         "cup_with_handle",
+        "range_box",
     }
 )
 
@@ -56,6 +57,7 @@ _TYPE_LABEL_ZH = {
     "bull_flag": "上升旗形",
     "bear_flag": "下降旗形",
     "cup_with_handle": "带柄茶杯",
+    "range_box": "箱体震荡",
 }
 
 _BIAS_LABEL = {
@@ -1840,10 +1842,18 @@ def _hit_box_bounds(
         bl = _f(h.get("box_low"))
     if bh is None:
         bh = _f(h.get("box_high"))
+    # 独立箱体震荡：upper/lower 即箱体上下沿
+    if (bl is None or bh is None) and str(h.get("pattern_type") or "") == "range_box":
+        if bl is None:
+            bl = _f(lv.get("lower"))
+        if bh is None:
+            bh = _f(lv.get("upper"))
     return bl, bh
 
 
 def _flag_bias_mix(h: Dict[str, Any]) -> bool:
+    if str(h.get("pattern_type") or "") == "range_box":
+        return True
     if h.get("bias_mix") or h.get("range_box"):
         return True
     lv = _hit_levels(h)
@@ -3169,17 +3179,22 @@ def classify_short_bias(
                 if box_lo is not None and box_hi is not None:
                     break
         double_mix = mix and _has_double_top_bottom(active)
-        if double_mix:
+        primary_is_box = str(primary.get("pattern_type") or "") == "range_box"
+        if primary_is_box or double_mix:
             bias_label = _BIAS_LABEL["箱体震荡"]
             if box_lo is not None and box_hi is not None:
                 rationale_bits.insert(
                     0, f"箱体震荡下沿 {box_lo:.2f}、上沿 {box_hi:.2f}"
                 )
-            else:
+            elif double_mix:
                 rationale_bits.append("双顶双底互斥，合并观察为箱体震荡")
-        if forming_ok:
+            elif primary_is_box:
+                rationale_bits.append("矩形箱体震荡，关注上下沿攻防")
+        if forming_ok and not primary_is_box:
             rationale_bits.append(f"形成中的{lab}，边界未完全突破")
-        if mix and not double_mix:
+        elif forming_ok and primary_is_box:
+            rationale_bits.append("箱体内震荡，边界未完全突破")
+        if mix and not double_mix and not primary_is_box:
             rationale_bits.append("多空形态交织，宜按宽幅箱体观察")
         if pressure_ok:
             rationale_bits.append(

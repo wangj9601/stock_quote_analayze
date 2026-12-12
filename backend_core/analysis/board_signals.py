@@ -28,6 +28,109 @@ def _norm_code(c: Any) -> str:
     return str(c or "").strip()
 
 
+def _f_num(v: Any) -> Optional[float]:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if x != x:
+        return None
+    return x
+
+
+def _extract_range_box_from_hits(hits: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """从形态命中提取箱体上下沿：独立 range_box 优先，其次双顶双底交织。"""
+    active = [
+        h
+        for h in (hits or [])
+        if isinstance(h, dict) and str(h.get("status") or "") not in ("invalidated",)
+    ]
+    for h in active:
+        if str(h.get("pattern_type") or "") != "range_box":
+            continue
+        lv = h.get("key_levels") if isinstance(h.get("key_levels"), dict) else {}
+        lo = _f_num(lv.get("box_low") if lv.get("box_low") is not None else lv.get("lower"))
+        hi = _f_num(lv.get("box_high") if lv.get("box_high") is not None else lv.get("upper"))
+        if lo is None:
+            lo = _f_num(h.get("box_low"))
+        if hi is None:
+            hi = _f_num(h.get("box_high"))
+        if lo is not None and hi is not None and hi > lo:
+            return {
+                "box_low": round(lo, 2),
+                "box_high": round(hi, 2),
+                "source": "range_box",
+                "status": str(h.get("status") or ""),
+                "confidence": h.get("confidence"),
+                "label": "箱体震荡",
+            }
+    for h in active:
+        lv = h.get("key_levels") if isinstance(h.get("key_levels"), dict) else {}
+        if not (h.get("range_box") or h.get("bias_mix") or lv.get("range_box") or lv.get("bias_mix")):
+            continue
+        lo = _f_num(lv.get("box_low") if lv.get("box_low") is not None else h.get("box_low"))
+        hi = _f_num(lv.get("box_high") if lv.get("box_high") is not None else h.get("box_high"))
+        if lo is not None and hi is not None and hi > lo:
+            return {
+                "box_low": round(lo, 2),
+                "box_high": round(hi, 2),
+                "source": "double_mix",
+                "status": str(h.get("status") or ""),
+                "confidence": h.get("confidence"),
+                "label": "箱体震荡",
+            }
+    return None
+
+
+def _board_index_range_box(
+    db: Session,
+    *,
+    board_kind: str,
+    board_code: str,
+) -> Optional[Dict[str, Any]]:
+    """单板指数日 K 上跑形态，提取箱体震荡压力/支撑。"""
+    code = _norm_code(board_code)
+    if not code:
+        return None
+    kind = "concept" if (board_kind or "").strip().lower() == "concept" else "industry"
+    try:
+        if kind == "concept":
+            from backend_core.analysis.concept_index_bars import (
+                concept_bar_lookback,
+                load_concept_board_ohlc_asc,
+            )
+
+            bars = load_concept_board_ohlc_asc(
+                db, code, lookback=max(160, int(concept_bar_lookback()))
+            )
+        else:
+            from backend_core.analysis.industry_index_bars import (
+                industry_bar_lookback,
+                load_industry_board_ohlc_asc,
+            )
+
+            bars = load_industry_board_ohlc_asc(
+                db, code, lookback=max(160, int(industry_bar_lookback()))
+            )
+        if not bars or len(bars) < 40:
+            return None
+        from backend_core.analysis.chart_patterns.engine import detect_all
+
+        hits = detect_all(
+            bars,
+            types=["range_box", "double_extremes"],
+            include_invalidated=False,
+        )
+        return _extract_range_box_from_hits(hits)
+    except Exception as e:
+        logger.warning("board index range_box failed %s/%s: %s", kind, code, e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return None
+
+
 def _gms_score_total(row: Optional[Dict[str, Any]]) -> Optional[float]:
     """读取 GMS 总分：优先 score_total，其次 total_score。"""
     if not row:
@@ -690,6 +793,14 @@ def collect_board_signals(
             boards_by_code,
         )
         strategies_out["rpe"] = {"total": len(items), "items": items}
+
+    # 单板：附加板块指数箱体震荡压力/支撑（形态引擎）
+    if not multi_mode and multi_codes:
+        box = _board_index_range_box(db, board_kind=kind, board_code=multi_codes[0])
+        if box:
+            board_meta["range_box"] = box
+            board_meta["box_support"] = box.get("box_low")
+            board_meta["box_resistance"] = box.get("box_high")
 
     return {
         "board": board_meta,

@@ -25,6 +25,8 @@ _PRICE_LEVEL_KEYS = frozenset(
         "left_shoulder",
         "right_shoulder",
         "last_close",
+        "box_high",
+        "box_low",
     }
 )
 

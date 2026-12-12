@@ -567,6 +567,13 @@ const BoardAnalysis = {
         </div>`;
       return;
     }
+    const box = board.range_box && typeof board.range_box === 'object' ? board.range_box : null;
+    const boxLo = this.fmtPrice2(board.box_support ?? (box && box.box_low));
+    const boxHi = this.fmtPrice2(board.box_resistance ?? (box && box.box_high));
+    const boxHtml =
+      boxLo !== '--' || boxHi !== '--'
+        ? `<span class="ba-box-levels" title="板块指数形态箱体震荡：下沿支撑 / 上沿压力">箱体支撑 ${boxLo} / 压力 ${boxHi}</span>`
+        : '';
     meta.innerHTML = `
       <div class="ba-meta-card">
         <strong>${this.esc(board.board_name || '')}</strong>
@@ -574,6 +581,7 @@ const BoardAnalysis = {
         <span>斜率 ${slope}</span>
         <span class="ba-env">${this.esc(env)}</span>
         <span>成分 ${memberN}</span>
+        ${boxHtml}
         <span id="baBoardGateInline" class="ba-gate-inline bgate-muted">闸门加载中…</span>
       </div>`;
     this.loadBoardGateMeta(board);
@@ -704,6 +712,12 @@ const BoardAnalysis = {
         const kdeR = this.fmtPrice2(
           advice.kde_resistance ?? row.nearest_resistance ?? st.nearest_resistance
         );
+        const boxS = this.fmtPrice2(
+          row.box_support ?? advice.box_support ?? st.box_support
+        );
+        const boxR = this.fmtPrice2(
+          row.box_resistance ?? advice.box_resistance ?? st.box_resistance
+        );
         const fibS = this.fmtPrice2(ref.nearest_fib_support);
         const fibR = this.fmtPrice2(ref.nearest_fib_resistance);
         const camS = this.fmtPrice2(
@@ -747,6 +761,8 @@ const BoardAnalysis = {
           <td class="ba-advice">${this.esc(sell)}</td>
           <td class="ba-num">${kdeS}</td>
           <td class="ba-num">${kdeR}</td>
+          <td class="ba-num" title="策略/筑底箱体下沿（支撑）">${boxS}</td>
+          <td class="ba-num" title="策略/筑底箱体上沿（压力）">${boxR}</td>
           <td class="ba-ref" title="${this.escAttr(tip)}">Fib ${fibS}/${fibR}<br/>Cam ${camS}/${camR}<br/>VP ${vpS}/${vpR}<br/>合 ${confS}/${confR}</td>
           <td>
             <button type="button" class="btn btn-secondary btn-sm" data-observe
@@ -760,7 +776,7 @@ const BoardAnalysis = {
     return `<div class="ba-table-wrap"><table class="ba-table">
       <thead><tr>
         <th>股票</th><th>板块名</th><th>最新收盘</th><th>角色</th><th>命中</th><th>买点建议</th><th>卖点/防守</th>
-        <th>KDE结构支撑</th><th>KDE结构阻力</th><th>参考价 Fib/Cam/VP/合</th><th>操作</th>
+        <th>KDE结构支撑</th><th>KDE结构阻力</th><th>箱体支撑</th><th>箱体压力</th><th>参考价 Fib/Cam/VP/合</th><th>操作</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
@@ -1282,6 +1298,8 @@ const BoardAnalysis = {
         '',
       kde_s: this.excelNum(advice.kde_support ?? row.nearest_support ?? st.nearest_support),
       kde_r: this.excelNum(advice.kde_resistance ?? row.nearest_resistance ?? st.nearest_resistance),
+      box_s: this.excelNum(row.box_support ?? advice.box_support ?? st.box_support),
+      box_r: this.excelNum(row.box_resistance ?? advice.box_resistance ?? st.box_resistance),
       fib_s: this.excelNum(ref.nearest_fib_support),
       fib_r: this.excelNum(ref.nearest_fib_resistance),
       cam_s: this.excelNum(ref.nearest_cam_support ?? ref.camarilla?.nearest_support),
@@ -1331,6 +1349,8 @@ const BoardAnalysis = {
       '卖点/防守',
       'KDE结构支撑',
       'KDE结构阻力',
+      '箱体支撑',
+      '箱体压力',
       'Fib支撑',
       'Fib阻力',
       'Cam支撑',
@@ -1344,7 +1364,7 @@ const BoardAnalysis = {
   },
 
   excelDetailWidths() {
-    return [6, 8, 10, 12, 12, 22, 10, 10, 10, 18, 10, 22, 22, 12, 12, 10, 10, 10, 10, 10, 10, 10, 10, 36];
+    return [6, 8, 10, 12, 12, 22, 10, 10, 10, 18, 10, 22, 22, 12, 12, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 36];
   },
 
   excelRowToAoa(r, idx) {
@@ -1364,6 +1384,8 @@ const BoardAnalysis = {
       r.sell || '',
       r.kde_s,
       r.kde_r,
+      r.box_s,
+      r.box_r,
       r.fib_s,
       r.fib_r,
       r.cam_s,

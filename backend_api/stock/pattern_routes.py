@@ -193,6 +193,7 @@ async def patterns_meta(
             "triangle": "三角形",
             "wedge_flag": "楔形旗形",
             "cup_handle": "带柄茶杯",
+            "range_box": "箱体震荡",
         },
         "types": {
             "double_bottom": "双底",
@@ -207,6 +208,7 @@ async def patterns_meta(
             "bull_flag": "上升旗形",
             "bear_flag": "下降旗形",
             "cup_with_handle": "带柄茶杯",
+            "range_box": "箱体震荡",
         },
     }
 

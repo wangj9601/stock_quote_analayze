@@ -11,6 +11,7 @@ from .head_shoulders import detect_head_shoulders
 from .kangaroo_tail import detect_kangaroo_tail_patterns
 from .lifecycle import apply_pattern_lifecycle
 from .pivots import extract_pivot_sequence
+from .range_box import detect_range_box
 from .rules import NMS_BOUND_REL_TOL
 from .triangles import detect_triangles
 from .wedges_flags import detect_wedges_flags
@@ -22,6 +23,7 @@ PATTERN_FAMILIES = (
     "wedge_flag",
     "cup_handle",
     "kangaroo_tail",
+    "range_box",
 )
 
 FAMILY_ALIASES = {
@@ -43,6 +45,11 @@ FAMILY_ALIASES = {
     "kangaroo_tail": "kangaroo_tail",
     "kgt": "kangaroo_tail",
     "pin_bar": "kangaroo_tail",
+    "range_box": "range_box",
+    "range": "range_box",
+    "box": "range_box",
+    "rectangle": "range_box",
+    "rect": "range_box",
 }
 
 # 同源重叠对：同向巩固形态易同界/同枢轴误报双出
@@ -54,6 +61,10 @@ _NMS_PAIRS = (
     frozenset({"rising_wedge", "bear_flag"}),
     frozenset({"descending_triangle", "falling_wedge"}),
     frozenset({"ascending_triangle", "rising_wedge"}),
+    # 箱体与同界巩固形态互斥（同上下沿时保留箱体/更高置信）
+    frozenset({"range_box", "symmetrical_triangle"}),
+    frozenset({"range_box", "bull_flag"}),
+    frozenset({"range_box", "bear_flag"}),
 )
 
 # 三角↔楔形：用斜率几何定主分类（而非纯置信度）
@@ -80,6 +91,7 @@ _PATTERN_LABEL_ZH = {
     "rising_wedge": "上升楔形",
     "bear_flag": "下降旗形",
     "bull_flag": "上升旗形",
+    "range_box": "箱体震荡",
 }
 
 
@@ -437,6 +449,12 @@ def _pick_nms_winner(
             "rising_wedge",
         ):
             return hb, ha
+    # 箱体 vs 同界旗/对称三角：优先保留箱体震荡
+    if "range_box" in pair:
+        if ta == "range_box" and tb != "range_box":
+            return ha, hb
+        if tb == "range_box" and ta != "range_box":
+            return hb, ha
     if _hit_rank_key(ha) >= _hit_rank_key(hb):
         return ha, hb
     return hb, ha
@@ -599,6 +617,8 @@ def detect_all_counted(
         )
     if "kangaroo_tail" in families:
         hits.extend(detect_kangaroo_tail_patterns(seq, pattern_cfg=pattern_cfg))
+    if "range_box" in families:
+        hits.extend(detect_range_box(seq, pivots))
 
     hits = apply_pattern_lifecycle(hits, seq)
     hits = nms_overlapping_patterns(hits)

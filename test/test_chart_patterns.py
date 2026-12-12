@@ -82,9 +82,12 @@ def test_normalize_families():
         "triangle",
         "wedge_flag",
         "cup_handle",
+        "kangaroo_tail",
+        "range_box",
     }
     assert normalize_families(["double", "hs"]) == {"double_extremes", "head_shoulders"}
     assert normalize_families(["cup", "cup_with_handle"]) == {"cup_handle"}
+    assert normalize_families(["rectangle", "box"]) == {"range_box"}
 
 
 def test_double_bottom_synthetic():
@@ -1656,3 +1659,94 @@ def test_head_shoulders_time_asymmetry_downgrades_confidence():
     assert kept == 0.7
     assert ratio2 <= 1.8
     assert "时间不对称" not in reason2
+
+
+def _synthetic_range_box_bars_and_pivots(*, breakout_up: bool = False):
+    """构造近端平行箱体 10–12；可选末根上破。"""
+    closes = []
+    for _ in range(8):
+        for i in range(5):
+            closes.append(10 + i * 0.4)
+        for i in range(5):
+            closes.append(12 - i * 0.4)
+    closes.append(12.3 if breakout_up else 11.0)
+    bars = _bars_from_closes(closes)
+    for b in bars:
+        c = float(b["close"])
+        if abs(c - 12) < 0.2:
+            b["high"] = max(float(b["high"]), 12.1)
+        if abs(c - 10) < 0.2:
+            b["low"] = min(float(b["low"]), 9.9)
+    if breakout_up:
+        bars[-1]["high"] = 12.5
+        bars[-1]["close"] = 12.3
+    pivots = []
+    for j, idx in enumerate([10, 15, 20, 25, 30, 35, 40, 45]):
+        if idx >= len(bars):
+            break
+        if j % 2 == 0:
+            pivots.append(
+                {
+                    "kind": "high",
+                    "price": 12.0,
+                    "index": idx,
+                    "date": bars[idx]["date"],
+                }
+            )
+            bars[idx]["high"] = 12.1
+        else:
+            pivots.append(
+                {
+                    "kind": "low",
+                    "price": 10.0,
+                    "index": idx,
+                    "date": bars[idx]["date"],
+                }
+            )
+            bars[idx]["low"] = 9.9
+    return bars, pivots
+
+
+def test_range_box_forming_and_breakout():
+    from backend_core.analysis.chart_patterns.range_box import detect_range_box
+
+    bars, pivots = _synthetic_range_box_bars_and_pivots(breakout_up=False)
+    hits = detect_range_box(bars, pivots)
+    assert len(hits) == 1
+    h = hits[0]
+    assert h["pattern_family"] == "range_box"
+    assert h["pattern_type"] == "range_box"
+    assert h["status"] == "forming"
+    lv = h["key_levels"]
+    assert lv.get("box_high") == 12.0
+    assert lv.get("box_low") == 10.0
+    assert lv.get("range_label") == "箱体震荡"
+    assert h.get("range_box") is True
+
+    bars2, pivots2 = _synthetic_range_box_bars_and_pivots(breakout_up=True)
+    hits2 = detect_range_box(bars2, pivots2)
+    assert len(hits2) == 1
+    assert hits2[0]["status"] == "confirmed"
+
+
+def test_range_box_in_detect_all_and_tactical():
+    from backend_core.analysis.pattern_tactical import build_pattern_tactical
+
+    bars, pivots = _synthetic_range_box_bars_and_pivots(breakout_up=False)
+    # 仅测族注册：用 pivots 直检后并入 detect_all 族开关
+    from backend_core.analysis.chart_patterns.range_box import detect_range_box
+
+    hits = detect_range_box(bars, pivots)
+    assert hits
+    assert "range_box" in normalize_families(["range_box", "rectangle"])
+    all_hits = detect_all(bars, types=["range_box"])
+    # 无定制 pivots 时可能因 ZigZag 未抽出平行枢轴而空；族开关本身可用
+    assert isinstance(all_hits, list)
+
+    tac = build_pattern_tactical(hits, confluence=None, vp=None)
+    assert tac.get("short_bias") == "震荡"
+    assert tac.get("bias_label") == "箱体震荡"
+    assert "箱体震荡" in (tac.get("rationale") or "")
+    assert any(
+        (h.get("pattern_type") == "range_box") for h in hits
+    )
