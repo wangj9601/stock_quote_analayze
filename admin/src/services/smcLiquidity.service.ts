@@ -22,6 +22,20 @@ export interface LiquiditySweepItem {
   detail?: Record<string, unknown>
 }
 
+export interface LiquiditySweepRow {
+  trade_date: string
+  event_type?: string
+  direction: string
+  direction_label: string
+  event_key_label: string
+  level: number | null
+  close: number | null
+  pool_side?: string
+  pool_kind?: string
+  pool_price?: number | null
+  pool_date?: string | null
+}
+
 export interface LiquidityPoolItem {
   side: string
   side_label: string
@@ -110,7 +124,11 @@ export const smcLiquidityService = {
         open_count: number
         swept_count: number
         broken_count: number
+        sweep_count?: number
+        sweep_bullish?: number
+        sweep_bearish?: number
         pools: LiquidityPoolItem[]
+        sweeps?: LiquiditySweepRow[]
         answers: Record<string, LiquidityAnswer>
         page?: number
         page_size?: number

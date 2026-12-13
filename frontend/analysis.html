@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="css/ops-shell.css">
     <link rel="stylesheet" href="css/ops-data.css?v=20261007b">
     <link rel="stylesheet" href="css/ops-responsive.css?v=20261201-navfs">
-    <link rel="stylesheet" href="css/analysis.css?v=20261212-startup-hl">
+    <link rel="stylesheet" href="css/analysis.css?v=20261213-monthly-smc">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
     <link rel="stylesheet" href="css/recommend.css?v=20261208-detail-polish">
     <script>
@@ -765,6 +765,7 @@
                         <div class="uto-subtabs" role="tablist" aria-label="交易列表">
                             <button type="button" class="uto-subtab active" data-uto-sub="observe" role="tab" aria-selected="true" aria-controls="utoObserveWrap">观察列表</button>
                             <button type="button" class="uto-subtab" data-uto-sub="formal" role="tab" aria-selected="false" aria-controls="utoFormalWrap">正式交易</button>
+                            <button type="button" class="uto-subtab" data-uto-sub="desk" role="tab" aria-selected="false" aria-controls="utoDeskWrap">决策工作台</button>
                         </div>
                         <div class="uto-toolbar">
                             <div class="uto-toolbar-group">
@@ -864,6 +865,95 @@
                                     <tbody id="utoFormalTableBody">
                                         <tr><td colspan="11" class="empty-state">点击「刷新」加载正式交易</td></tr>
                                     </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div id="utoDeskWrap" class="uto-panel" role="tabpanel" hidden>
+                            <p class="uto-desc">合并交易级 SMC、观察仓、复盘启动与持仓退出提醒；开仓前预检仅提示，<strong>不自动下单</strong>。请在券商端人工成交后回填。</p>
+                            <div class="uto-toolbar">
+                                <div class="uto-toolbar-group">
+                                    <label class="uto-source-label">交易日
+                                        <input type="date" id="tdTradeDate" class="uto-source-select" />
+                                    </label>
+                                    <button type="button" class="btn btn-primary" id="tdRefreshBtn">生成/刷新清单</button>
+                                    <button type="button" class="btn btn-secondary" id="tdExportBtn">导出 Markdown</button>
+                                    <button type="button" class="btn btn-secondary" id="tdAlertsBtn">运行提醒</button>
+                                    <button type="button" class="btn btn-secondary" id="tdPrintBtn">打印视图</button>
+                                </div>
+                                <span id="tdStatus" class="uto-count"></span>
+                            </div>
+                            <div class="td-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+                                <div class="td-card" style="border:1px solid #e2e8f0;border-radius:8px;padding:10px">
+                                    <h4 style="margin:0 0 8px;font-size:14px">组合账本</h4>
+                                    <p id="tdPortfolioSum" class="uto-desc" style="margin:0 0 8px"></p>
+                                    <label>可用现金
+                                        <input type="number" id="tdCashInput" step="0.01" min="0" style="width:140px" />
+                                    </label>
+                                    <button type="button" class="btn btn-secondary" id="tdCashSaveBtn">保存现金</button>
+                                    <div class="results-table-wrapper" style="margin-top:8px;max-height:220px;overflow:auto">
+                                        <table class="results-table">
+                                            <thead><tr><th>代码</th><th>名称</th><th>手数</th><th>市值</th><th>浮盈</th><th>行业</th></tr></thead>
+                                            <tbody id="tdPosBody"><tr><td colspan="6" class="empty-state">—</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div class="td-card" style="border:1px solid #e2e8f0;border-radius:8px;padding:10px">
+                                    <h4 style="margin:0 0 8px;font-size:14px">风控阈值</h4>
+                                    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                                        <label>单票% <input type="number" id="tdMaxPosPct" step="1" min="1" max="100" style="width:70px" /></label>
+                                        <label>持仓数 <input type="number" id="tdMaxOpen" step="1" min="1" max="100" style="width:70px" /></label>
+                                        <label>行业% <input type="number" id="tdMaxIndPct" step="1" min="1" max="100" style="width:70px" /></label>
+                                        <label>浮亏预警% <input type="number" id="tdLossPct" step="1" min="1" max="100" style="width:70px" /></label>
+                                    </div>
+                                    <h4 style="margin:12px 0 6px;font-size:14px">候选筛选（生成时生效）</h4>
+                                    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                                        <label>等级
+                                            <select id="tdFilterGrades" class="uto-source-select">
+                                                <option value="A">仅 A</option>
+                                                <option value="A,B">A+B</option>
+                                                <option value="A,B,C">A+B+C</option>
+                                            </select>
+                                        </label>
+                                        <label>方向
+                                            <select id="tdFilterSides" class="uto-source-select">
+                                                <option value="long">仅做多</option>
+                                                <option value="long,short">多空都要</option>
+                                            </select>
+                                        </label>
+                                        <label>上限 <input type="number" id="tdFilterMax" step="1" min="1" max="100" style="width:70px" title="非持仓候选最多条数" /></label>
+                                        <label><input type="checkbox" id="tdFilterReinforce" checked /> 要求多源共振</label>
+                                        <label><input type="checkbox" id="tdFilterOrphanObs" /> 保留纯观察仓</label>
+                                        <label><input type="checkbox" id="tdFilterOrphanSt" /> 保留纯复盘启动</label>
+                                        <button type="button" class="btn btn-secondary" id="tdSettingsSaveBtn">保存设置</button>
+                                    </div>
+                                    <p class="uto-desc" style="margin:8px 0 0">默认：仅 A / 做多 / 最多 12 / 需 SMC+观察仓或复盘启动共振。改设置后请点「生成/刷新清单」。预检未通过可备注后仍确认（建议否决，非强制锁死）。</p>
+                                    <h4 style="margin:12px 0 6px;font-size:14px">A 股硬规则</h4>
+                                    <ul id="tdHardRules" class="uto-desc" style="margin:0;padding-left:1.2em"></ul>
+                                    <h4 style="margin:12px 0 6px;font-size:14px">最近审计</h4>
+                                    <ul id="tdAudit" class="uto-desc" style="margin:0;padding-left:1.2em;max-height:120px;overflow:auto"></ul>
+                                </div>
+                            </div>
+                            <div id="tdAlertsBox" class="uto-desc" style="margin-bottom:8px" hidden></div>
+                            <div class="uto-toolbar" style="margin-bottom:8px">
+                                <div class="uto-toolbar-group" id="tdViewFilters" role="group" aria-label="列表二次筛选">
+                                    <button type="button" class="btn btn-secondary td-view-f" data-view="all">全部</button>
+                                    <button type="button" class="btn btn-primary td-view-f" data-view="reinforce">多源共振</button>
+                                    <button type="button" class="btn btn-secondary td-view-f" data-view="grade_a">仅 A</button>
+                                    <button type="button" class="btn btn-secondary td-view-f" data-view="precheck_ok">预检通过</button>
+                                    <button type="button" class="btn btn-secondary td-view-f" data-view="candidate">待确认</button>
+                                    <button type="button" class="btn btn-secondary td-view-f" data-view="no_hold">隐藏持仓提醒</button>
+                                </div>
+                                <span id="tdFilterCount" class="uto-count"></span>
+                            </div>
+                            <div class="results-table-wrapper" id="tdPrintArea">
+                                <table class="results-table">
+                                    <thead>
+                                        <tr>
+                                            <th>代码</th><th>名称</th><th>方向</th><th>等级</th><th>价区</th>
+                                            <th>预检</th><th>状态</th><th>来源</th><th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tdItemBody"><tr><td colspan="9" class="empty-state">点击「生成/刷新清单」</td></tr></tbody>
                                 </table>
                             </div>
                         </div>

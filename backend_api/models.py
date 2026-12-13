@@ -3337,6 +3337,109 @@ class FormalTrade(Base):
 
     user = relationship("User", backref="formal_trades")
 
+
+class TradeDeskCash(Base):
+    """交易决策台：用户手动录入的可用现金（正式账本，不与 SimTrade 混用）。"""
+
+    __tablename__ = "trade_desk_cash"
+
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    cash_amount = Column(Float, nullable=False, default=0.0)
+    notes = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    user = relationship("User", backref="trade_desk_cash")
+
+
+class TradeDeskSettings(Base):
+    """交易决策台：用户级风控阈值等配置。"""
+
+    __tablename__ = "trade_desk_settings"
+
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    settings_json = Column(JSON, nullable=False, default=dict)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    user = relationship("User", backref="trade_desk_settings")
+
+
+class TradeDeskChecklist(Base):
+    """交易决策台：每用户每交易日一份今日清单。"""
+
+    __tablename__ = "trade_desk_checklist"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="draft", index=True)
+    summary_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    user = relationship("User", backref="trade_desk_checklists")
+    items = relationship(
+        "TradeDeskChecklistItem",
+        back_populates="checklist",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "trade_date", name="uq_trade_desk_checklist_user_date"),
+    )
+
+
+class TradeDeskChecklistItem(Base):
+    """今日清单明细：候选/持仓提醒，含预检、确认与成交回填。"""
+
+    __tablename__ = "trade_desk_checklist_item"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    checklist_id = Column(Integer, ForeignKey("trade_desk_checklist.id"), nullable=False, index=True)
+    market = Column(String(10), nullable=False, default="CN", index=True)
+    code = Column(String(20), nullable=False, index=True)
+    name = Column(String(200), nullable=True)
+    side = Column(String(16), nullable=False, default="long")
+    item_kind = Column(String(32), nullable=False, default="candidate")
+    sources_json = Column(JSON, nullable=True)
+    trade_grade = Column(String(8), nullable=True)
+    event_key = Column(String(64), nullable=True)
+    zone_label = Column(String(64), nullable=True)
+    zone_low = Column(Float, nullable=True)
+    zone_high = Column(Float, nullable=True)
+    trade_hint = Column(Text, nullable=True)
+    industry_name = Column(String(200), nullable=True)
+    suggested_lots = Column(Integer, nullable=True)
+    status = Column(String(20), nullable=False, default="candidate", index=True)
+    precheck_json = Column(JSON, nullable=True)
+    hard_rules_json = Column(JSON, nullable=True)
+    hold_template_json = Column(JSON, nullable=True)
+    fill_json = Column(JSON, nullable=True)
+    confirm_note = Column(Text, nullable=True)
+    confirmed_at = Column(DateTime, nullable=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    checklist = relationship("TradeDeskChecklist", back_populates="items")
+
+
+class TradeDeskAuditLog(Base):
+    """交易决策台审计留痕。"""
+
+    __tablename__ = "trade_desk_audit_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    action = Column(String(64), nullable=False, index=True)
+    entity_type = Column(String(32), nullable=False)
+    entity_id = Column(Integer, nullable=True)
+    trade_date = Column(Date, nullable=True, index=True)
+    detail_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+
+    user = relationship("User", backref="trade_desk_audit_logs")
+
+
 class StockRecommendBrief(Base):
     """日/周/月个股推荐简报快照（asof 冻结）。"""
 

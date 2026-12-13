@@ -91,7 +91,8 @@ const UnifiedTradeObserve = {
     },
 
     switchSub(sub) {
-        this.sub = sub === 'formal' ? 'formal' : 'observe';
+        const allowed = new Set(['observe', 'formal', 'desk']);
+        this.sub = allowed.has(sub) ? sub : 'observe';
         document.querySelectorAll('.uto-subtab').forEach((b) => {
             const on = b.getAttribute('data-uto-sub') === this.sub;
             b.classList.toggle('active', on);
@@ -99,9 +100,22 @@ const UnifiedTradeObserve = {
         });
         const obsWrap = document.getElementById('utoObserveWrap');
         const formalWrap = document.getElementById('utoFormalWrap');
+        const deskWrap = document.getElementById('utoDeskWrap');
         if (obsWrap) obsWrap.hidden = this.sub !== 'observe';
         if (formalWrap) formalWrap.hidden = this.sub !== 'formal';
+        if (deskWrap) deskWrap.hidden = this.sub !== 'desk';
         this._syncBatchBarVisibility();
+        const toolbar = document.querySelector('#trade-observe .uto-toolbar');
+        if (toolbar && toolbar.id !== 'tdToolbar') {
+            // 观察/正式共用第一排 toolbar；决策台自带工具条
+            const isDesk = this.sub === 'desk';
+            const firstTb = document.querySelector('#trade-observe > .uto-workbench > .uto-toolbar');
+            if (firstTb) firstTb.hidden = isDesk;
+        }
+        if (this.sub === 'desk') {
+            if (window.TradeDeskWorkbench) TradeDeskWorkbench.refresh();
+            return;
+        }
         this.refresh();
     },
 

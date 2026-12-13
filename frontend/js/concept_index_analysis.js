@@ -5,7 +5,7 @@
     const SCRIPT_DEPS = [
         'js/kde_levels_tool.js',
         'js/pattern_tool.js',
-        'js/market_structure_tool.js',
+        'js/market_structure_tool.js?v=20261213-smc-zone',
         'js/gann_trend_tool.js',
         'js/board_analysis_pdf.js',
         'js/index_analysis_pdf.js',

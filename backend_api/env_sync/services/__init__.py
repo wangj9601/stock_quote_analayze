@@ -45,6 +45,10 @@ from backend_api.env_sync.services.permissions_resources import (
     export_permissions_resources,
     import_permissions_resources,
 )
+from backend_api.env_sync.services.user_accounts import (
+    export_user_accounts,
+    import_user_accounts,
+)
 
 
 def _env_label() -> str:
@@ -231,6 +235,13 @@ def export_modules(
                 db, env_label=label, tables=parts["permissions"]
             ),
         )
+    if parts["user_accounts"]:
+        bundles["user_accounts"] = _stage(
+            "user_accounts",
+            lambda: export_user_accounts(
+                db, env_label=label, tables=parts["user_accounts"]
+            ),
+        )
 
     out: Dict[str, Any] = {"success": True, "modules": resources, "bundles": bundles}
     if date_range["start"] and date_range["end"]:
@@ -252,7 +263,7 @@ def import_modules(
 ) -> Dict[str, Any]:
     """
     bundles: {
-      strategy_configs|trade_observe|stock_basic|board_data|quotes|fund_flow|computed_results|adj_factors|fina_indicator|permissions_resources: SyncBundle
+      strategy_configs|trade_observe|stock_basic|board_data|quotes|fund_flow|computed_results|adj_factors|fina_indicator|permissions_resources|user_accounts: SyncBundle
     }
     modules: 可选，限制导入细项；为空则导入包内全部 items。
     """
@@ -307,5 +318,10 @@ def import_modules(
         tables = parts["permissions"] if parts else None
         results["permissions_resources"] = import_permissions_resources(
             db, bundles["permissions_resources"], tables=tables
+        )
+    if "user_accounts" in (bundles or {}):
+        tables = parts["user_accounts"] if parts else None
+        results["user_accounts"] = import_user_accounts(
+            db, bundles["user_accounts"], tables=tables
         )
     return {"success": True, "results": results}

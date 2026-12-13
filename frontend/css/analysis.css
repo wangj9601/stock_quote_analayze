@@ -3242,6 +3242,12 @@ body.ssa-png-capturing .ms-zigzag-svg,
 .ms-smc-period-tabs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .ms-smc-events-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ms-smc-events-status { margin: 0; flex: 1 1 100%; }
+.ms-smc-monthly-block {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+}
+.ms-smc-monthly-block .ms-smc-events-actions { margin-top: 8px; }
 .ms-btn {
     appearance: none;
     border: 1px solid #cbd5e1;

@@ -64,7 +64,7 @@
         <el-table :data="sweeps" v-loading="sweepLoading" size="small" border>
           <el-table-column prop="trade_date" label="日期" width="110" />
           <el-table-column prop="code" label="代码" width="120" />
-          <el-table-column prop="name" label="名称" min-width="120" />
+          <el-table-column prop="name" label="名称" width="100" show-overflow-tooltip />
           <el-table-column prop="direction_label" label="扫单" width="100" />
           <el-table-column label="被扫流动性" min-width="180">
             <template #default="{ row }">
@@ -129,7 +129,7 @@
           </p>
           <el-table :data="poolRows" v-loading="poolLoading" size="small" border>
             <el-table-column prop="code" label="代码" width="120" />
-            <el-table-column prop="name" label="名称" min-width="120" />
+            <el-table-column prop="name" label="名称" width="100" show-overflow-tooltip />
             <el-table-column prop="side_label" label="一侧" width="80" />
             <el-table-column prop="kind_label" label="类型" width="110" />
             <el-table-column label="价位" width="100">

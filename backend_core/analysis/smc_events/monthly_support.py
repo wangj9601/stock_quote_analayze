@@ -4,13 +4,14 @@
 口径：
 - 月 K 日期 = 该自然月最后一个交易日
 - 仅处理已收盘月（as_of 达到该月末交易日；当月未收盘则取上一月）
+- 月末若落在 A 股节假日，最后一个交易日收盘即视为该月已收盘
 - ``max_bars=60``、``min_swing_bars=DEFAULT_MIN_SWING_BARS//2``
 """
 
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from backend_core.analysis.market_structure import aggregate_daily_to_monthly
 from backend_core.analysis.swing_zigzag import DEFAULT_MIN_SWING_BARS
@@ -46,10 +47,20 @@ def _calendar_month_end(ym: str) -> Optional[date]:
     return date(y, m + 1, 1) - timedelta(days=1)
 
 
-def _has_weekday_after(day: date, month_end: date) -> bool:
+def _holiday_set(holidays: Optional[Iterable[str]]) -> Set[str]:
+    out: Set[str] = set()
+    for raw in holidays or []:
+        ds = normalize_date_str(raw)
+        if ds:
+            out.add(ds)
+    return out
+
+
+def _has_open_session_after(day: date, month_end: date, holidays: Set[str]) -> bool:
+    """day 之后到自然月末是否还有未休市的工作日。节假日与周末都算休市。"""
     cur = day + timedelta(days=1)
     while cur <= month_end:
-        if cur.weekday() < 5:
+        if cur.weekday() < 5 and cur.isoformat() not in holidays:
             return True
         cur += timedelta(days=1)
     return False
@@ -79,12 +90,18 @@ def month_end_labels_from_trade_dates(trade_dates: Sequence[str]) -> Dict[str, s
     return out
 
 
-def is_month_closed(month_end_label: str, as_of: str, trade_dates: Set[str]) -> bool:
+def is_month_closed(
+    month_end_label: str,
+    as_of: str,
+    trade_dates: Set[str],
+    holidays: Optional[Iterable[str]] = None,
+) -> bool:
     """月末标签 L 相对 as_of 是否已收盘。
 
     - L 必须是 trade_dates 中该月真正的最后交易日
     - as_of 必须达到 L
-    - 若 as_of 仍在该自然月内：仅当 as_of==L，且该月日历剩余日无工作日（近似排除「月中当月末」）
+    - 若 as_of 仍在该自然月内：仅当 as_of==L，且该月剩余日没有还要开市的工作日
+      （周末，以及 holidays 中的 A 股节假日，都算休市）
     - 若 as_of 已进入更晚的自然月：视为已收盘
     """
     me = normalize_date_str(month_end_label)
@@ -105,12 +122,13 @@ def is_month_closed(month_end_label: str, as_of: str, trade_dates: Set[str]) -> 
     cal_end = _calendar_month_end(ym)
     if cal_end is None:
         return False
-    return not _has_weekday_after(date.fromisoformat(a), cal_end)
+    return not _has_open_session_after(date.fromisoformat(a), cal_end, _holiday_set(holidays))
 
 
 def resolve_smc_monthly_target_month_end(
     as_of: Optional[str],
     trade_dates: Sequence[str],
+    holidays: Optional[Iterable[str]] = None,
 ) -> Optional[str]:
     """解析 SMC 月线目标月末：截至 as_of 的最近已收盘月。"""
     a = normalize_date_str(as_of)
@@ -124,7 +142,7 @@ def resolve_smc_monthly_target_month_end(
     best: Optional[str] = None
     for ym in sorted(labels):
         label = labels[ym]
-        if label <= a and is_month_closed(label, a, td_set):
+        if label <= a and is_month_closed(label, a, td_set, holidays):
             best = label
     return best
 
@@ -135,6 +153,7 @@ def list_closed_month_ends_in_range(
     trade_dates: Sequence[str],
     *,
     as_of: Optional[str] = None,
+    holidays: Optional[Iterable[str]] = None,
 ) -> List[str]:
     """枚举 [start, end] 内、且相对 as_of（默认 end）已收盘的月末交易日标签。"""
     s = normalize_date_str(start_date)
@@ -152,7 +171,7 @@ def list_closed_month_ends_in_range(
     out: List[str] = []
     for ym in sorted(labels):
         label = labels[ym]
-        if s <= label <= e and label <= a and is_month_closed(label, a, td_set):
+        if s <= label <= e and label <= a and is_month_closed(label, a, td_set, holidays):
             out.append(label)
     return out
 

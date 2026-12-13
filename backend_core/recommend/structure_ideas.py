@@ -658,8 +658,12 @@ def _closed_friday(db: Session, asof: str) -> Optional[str]:
     try:
         from backend_core.analysis.smc_events.weekly_support import resolve_smc_weekly_target_friday
 
+        from backend_api.utils.trading_calendar_utils import load_market_holiday_dates
+
         dates = _recent_trade_dates(db, asof, 40)
-        return resolve_smc_weekly_target_friday(asof, dates)
+        day = _parse(asof)
+        holidays = load_market_holiday_dates(db, "CN", day, day + timedelta(days=10))
+        return resolve_smc_weekly_target_friday(asof, dates, holidays=holidays)
     except Exception:
         logger.exception("结构资金：已收盘周解析失败")
         return None

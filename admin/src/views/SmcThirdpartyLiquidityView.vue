@@ -51,7 +51,7 @@
       <el-form-item label="swing_length">
         <el-input-number v-model="form.swing_length" :min="2" :max="50" />
       </el-form-item>
-      <el-form-item label="range%">
+      <el-form-item label="等高容差">
         <el-input-number
           v-model="form.range_percent"
           :min="0.001"
@@ -73,31 +73,38 @@
     <p class="tp-sum" v-if="metaLine">{{ metaLine }}</p>
     <p class="tp-sum" v-if="summaryLine">{{ summaryLine }}</p>
 
-    <h3 class="tp-sec">扫荡池</h3>
-    <el-table :data="pools" v-loading="loading" size="small" border empty-text="暂无">
-      <el-table-column prop="formed_date" label="形成日" width="110" />
-      <el-table-column prop="side_label" label="一侧" width="110" />
-      <el-table-column prop="kind_label" label="类型" width="90" />
-      <el-table-column label="价位" width="100">
-        <template #default="{ row }">{{ fmt(row.price) }}</template>
+    <h3 class="tp-sec">扫单</h3>
+    <el-table :data="sweeps" v-loading="loading" size="small" border empty-text="暂无">
+      <el-table-column prop="trade_date" label="日期" width="110" />
+      <el-table-column label="类型" width="90">
+        <template #default>扫单</template>
       </el-table-column>
-      <el-table-column prop="end_date" label="结束日" width="110" />
-      <el-table-column prop="status_label" label="状态" width="80" />
-      <el-table-column prop="swept_date" label="扫单日" width="110" />
-    </el-table>
-
-    <h3 class="tp-sec">扫单事件（由 Swept 推导）</h3>
-    <el-table :data="sweeps" size="small" border empty-text="暂无">
-      <el-table-column prop="trade_date" label="扫单日" width="110" />
-      <el-table-column prop="direction_label" label="扫单" width="100" />
-      <el-table-column label="被扫价位" min-width="160">
-        <template #default="{ row }">
-          {{ row.pool_kind === 'equal_highs' ? '等高' : '等低' }} {{ fmt(row.pool_price) }}
-          <span class="muted">（{{ row.pool_date || '--' }}）</span>
-        </template>
+      <el-table-column prop="direction_label" label="方向" width="80" />
+      <el-table-column label="说明" min-width="220">
+        <template #default="{ row }">{{ row.event_key_label || sweepNote(row) }}</template>
+      </el-table-column>
+      <el-table-column label="价位" width="100">
+        <template #default="{ row }">{{ fmt(row.level ?? row.pool_price) }}</template>
       </el-table-column>
       <el-table-column label="收盘" width="100">
         <template #default="{ row }">{{ fmt(row.close) }}</template>
+      </el-table-column>
+    </el-table>
+
+    <h3 class="tp-sec">扫荡池</h3>
+    <el-table :data="pools" size="small" border empty-text="暂无">
+      <el-table-column label="日期" width="110">
+        <template #default="{ row }">{{ row.trade_date || row.formed_date }}</template>
+      </el-table-column>
+      <el-table-column label="方向" width="80">
+        <template #default="{ row }">{{ row.direction_label || row.side_label }}</template>
+      </el-table-column>
+      <el-table-column label="价位" width="100">
+        <template #default="{ row }">{{ fmt(row.level ?? row.price) }}</template>
+      </el-table-column>
+      <el-table-column prop="status_label" label="状态" width="80" />
+      <el-table-column label="说明" min-width="220">
+        <template #default="{ row }">{{ row.event_key_label || poolNote(row) }}</template>
       </el-table-column>
     </el-table>
   </div>
@@ -142,7 +149,7 @@ const metaLine = computed(() => {
     ` · ${meta.value.bar_count || 0} 根` +
     ` · 收盘 ${fmt(meta.value.last_close)}` +
     ` · swing_length=${meta.value.swing_length ?? '--'}` +
-    ` · range%=${meta.value.range_percent ?? '--'}` +
+    ` · 等高容差 ${rangePct(meta.value.range_percent)}` +
     ` · ${meta.value.price_adjust === 'qfq' ? '前复权' : '不复权'}`
   )
 })
@@ -150,12 +157,31 @@ const metaLine = computed(() => {
 const summaryLine = computed(() => {
   if (!summary.value) return ''
   const s = summary.value
-  return `池 ${s.pools ?? 0} · 未扫 ${s.open ?? 0} · 已扫 ${s.swept ?? 0} · 扫单 ${s.sweeps ?? 0}`
+  return (
+    `扫单 ${s.sweeps ?? 0}（多 ${s.bullish ?? 0} / 空 ${s.bearish ?? 0}）` +
+    ` · 池 ${s.pools ?? 0}（未扫 ${s.open ?? 0} / 已扫 ${s.swept ?? 0}）`
+  )
 })
 
 function fmt(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '--'
   return Number(v).toFixed(2)
+}
+
+function rangePct(v: number | null | undefined) {
+  if (v == null || Number.isNaN(Number(v))) return '--'
+  return `${(Number(v) * 100).toFixed(1)}%`
+}
+
+function sweepNote(row: ThirdpartySweepItem) {
+  const place = row.pool_kind === 'equal_highs' ? '上方等高' : '下方等低'
+  return `扫过${place} ${fmt(row.pool_price)}（池子形成于 ${row.pool_date || '--'}）`
+}
+
+function poolNote(row: ThirdpartyPoolItem) {
+  const place = row.side === 'buy_side' || row.kind === 'equal_highs' ? '上方等高' : '下方等低'
+  if (row.swept_date) return `${place} ${fmt(row.price)}，${row.swept_date} 已扫`
+  return `${place} ${fmt(row.price)}，尚未被扫`
 }
 
 async function loadStatus() {

@@ -17,6 +17,7 @@ MODULE_COMPUTED_RESULTS = "computed_results"
 MODULE_ADJ_FACTORS = "adj_factors"
 MODULE_FINA_INDICATOR = "fina_indicator"
 MODULE_PERMISSIONS_RESOURCES = "permissions_resources"
+MODULE_USER_ACCOUNTS = "user_accounts"
 
 # —— 策略配置细项（与 strategy_configs.STRATEGY_TABLES 一致）——
 RESOURCE_STRATEGY = [
@@ -104,11 +105,19 @@ RESOURCE_FINA = [
     "stock_fina_indicator",
 ]
 
-# —— 权限与角色（不含用户及用户级覆盖）——
+# —— 权限与角色（不含用户及用户级覆盖；用户见 RESOURCE_USER_ACCOUNTS）——
 RESOURCE_PERMISSIONS = [
     "frontend_permissions",
     "frontend_roles",
     "role_permissions",
+]
+
+# —— 用户 / 用户权限覆盖 / 自选股（按 username 对齐，不进默认勾选）——
+RESOURCE_USER_ACCOUNTS = [
+    "users",
+    "user_permissions",
+    "watchlist_groups",
+    "watchlist",
 ]
 
 # 行情/资金流/预计算复盘必须带日期；复权因子/财务指标日期可选（不填全库）
@@ -130,6 +139,7 @@ ALL_RESOURCES = (
     + RESOURCE_ADJ_FACTORS
     + RESOURCE_FINA
     + RESOURCE_PERMISSIONS
+    + RESOURCE_USER_ACCOUNTS
 )
 
 # 未指定 modules 时的默认范围：不含基本信息/板块/行情（避免误拉大数据）
@@ -147,6 +157,7 @@ BUNDLE_RESOURCES: Dict[str, List[str]] = {
     MODULE_ADJ_FACTORS: list(RESOURCE_ADJ_FACTORS),
     MODULE_FINA_INDICATOR: list(RESOURCE_FINA),
     MODULE_PERMISSIONS_RESOURCES: list(RESOURCE_PERMISSIONS),
+    MODULE_USER_ACCOUNTS: list(RESOURCE_USER_ACCOUNTS),
 }
 
 GROUP_EXPAND: Dict[str, List[str]] = {
@@ -161,6 +172,8 @@ GROUP_EXPAND: Dict[str, List[str]] = {
     MODULE_ADJ_FACTORS: list(RESOURCE_ADJ_FACTORS),
     MODULE_FINA_INDICATOR: list(RESOURCE_FINA),
     MODULE_PERMISSIONS_RESOURCES: list(RESOURCE_PERMISSIONS),
+    MODULE_USER_ACCOUNTS: list(RESOURCE_USER_ACCOUNTS),
+    "user_info": list(RESOURCE_USER_ACCOUNTS),
     "gms_config_all": [
         "gms_strategy_configs",
         "gms_runtime_config",
@@ -557,6 +570,33 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
             },
         ],
     },
+    {
+        "group": "user_accounts",
+        "name": "用户与自选股",
+        "items": [
+            {
+                "code": "users",
+                "name": "用户账号（含密码哈希）",
+                "desc": "users：按 username upsert。含邮箱、密码哈希、状态、微信标识，以及角色（按 role code 映射 role_id）。会覆盖对端同名用户的前台登录口令。不删除对端多出的用户，不含管理端 admins。",
+                "sensitive": True,
+            },
+            {
+                "code": "user_permissions",
+                "name": "用户权限覆盖",
+                "desc": "user_permissions：按用户整表覆盖 granted（额外授予与撤销）。建议先同步用户账号和权限资源树。",
+            },
+            {
+                "code": "watchlist_groups",
+                "name": "自选分组",
+                "desc": "watchlist_groups：按用户覆盖分组。建议先同步用户账号。",
+            },
+            {
+                "code": "watchlist",
+                "name": "自选股",
+                "desc": "watchlist：按用户+代码+分组覆盖。对端该用户多出的自选会被删除。建议先同步用户账号。",
+            },
+        ],
+    },
 ]
 
 
@@ -599,6 +639,7 @@ def split_resources(resources: Sequence[str]) -> Dict[str, List[str]]:
         "adj_factors": [r for r in resources if r in RESOURCE_ADJ_FACTORS],
         "fina": [r for r in resources if r in RESOURCE_FINA],
         "permissions": [r for r in resources if r in RESOURCE_PERMISSIONS],
+        "user_accounts": [r for r in resources if r in RESOURCE_USER_ACCOUNTS],
     }
 
 
@@ -688,6 +729,11 @@ def catalog_for_api() -> Dict[str, Any]:
                 "code": "permissions",
                 "name": "权限与角色（全部）",
                 "desc": "权限资源树+角色定义+角色-权限映射",
+            },
+            {
+                "code": "user_accounts",
+                "name": "用户与自选股（全部）",
+                "desc": "用户账号（含密码哈希）+用户权限覆盖+自选分组+自选股",
             },
         ],
         "all_resources": list(ALL_RESOURCES),

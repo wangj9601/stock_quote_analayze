@@ -35,6 +35,7 @@ from backend_api.env_sync.services import (
     resolve_sync_date_range,
 )
 from backend_api.env_sync.services.computed_data import iter_computed_results_push_chunks
+from backend_api.env_sync.services.user_accounts import iter_user_account_chunks
 from backend_api.env_sync.services.market_data import (
     iter_adj_factor_push_chunks,
     iter_board_data_push_chunks,
@@ -176,8 +177,12 @@ def _push_bundle_adaptive(
     label: str,
     merged_results: Dict[str, Any],
     push_batches: List[str],
+    allow_bisect: bool = True,
 ) -> None:
-    """通用 bundle 推送；遇 502/413 等对最大列表项对半拆分重试。"""
+    """通用 bundle 推送；遇 502/413 等对最大列表项对半拆分重试。
+
+    user_accounts 按用户整包覆盖，禁止对半拆行（调用方应先按 username 分片）。
+    """
     resp = remote_http.post(
         url,
         headers=headers,
@@ -199,6 +204,22 @@ def _push_bundle_adaptive(
 
     items = dict((bundle_data or {}).get("items") or {})
     split_key, split_n = _largest_list_item_key(items)
+    if not allow_bisect:
+        extra = ""
+        if bundle_key == "user_accounts" and resp.status_code in _RETRYABLE_PUSH_STATUS:
+            extra = (
+                " 用户与自选股按用户整包覆盖，不能对半拆行。"
+                "请调大生产 nginx client_max_body_size，或减少同步数据量。"
+            )
+        raise HTTPException(
+            status_code=400,
+            detail=_remote_fail_detail(
+                f"生产 import[{label}]",
+                resp.status_code,
+                resp.text,
+            )
+            + extra,
+        )
     if (
         resp.status_code in _RETRYABLE_PUSH_STATUS
         and split_key
@@ -365,6 +386,7 @@ def _remote_fail_detail(action: str, status_code: int, body: str) -> str:
         return (
             f"{action} 失败 HTTP 400：生产端不识别该同步模块（{safe}）。"
             f"若涉及 frontend_permissions / frontend_roles / role_permissions / permissions_resources / "
+            f"users / user_permissions / watchlist / watchlist_groups / user_accounts / "
             f"smc_structure_events，请将对应 env_sync 版本部署到生产并重启 API 后再试。"
         )
     if status_code == 400 and safe and ("日期跨度" in safe or "超过上限" in safe):
@@ -626,8 +648,9 @@ def admin_push(
         merged_results: Dict[str, Any] = {}
         push_batches: List[str] = []
         row_chunk = _push_row_chunk_size()
-        # 大包分批：strategy / observe / basic / board / quotes / fund_flow / adj / fina / permissions；
+        # 大包分批：strategy / observe / basic / board / quotes / fund_flow / adj / fina / permissions / 用户自选；
         # adj_factors / board_data / fina_indicator / fund_flow 再按行切开，遇 502 自动对半拆。
+        # user_accounts 只按 username 切，不对半拆行。
         # modules 仅带本 bundle 细项，避免把其它类 code 交给生产 expand_modules 白名单。
         for bundle_key, bundle_data in bundles.items():
             batch_mods = filter_modules_for_bundle(bundle_key, mods)
@@ -719,6 +742,30 @@ def admin_push(
                         label=label,
                         merged_results=merged_results,
                         push_batches=push_batches,
+                    )
+                continue
+
+            if bundle_key == "user_accounts":
+                chunk_bundles = iter_user_account_chunks(
+                    bundle_data, chunk_rows=row_chunk
+                )
+                total = len(chunk_bundles)
+                for ci, chunk_data in enumerate(chunk_bundles):
+                    label = (
+                        f"user_accounts[{ci + 1}/{total}]"
+                        if total > 1
+                        else "user_accounts"
+                    )
+                    _push_bundle_adaptive(
+                        url=url,
+                        headers=headers,
+                        batch_mods=batch_mods,
+                        bundle_key=bundle_key,
+                        bundle_data=chunk_data,
+                        label=label,
+                        merged_results=merged_results,
+                        push_batches=push_batches,
+                        allow_bisect=False,
                     )
                 continue
 

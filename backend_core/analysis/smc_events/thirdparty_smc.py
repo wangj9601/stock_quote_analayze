@@ -84,6 +84,25 @@ def _bars_to_df(bars: Sequence[Dict[str, Any]]):
     return df
 
 
+def resample_bars_for_period(
+    daily: Sequence[Dict[str, Any]],
+    period: str,
+    asof: str,
+    lookback: int,
+) -> List[Dict[str, Any]]:
+    """日线按周期聚成第三方计算用的 K 线。周线用周五标签，月线用月末交易日。"""
+    lb = max(60, min(400, int(lookback or DEFAULT_LOOKBACK_BARS)))
+    prd = _normalize_period(period)
+    if prd == "weekly":
+        return daily_bars_to_weekly_for_smc(daily, through_friday=asof, max_bars=lb)
+    if prd == "monthly":
+        return daily_bars_to_monthly_for_smc(daily, through_month_end=asof, max_bars=lb)
+    bars = list(daily or [])
+    if len(bars) > lb:
+        bars = bars[-lb:]
+    return bars
+
+
 def _prepare_bars(
     db: Session,
     *,
@@ -135,14 +154,7 @@ def _prepare_bars(
             daily, price_adjust = apply_local_qfq_point_in_time(daily, factors, asof_d)
             price_adjust = price_adjust or "qfq"
 
-    if prd == "weekly":
-        bars = daily_bars_to_weekly_for_smc(daily, asof=day)
-    elif prd == "monthly":
-        bars = daily_bars_to_monthly_for_smc(daily, asof=day)
-    else:
-        bars = daily
-    if len(bars) > lb:
-        bars = bars[-lb:]
+    bars = resample_bars_for_period(daily, prd, day, lb)
     if len(bars) < 30:
         return {
             "ok": False,
@@ -166,6 +178,95 @@ def _prepare_bars(
         "bar_count": len(bars),
         "last_close": _num(bars[-1].get("close")),
     }
+
+
+def _mitigated_index(raw: Any) -> Optional[int]:
+    """库里 0 表示尚未被后续 K 线触及。"""
+    if not _is_num(raw):
+        return None
+    idx = int(float(raw))
+    return idx if idx > 0 else None
+
+
+def _excess_pct(close: Optional[float], level: Optional[float]) -> Optional[float]:
+    if close is None or level is None or level == 0:
+        return None
+    return round((close - level) / level * 100.0, 2)
+
+
+def _zone_row(
+    *,
+    index: int,
+    dates: Sequence[str],
+    direction: str,
+    high: Optional[float],
+    low: Optional[float],
+    mitigated: Optional[int],
+    kind: str,
+) -> Dict[str, Any]:
+    open_label = "活跃" if kind == "ob" else "未回补"
+    done_label = "已缓解" if kind == "ob" else "已回补"
+    status = "open" if mitigated is None else "mitigated"
+    return {
+        "index": index,
+        "trade_date": dates[index],
+        "direction": direction,
+        "direction_label": "看涨" if direction == "bullish" else "看跌",
+        "high": high,
+        "low": low,
+        "mitigated_index": mitigated,
+        "mitigated_date": dates[mitigated] if mitigated is not None and mitigated < len(dates) else None,
+        "status": status,
+        "status_label": open_label if status == "open" else done_label,
+        "source": SOURCE_NAME,
+    }
+
+
+def _nearest_zone(
+    zones: Sequence[Dict[str, Any]], close: Optional[float]
+) -> Optional[Dict[str, Any]]:
+    if close is None or not zones:
+        return None
+
+    def dist(zone: Dict[str, Any]) -> float:
+        low = zone.get("low")
+        high = zone.get("high")
+        if low is None or high is None:
+            return 1e18
+        if close < float(low):
+            return float(low) - close
+        if close > float(high):
+            return close - float(high)
+        return 0.0
+
+    return min(zones, key=dist)
+
+
+def _attach_zone_snapshot(
+    events: List[Dict[str, Any]],
+    order_blocks: Sequence[Dict[str, Any]],
+    fvgs: Sequence[Dict[str, Any]],
+) -> None:
+    """按事件当根 K 线，统计当时仍有效的 OB / 未回补 FVG。"""
+    for event in events:
+        bar_i = int(event["index"])
+        close = event.get("close")
+        event["excess_pct"] = _excess_pct(close, event.get("level"))
+        for prefix, zones in (("ob", order_blocks), ("fvg", fvgs)):
+            alive = []
+            for zone in zones:
+                if int(zone["index"]) > bar_i:
+                    continue
+                mit = zone.get("mitigated_index")
+                if mit is not None and int(mit) <= bar_i:
+                    continue
+                alive.append(zone)
+            nearest = _nearest_zone(alive, close)
+            count_key = "active_ob_count" if prefix == "ob" else "open_fvg_count"
+            event[count_key] = len(alive)
+            event[f"nearest_{prefix}_low"] = None if nearest is None else nearest.get("low")
+            event[f"nearest_{prefix}_high"] = None if nearest is None else nearest.get("high")
+            event[f"nearest_{prefix}_direction"] = None if nearest is None else nearest.get("direction")
 
 
 def run_thirdparty_structure(
@@ -242,15 +343,17 @@ def run_thirdparty_structure(
             continue
         direction = "bullish" if float(v) > 0 else "bearish"
         fvgs.append(
-            {
-                "index": i,
-                "trade_date": dates[i],
-                "direction": direction,
-                "direction_label": "看涨" if direction == "bullish" else "看跌",
-                "high": _num(fvg["Top"].iloc[i]) if "Top" in fvg.columns else None,
-                "low": _num(fvg["Bottom"].iloc[i]) if "Bottom" in fvg.columns else None,
-                "source": SOURCE_NAME,
-            }
+            _zone_row(
+                index=i,
+                dates=dates,
+                direction=direction,
+                high=_num(fvg["Top"].iloc[i]) if "Top" in fvg.columns else None,
+                low=_num(fvg["Bottom"].iloc[i]) if "Bottom" in fvg.columns else None,
+                mitigated=_mitigated_index(
+                    fvg["MitigatedIndex"].iloc[i] if "MitigatedIndex" in fvg.columns else None
+                ),
+                kind="fvg",
+            )
         )
 
     obs: List[Dict[str, Any]] = []
@@ -261,16 +364,20 @@ def run_thirdparty_structure(
                 continue
             direction = "bullish" if float(v) > 0 else "bearish"
             obs.append(
-                {
-                    "index": i,
-                    "trade_date": dates[i],
-                    "direction": direction,
-                    "direction_label": "看涨" if direction == "bullish" else "看跌",
-                    "high": _num(ob["Top"].iloc[i]) if "Top" in ob.columns else None,
-                    "low": _num(ob["Bottom"].iloc[i]) if "Bottom" in ob.columns else None,
-                    "source": SOURCE_NAME,
-                }
+                _zone_row(
+                    index=i,
+                    dates=dates,
+                    direction=direction,
+                    high=_num(ob["Top"].iloc[i]) if "Top" in ob.columns else None,
+                    low=_num(ob["Bottom"].iloc[i]) if "Bottom" in ob.columns else None,
+                    mitigated=_mitigated_index(
+                        ob["MitigatedIndex"].iloc[i] if "MitigatedIndex" in ob.columns else None
+                    ),
+                    kind="ob",
+                )
             )
+
+    _attach_zone_snapshot(events, obs, fvgs)
 
     return {
         "ok": True,
@@ -291,6 +398,12 @@ def run_thirdparty_structure(
             "bos": sum(1 for e in events if e["event_type"] == "bos"),
             "fvgs": len(fvgs),
             "order_blocks": len(obs),
+            "by_event_key": {
+                "choch_bullish": sum(1 for e in events if e["event_key"] == "choch_bullish"),
+                "choch_bearish": sum(1 for e in events if e["event_key"] == "choch_bearish"),
+                "bos_bullish": sum(1 for e in events if e["event_key"] == "bos_bullish"),
+                "bos_bearish": sum(1 for e in events if e["event_key"] == "bos_bearish"),
+            },
         },
     }
 
@@ -335,14 +448,27 @@ def run_thirdparty_liquidity(
             dates[swept_i] if swept_i is not None and 0 <= swept_i < len(dates) else None
         )
         status = "swept" if swept_date else "open"
+        above = side == "buy_side"
+        place = "上方等高" if above else "下方等低"
+        level_txt = f"{level:.2f}" if level is not None else "--"
+        pool_note = (
+            f"{place} {level_txt}，{swept_date} 已扫"
+            if swept_date
+            else f"{place} {level_txt}，尚未被扫"
+        )
         pool = {
             "index": i,
+            "trade_date": dates[i],
             "formed_date": dates[i],
             "side": side,
-            "side_label": "买侧（等高）" if side == "buy_side" else "卖侧（等低）",
-            "kind": "equal_highs" if side == "buy_side" else "equal_lows",
-            "kind_label": "等高点" if side == "buy_side" else "等低点",
+            "side_label": "上方" if above else "下方",
+            "direction": "bearish" if above else "bullish",
+            "direction_label": "上方" if above else "下方",
+            "kind": "equal_highs" if above else "equal_lows",
+            "kind_label": "等高" if above else "等低",
+            "event_key_label": pool_note,
             "price": level,
+            "level": level,
             "end_index": end_i,
             "end_date": end_date,
             "swept_index": swept_i,
@@ -353,11 +479,15 @@ def run_thirdparty_liquidity(
         }
         pools.append(pool)
         if swept_date:
+            direction = "bearish" if above else "bullish"
             sweeps.append(
                 {
                     "trade_date": swept_date,
-                    "direction": "bearish" if side == "buy_side" else "bullish",
-                    "direction_label": "看跌扫单" if side == "buy_side" else "看涨扫单",
+                    "event_type": "sweep",
+                    "direction": direction,
+                    "direction_label": "看跌" if direction == "bearish" else "看涨",
+                    "event_key_label": f"扫过{place} {level_txt}（池子形成于 {dates[i]}）",
+                    "level": level,
                     "pool_side": side,
                     "pool_kind": pool["kind"],
                     "pool_price": level,
@@ -379,6 +509,8 @@ def run_thirdparty_liquidity(
             "open": sum(1 for p in pools if p["status"] == "open"),
             "swept": sum(1 for p in pools if p["status"] == "swept"),
             "sweeps": len(sweeps),
+            "bullish": sum(1 for s in sweeps if s["direction"] == "bullish"),
+            "bearish": sum(1 for s in sweeps if s["direction"] == "bearish"),
         },
     }
 

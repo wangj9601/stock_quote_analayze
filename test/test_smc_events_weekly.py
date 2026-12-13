@@ -127,6 +127,79 @@ def test_resolve_smc_weekly_target_friday():
     assert resolve_smc_weekly_target_friday("2024-05-10", trade_dates) <= "2024-05-10"
 
 
+def test_weekly_friday_holiday_closes_on_last_trading_day():
+    """周五休市：周四收盘就判断本周；未登记节假日时仍不提前。"""
+    trade_dates = [
+        "2024-05-03",
+        "2024-05-06",
+        "2024-05-07",
+        "2024-05-08",
+        "2024-05-09",
+    ]
+    holidays = ["2024-05-10"]
+    assert resolve_smc_weekly_target_friday("2024-05-09", trade_dates) == "2024-05-03"
+    assert (
+        resolve_smc_weekly_target_friday("2024-05-09", trade_dates, holidays=holidays)
+        == "2024-05-10"
+    )
+    # 周四还要交易时，周三不能把本周当成已收盘
+    assert (
+        resolve_smc_weekly_target_friday("2024-05-08", trade_dates, holidays=holidays)
+        == "2024-05-03"
+    )
+
+    both = ["2024-05-09", "2024-05-10"]
+    through_wed = [d for d in trade_dates if d <= "2024-05-08"]
+    assert (
+        resolve_smc_weekly_target_friday("2024-05-08", through_wed, holidays=both)
+        == "2024-05-10"
+    )
+    assert (
+        resolve_smc_weekly_target_friday("2024-05-07", through_wed, holidays=both)
+        == "2024-05-03"
+    )
+
+    # 跨年：2026-12-31 周四，2027-01-01 周五休市
+    year_end = ["2026-12-25", "2026-12-30", "2026-12-31"]
+    assert (
+        resolve_smc_weekly_target_friday(
+            "2026-12-31", year_end, holidays=["2027-01-01"]
+        )
+        == "2027-01-01"
+    )
+    assert (
+        resolve_smc_weekly_target_friday(
+            "2026-12-30", year_end, holidays=["2027-01-01"]
+        )
+        == "2026-12-25"
+    )
+
+    closed = list_closed_week_fridays_in_range(
+        "2024-05-06",
+        "2024-05-09",
+        trade_dates,
+        as_of="2024-05-09",
+        holidays=holidays,
+    )
+    assert "2024-05-10" in closed
+
+    bars = []
+    for i, c in enumerate([10, 10.2, 10.1, 10.3]):
+        bars.append(
+            {
+                "date": f"2024-05-{6 + i:02d}",
+                "open": c,
+                "high": c + 0.2,
+                "low": c - 0.2,
+                "close": c,
+                "volume": 1000,
+            }
+        )
+    weekly = daily_bars_to_weekly_for_smc(bars, through_friday="2024-05-10")
+    assert weekly[-1]["date"] == "2024-05-10"
+    assert weekly[-1]["close"] == 10.3
+
+
 def test_weekly_nodes_registered():
     for key in (
         "smc_events_weekly_cn",

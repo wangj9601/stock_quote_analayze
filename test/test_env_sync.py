@@ -114,8 +114,19 @@ def test_expand_modules_granular():
         "frontend_roles",
         "role_permissions",
     ]
+    assert expand_modules(["user_accounts"]) == [
+        "users",
+        "user_permissions",
+        "watchlist_groups",
+        "watchlist",
+    ]
+    assert expand_modules(["user_info"]) == expand_modules(["user_accounts"])
+    assert expand_modules(["watchlist"]) == ["watchlist"]
     assert expand_modules(["stock_basic"]) == ["stock_basic_info", "stock_basic_info_hk"]
     assert "frontend_permissions" not in expand_modules(None)
+    assert "users" not in expand_modules(None)
+    assert "watchlist" not in expand_modules(None)
+    assert "user_permissions" not in expand_modules(None)
     assert needs_date_range(["historical_quotes"]) is True
     assert needs_date_range(["stock_fund_flow_daily"]) is True
     assert needs_date_range(["stock_fund_flow_daily_hk"]) is True
@@ -129,6 +140,10 @@ def test_expand_modules_granular():
     assert needs_date_range(["stock_basic_info"]) is False
     assert set(ALL_RESOURCES) >= set(DEFAULT_RESOURCES)
     assert "frontend_permissions" in ALL_RESOURCES
+    assert "users" in ALL_RESOURCES
+    assert "user_permissions" in ALL_RESOURCES
+    assert "watchlist" in ALL_RESOURCES
+    assert "watchlist_groups" in ALL_RESOURCES
     assert "stock_adj_factor" in ALL_RESOURCES
     assert "stock_fina_indicator" in ALL_RESOURCES
     assert "stock_fund_flow_daily" in ALL_RESOURCES
@@ -175,6 +190,10 @@ def test_filter_modules_for_bundle():
         "fina_indicator", ["stock_fina_indicator", "stock_adj_factor"]
     ) == ["stock_fina_indicator"]
     assert filter_modules_for_bundle("unknown_bundle", mods) == []
+    assert filter_modules_for_bundle(
+        "user_accounts",
+        ["users", "watchlist", "frontend_permissions", "gms_strategy_configs"],
+    ) == ["users", "watchlist"]
 
 
 def test_fina_indicator_export_import(db):
@@ -1811,3 +1830,314 @@ def test_resolve_sync_date_range_rejects_smc_over_limit():
         end_date="2026-12-01",
     )
     assert ok["start"] is not None and ok["end"] is not None
+
+
+def _seed_user_bundle(db):
+    from backend_api.models import (
+        FrontendPermission,
+        FrontendRole,
+        User,
+        UserPermission,
+        Watchlist,
+        WatchlistGroup,
+    )
+
+    role = FrontendRole(code="vip", name="高级", description="d", is_system=False)
+    db.add(role)
+    db.flush()
+    perm_keep = FrontendPermission(
+        code="menu.keep",
+        name="保留",
+        level=1,
+        sort_order=1,
+        is_active=True,
+    )
+    perm_extra = FrontendPermission(
+        code="menu.extra",
+        name="额外",
+        level=1,
+        sort_order=2,
+        is_active=True,
+    )
+    db.add(perm_keep)
+    db.add(perm_extra)
+    db.flush()
+    alice = User(
+        username="alice",
+        email="alice@example.com",
+        password_hash="hash-alice",
+        role="vip",
+        role_id=role.id,
+        status="active",
+        wechat_userid="wx-alice",
+    )
+    bob = User(
+        username="bob",
+        email="bob@example.com",
+        password_hash="hash-bob",
+        role="user",
+        status="active",
+    )
+    db.add(alice)
+    db.add(bob)
+    db.flush()
+    db.add(
+        UserPermission(user_id=alice.id, permission_id=perm_extra.id, granted=True)
+    )
+    db.add(
+        UserPermission(user_id=alice.id, permission_id=perm_keep.id, granted=False)
+    )
+    db.add(WatchlistGroup(user_id=alice.id, group_name="核心"))
+    db.add(
+        Watchlist(
+            user_id=alice.id,
+            stock_code="600519",
+            stock_name="贵州茅台",
+            group_name="核心",
+        )
+    )
+    db.add(
+        Watchlist(
+            user_id=alice.id,
+            stock_code="000001",
+            stock_name="平安银行",
+            group_name="default",
+        )
+    )
+    db.commit()
+    return role
+
+
+def test_user_accounts_roundtrip_replaces_watchlist_and_password(db):
+    from backend_api.env_sync.services import export_modules, import_modules
+    from backend_api.env_sync.services.user_accounts import (
+        export_user_accounts,
+        import_user_accounts,
+    )
+    from backend_api.models import User, UserPermission, Watchlist, WatchlistGroup
+
+    _seed_user_bundle(db)
+    bundle = export_user_accounts(db)
+    assert bundle["items"]["users"][0]["username"] == "alice"
+    assert bundle["items"]["users"][0]["password_hash"] == "hash-alice"
+    assert bundle["items"]["users"][0]["role_code"] == "vip"
+    assert any(row["granted"] is False for row in bundle["items"]["user_permissions"])
+    alice_scope = {
+        row["username"]: row["count"] for row in bundle["items"]["watchlist_scope"]
+    }
+    assert alice_scope["alice"] == 2
+    assert alice_scope["bob"] == 0
+
+    alice = db.query(User).filter_by(username="alice").one()
+    bob = db.query(User).filter_by(username="bob").one()
+    alice.password_hash = "hash-local"
+    alice.email = "alice-local@example.com"
+    alice.wechat_userid = "wx-local"
+    db.add(
+        Watchlist(
+            user_id=alice.id,
+            stock_code="300750",
+            stock_name="宁德时代",
+            group_name="default",
+        )
+    )
+    db.add(
+        Watchlist(
+            user_id=bob.id,
+            stock_code="601318",
+            stock_name="中国平安",
+            group_name="default",
+        )
+    )
+    db.add(
+        User(
+            username="carol",
+            email="carol@example.com",
+            password_hash="hash-carol",
+            role="user",
+            status="active",
+        )
+    )
+    db.add(WatchlistGroup(user_id=alice.id, group_name="临时"))
+    db.commit()
+
+    result = import_user_accounts(db, bundle)
+    assert result["errors"] == [] or not any(
+        "不完整" in e or "占用" in e for e in result["errors"]
+    )
+    alice = db.query(User).filter_by(username="alice").one()
+    assert alice.password_hash == "hash-alice"
+    assert alice.email == "alice@example.com"
+    assert alice.wechat_userid == "wx-alice"
+    assert alice.role_id is not None
+    codes = sorted(
+        row.stock_code
+        for row in db.query(Watchlist).filter_by(user_id=alice.id).all()
+    )
+    assert codes == ["000001", "600519"]
+    groups = sorted(
+        row.group_name
+        for row in db.query(WatchlistGroup).filter_by(user_id=alice.id).all()
+    )
+    assert groups == ["核心"]
+    grants = {
+        db.query(UserPermission).filter_by(user_id=alice.id).count()
+    }
+    assert grants == {2}
+    denied = (
+        db.query(UserPermission)
+        .filter_by(user_id=alice.id, granted=False)
+        .count()
+    )
+    assert denied == 1
+    bob = db.query(User).filter_by(username="bob").one()
+    assert bob.password_hash == "hash-bob"
+    assert db.query(Watchlist).filter_by(user_id=bob.id).count() == 0
+    carol = db.query(User).filter_by(username="carol").one()
+    assert carol.password_hash == "hash-carol"
+
+    out = export_modules(db, ["users", "watchlist"])
+    assert "user_accounts" in out["bundles"]
+    assert "user_permissions" not in out["bundles"]["user_accounts"]["items"]
+    imported = import_modules(
+        db,
+        out["bundles"],
+        modules=["users", "watchlist"],
+    )
+    assert "user_accounts" in imported["results"]
+
+
+def test_user_accounts_role_id_remapped_and_email_conflict(db):
+    from backend_api.env_sync.services.user_accounts import (
+        export_user_accounts,
+        import_user_accounts,
+    )
+    from backend_api.models import FrontendRole, User
+
+    role = _seed_user_bundle(db)
+    bundle = export_user_accounts(db, tables=["users"])
+    old_id = role.id
+    db.query(User).delete()
+    # SQLite 会复用已删除主键，先改掉旧 code 再新建同名角色，保证 id 不同
+    role.code = "vip-old"
+    db.flush()
+    new_role = FrontendRole(code="vip", name="高级2", description="", is_system=False)
+    db.add(new_role)
+    db.commit()
+    assert new_role.id != old_id
+
+    result = import_user_accounts(db, bundle, tables=["users"])
+    assert not any("占用" in e for e in result["errors"])
+    alice = db.query(User).filter_by(username="alice").one()
+    assert alice.role_id == new_role.id
+    assert alice.password_hash == "hash-alice"
+
+    # 邮箱被其他用户占用时，不改 alice，也不抢走对方邮箱
+    bob = db.query(User).filter_by(username="bob").one()
+    stolen = dict(bundle)
+    stolen_items = dict(bundle["items"])
+    users = [dict(row) for row in bundle["items"]["users"]]
+    for row in users:
+        if row["username"] == "alice":
+            row["email"] = bob.email
+            row["password_hash"] = "hash-new"
+    stolen_items["users"] = users
+    stolen["items"] = stolen_items
+    result2 = import_user_accounts(db, stolen, tables=["users"])
+    assert any("占用" in e for e in result2["errors"])
+    alice = db.query(User).filter_by(username="alice").one()
+    assert alice.password_hash == "hash-alice"
+    assert alice.email == "alice@example.com"
+    assert db.query(User).filter_by(email=bob.email).one().username == "bob"
+
+
+def test_user_accounts_partial_scope_does_not_delete(db):
+    from backend_api.env_sync.services.user_accounts import import_user_accounts
+    from backend_api.models import User, Watchlist
+
+    _seed_user_bundle(db)
+    alice = db.query(User).filter_by(username="alice").one()
+    bundle = {
+        "items": {
+            "watchlist": [
+                {
+                    "username": "alice",
+                    "stock_code": "600519",
+                    "stock_name": "贵州茅台改",
+                    "group_name": "核心",
+                }
+            ],
+            "watchlist_scope": [{"username": "alice", "count": 2}],
+        }
+    }
+    result = import_user_accounts(db, bundle, tables=["watchlist"])
+    assert any("不完整" in e for e in result["errors"])
+    codes = sorted(
+        row.stock_code
+        for row in db.query(Watchlist).filter_by(user_id=alice.id).all()
+    )
+    assert codes == ["000001", "600519"]
+    renamed = (
+        db.query(Watchlist)
+        .filter_by(user_id=alice.id, stock_code="600519")
+        .one()
+    )
+    assert renamed.stock_name == "贵州茅台改"
+
+
+def test_user_accounts_chunks_keep_user_together(db):
+    from backend_api.env_sync.services.user_accounts import (
+        export_user_accounts,
+        import_user_accounts,
+        iter_user_account_chunks,
+    )
+    from backend_api.models import User, Watchlist
+
+    _seed_user_bundle(db)
+    bundle = export_user_accounts(db)
+    pieces = iter_user_account_chunks(bundle, chunk_rows=1)
+    assert len(pieces) >= 2
+    for piece in pieces:
+        items = piece["items"]
+        scope = {
+            row["username"]: row["count"]
+            for row in items.get("watchlist_scope") or []
+        }
+        grouped = {}
+        for row in items.get("watchlist") or []:
+            grouped.setdefault(row["username"], 0)
+            grouped[row["username"]] += 1
+        for name, count in scope.items():
+            assert grouped.get(name, 0) == count
+
+    alice = db.query(User).filter_by(username="alice").one()
+    db.add(
+        Watchlist(
+            user_id=alice.id,
+            stock_code="300750",
+            stock_name="宁德时代",
+            group_name="default",
+        )
+    )
+    db.commit()
+    for piece in pieces:
+        import_user_accounts(db, piece)
+    codes = sorted(
+        row.stock_code
+        for row in db.query(Watchlist).filter_by(user_id=alice.id).all()
+    )
+    assert codes == ["000001", "600519"]
+    assert db.query(User).filter_by(username="bob").one() is not None
+
+
+def test_catalog_includes_user_accounts_group():
+    from backend_api.env_sync import catalog_for_api
+
+    catalog = catalog_for_api()
+    groups = {g["group"]: g for g in catalog["groups"]}
+    assert "user_accounts" in groups
+    codes = [item["code"] for item in groups["user_accounts"]["items"]]
+    assert codes == ["users", "user_permissions", "watchlist_groups", "watchlist"]
+    users = next(item for item in groups["user_accounts"]["items"] if item["code"] == "users")
+    assert users.get("sensitive") is True
+    assert "users" not in catalog["default_resources"]

@@ -551,8 +551,14 @@ def _closed_friday(db: Session, asof: str, dates: Sequence[str]) -> Optional[str
     try:
         from backend_core.analysis.smc_events.weekly_support import resolve_smc_weekly_target_friday
 
+        from datetime import date, timedelta
+
+        from backend_api.utils.trading_calendar_utils import load_market_holiday_dates
+
         wider = dates if len(dates) >= 20 else recent_trade_dates(db, asof, 40)
-        return resolve_smc_weekly_target_friday(asof, wider)
+        day = date.fromisoformat(str(asof)[:10])
+        holidays = load_market_holiday_dates(db, "CN", day, day + timedelta(days=10))
+        return resolve_smc_weekly_target_friday(asof, wider, holidays=holidays)
     except Exception:
         logger.exception("GMS结构对齐：已收盘周解析失败")
         return None
@@ -753,8 +759,18 @@ def load_monthly_board_events(
             resolve_smc_monthly_target_month_end,
         )
 
+        from datetime import date, timedelta
+
+        from backend_api.utils.trading_calendar_utils import load_market_holiday_dates
+
         dates = recent_trade_dates(db, day, 40)
-        month_end = resolve_smc_monthly_target_month_end(day, dates)
+        asof_d = date.fromisoformat(day)
+        if asof_d.month == 12:
+            cal_end = date(asof_d.year, 12, 31)
+        else:
+            cal_end = date(asof_d.year, asof_d.month + 1, 1) - timedelta(days=1)
+        holidays = load_market_holiday_dates(db, "CN", asof_d, cal_end)
+        month_end = resolve_smc_monthly_target_month_end(day, dates, holidays=holidays)
     except Exception:
         logger.exception("月推荐：已收盘月解析失败")
         month_end = None

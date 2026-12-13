@@ -18,7 +18,7 @@ import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
@@ -326,6 +326,18 @@ def _load_trading_dates_in_range(
         {"d0": start_date, "d1": end_date},
     ).fetchall()
     return [_norm_date_str(r[0]) for r in rows if r and r[0] is not None]
+
+
+def _load_cn_holidays(db: Session, start_date: str, end_date: str) -> Set[str]:
+    """A 股节假日。无日历表时返回空集，周/月收盘退回只认周末。"""
+    from backend_api.utils.trading_calendar_utils import load_market_holiday_dates
+
+    try:
+        d0 = date.fromisoformat(str(start_date)[:10])
+        d1 = date.fromisoformat(str(end_date)[:10])
+    except ValueError:
+        return set()
+    return load_market_holiday_dates(db, "CN", d0, d1)
 
 
 def _preload_daily_bars_range(
@@ -914,7 +926,10 @@ def _resolve_compute_target_date(
     market_type: str,
     period: str,
 ) -> Optional[str]:
-    """解析单次批算目标日：日线=交易日；周线=已收盘周五；月线=已收盘月末交易日。"""
+    """解析单次批算目标日：日线=交易日；周线=已收盘周五；月线=已收盘月末交易日。
+
+    周五或自然月末若是 A 股节假日，目标提前到该周/该月最后一个交易日对应的标签。
+    """
     as_of = _norm_date_str(trade_date) if trade_date else _resolve_latest_trade_date(
         db, market_type
     )
@@ -922,14 +937,22 @@ def _resolve_compute_target_date(
         return None
     if period == "weekly":
         d0 = (date.fromisoformat(as_of) - timedelta(days=40)).isoformat()
+        d1 = (date.fromisoformat(as_of) + timedelta(days=10)).isoformat()
         trade_dates = _load_trading_dates_in_range(db, d0, as_of, market_type=market_type)
-        return resolve_smc_weekly_target_friday(as_of, trade_dates)
+        holidays = _load_cn_holidays(db, as_of, d1)
+        return resolve_smc_weekly_target_friday(as_of, trade_dates, holidays=holidays)
     if period == "monthly":
         d0 = (date.fromisoformat(as_of) - timedelta(days=120)).isoformat()
-        # 略向后垫几天，便于同月「是否还有交易日」判定（若库中尚无未来日则靠日历工作日启发）
-        d1 = (date.fromisoformat(as_of) + timedelta(days=40)).isoformat()
+        # 略向后垫到自然月末，便于「月底节假日是否还有交易日」判定
+        as_of_d = date.fromisoformat(as_of)
+        if as_of_d.month == 12:
+            month_end = date(as_of_d.year, 12, 31)
+        else:
+            month_end = date(as_of_d.year, as_of_d.month + 1, 1) - timedelta(days=1)
+        d1 = max(as_of_d + timedelta(days=40), month_end).isoformat()
         trade_dates = _load_trading_dates_in_range(db, d0, d1, market_type=market_type)
-        return resolve_smc_monthly_target_month_end(as_of, trade_dates)
+        holidays = _load_cn_holidays(db, as_of, month_end.isoformat())
+        return resolve_smc_monthly_target_month_end(as_of, trade_dates, holidays=holidays)
     return as_of
 
 
@@ -1183,12 +1206,20 @@ def compute_smc_events_for_range(
     )
 
     if prd == "weekly":
+        hol_end = (date.fromisoformat(e_date) + timedelta(days=10)).isoformat()
+        holidays = _load_cn_holidays(db, s_date, hol_end)
         target_dates = list_closed_week_fridays_in_range(
-            s_date, e_date, all_trade_dates, as_of=e_date
+            s_date, e_date, all_trade_dates, as_of=e_date, holidays=holidays
         )
     elif prd == "monthly":
+        end_d = date.fromisoformat(e_date)
+        if end_d.month == 12:
+            month_end = date(end_d.year, 12, 31)
+        else:
+            month_end = date(end_d.year, end_d.month + 1, 1) - timedelta(days=1)
+        holidays = _load_cn_holidays(db, s_date, month_end.isoformat())
         target_dates = list_closed_month_ends_in_range(
-            s_date, e_date, all_trade_dates, as_of=e_date
+            s_date, e_date, all_trade_dates, as_of=e_date, holidays=holidays
         )
     else:
         target_dates = [

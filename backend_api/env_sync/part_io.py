@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend_api.env_sync import needs_date_range
 from backend_api.env_sync.artifacts import write_manifest
 from backend_api.env_sync.services import export_modules, normalize_modules
+from backend_api.env_sync.services.user_accounts import iter_user_account_chunks
 
 
 def max_job_parts() -> int:
@@ -110,6 +111,18 @@ def _split_bundle_by_rows(
     return out
 
 
+def _pieces_for_bundle(
+    bundle_key: str,
+    bundle: Dict[str, Any],
+    *,
+    chunk_rows: int,
+) -> List[Dict[str, Any]]:
+    """用户与自选股按 username 切，避免把同一用户拆到两片后误删自选。"""
+    if bundle_key == "user_accounts":
+        return iter_user_account_chunks(bundle, chunk_rows=chunk_rows)
+    return _split_bundle_by_rows(bundle_key, bundle, chunk_rows=chunk_rows)
+
+
 def build_export_parts(
     db: Session,
     modules: Optional[Sequence[str]],
@@ -165,7 +178,7 @@ def build_export_parts(
         bundles = exported.get("bundles") or {}
         _collect_warnings(bundles)
         for bk, bd in bundles.items():
-            for piece in _split_bundle_by_rows(bk, bd, chunk_rows=row_chunk):
+            for piece in _pieces_for_bundle(bk, bd, chunk_rows=row_chunk):
                 _emit(
                     {
                         "bundles": {bk: piece},
@@ -190,7 +203,7 @@ def build_export_parts(
             if not bundles:
                 continue
             for bk, bd in bundles.items():
-                for piece in _split_bundle_by_rows(bk, bd, chunk_rows=row_chunk):
+                for piece in _pieces_for_bundle(bk, bd, chunk_rows=row_chunk):
                     _emit(
                         {
                             "bundles": {bk: piece},

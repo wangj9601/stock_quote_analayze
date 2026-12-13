@@ -114,6 +114,35 @@ def test_resolve_smc_monthly_target_month_end():
     assert is_month_closed("2024-03-29", "2024-03-15", set(trade_dates)) is False
 
 
+def test_monthly_month_end_holiday_closes_on_last_trading_day():
+    """自然月末落在节假日：最后一个交易日收盘即判断该月。"""
+    trade_dates = ["2024-12-31", "2025-01-02", "2025-01-24", "2025-01-27"]
+    holidays = ["2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31"]
+    assert is_month_closed("2025-01-27", "2025-01-27", set(trade_dates)) is False
+    assert (
+        is_month_closed("2025-01-27", "2025-01-27", set(trade_dates), holidays=holidays)
+        is True
+    )
+    assert resolve_smc_monthly_target_month_end("2025-01-27", trade_dates) == "2024-12-31"
+    assert (
+        resolve_smc_monthly_target_month_end("2025-01-27", trade_dates, holidays=holidays)
+        == "2025-01-27"
+    )
+    # 还没到该月最后一个交易日
+    assert (
+        resolve_smc_monthly_target_month_end("2025-01-24", trade_dates, holidays=holidays)
+        == "2024-12-31"
+    )
+    closed = list_closed_month_ends_in_range(
+        "2025-01-01",
+        "2025-01-27",
+        trade_dates,
+        as_of="2025-01-27",
+        holidays=holidays,
+    )
+    assert closed == ["2025-01-27"]
+
+
 def test_monthly_nodes_registered():
     for key in (
         "smc_events_monthly_cn",

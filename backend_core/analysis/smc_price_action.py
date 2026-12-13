@@ -458,6 +458,32 @@ def _build_one_chain(
     }
 
 
+def _public_sweep(sweep: Dict[str, Any]) -> Dict[str, Any]:
+    """给管理端表格用的一行扫单，列含义对齐结构事件。"""
+    above = sweep.get("pool_side") == "buy_side"
+    kind = str(sweep.get("pool_kind") or "")
+    if above:
+        place = "上方等高" if kind == "equal_highs" else "上方摆动高点"
+    else:
+        place = "下方等低" if kind == "equal_lows" else "下方摆动低点"
+    direction = str(sweep.get("direction") or "")
+    level = sweep.get("pool_price")
+    formed = str(sweep.get("pool_date") or "")[:10] or "--"
+    return {
+        "trade_date": str(sweep.get("bar_date") or "")[:10],
+        "event_type": "sweep",
+        "direction": direction,
+        "direction_label": "看涨" if direction == "bullish" else "看跌",
+        "event_key_label": f"扫过{place} {_px_text(level)}（池子形成于 {formed}）",
+        "level": level,
+        "close": sweep.get("close"),
+        "pool_side": sweep.get("pool_side"),
+        "pool_kind": kind,
+        "pool_price": level,
+        "pool_date": None if formed == "--" else formed,
+    }
+
+
 def _sweep_phrase(chain: Dict[str, Any]) -> str:
     sweep = chain["sweep"]
     side = _SIDE_ZH.get(str(sweep.get("pool_side")), "流动性")
@@ -799,6 +825,7 @@ def build_price_action_chain(
         "active": active,
         "recent": recent,
         "answers": answers,
+        "sweeps": [_public_sweep(s) for s in reversed(sweeps)],
         "pools": annotated,
         "params": {
             "displacement_bars": DISPLACEMENT_BARS,

@@ -10,6 +10,7 @@ export interface ThirdpartyStatus {
 }
 
 export interface ThirdpartyEventItem {
+  index?: number
   trade_date: string
   event_type: string
   direction: string
@@ -18,23 +19,42 @@ export interface ThirdpartyEventItem {
   event_key_label: string
   level: number | null
   close: number | null
+  excess_pct?: number | null
+  active_ob_count?: number
+  nearest_ob_low?: number | null
+  nearest_ob_high?: number | null
+  nearest_ob_direction?: string | null
+  open_fvg_count?: number
+  nearest_fvg_low?: number | null
+  nearest_fvg_high?: number | null
+  nearest_fvg_direction?: string | null
 }
 
 export interface ThirdpartyZoneItem {
+  index?: number
   trade_date: string
   direction: string
   direction_label: string
   high: number | null
   low: number | null
+  status?: string
+  status_label?: string
+  mitigated_index?: number | null
+  mitigated_date?: string | null
 }
 
 export interface ThirdpartyPoolItem {
+  trade_date?: string
   formed_date: string
   side: string
   side_label: string
+  direction?: string
+  direction_label?: string
   kind: string
   kind_label: string
+  event_key_label?: string
   price: number | null
+  level?: number | null
   end_date: string | null
   swept_date: string | null
   status: string
@@ -43,8 +63,11 @@ export interface ThirdpartyPoolItem {
 
 export interface ThirdpartySweepItem {
   trade_date: string
+  event_type?: string
   direction: string
   direction_label: string
+  event_key_label?: string
+  level?: number | null
   pool_side: string
   pool_kind: string
   pool_price: number | null
@@ -101,7 +124,16 @@ export const smcThirdpartyService = {
         fvgs?: ThirdpartyZoneItem[]
         order_blocks?: ThirdpartyZoneItem[]
         ob_error?: string | null
-        summary?: Record<string, number>
+        summary?: {
+          events?: number
+          bullish?: number
+          bearish?: number
+          choch?: number
+          bos?: number
+          fvgs?: number
+          order_blocks?: number
+          by_event_key?: Record<string, number>
+        }
         caveat?: string
         source?: string
       }

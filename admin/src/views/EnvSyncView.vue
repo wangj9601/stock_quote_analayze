@@ -4,14 +4,15 @@
       <template #header>
         <div class="card-head">
           <span>环境数据同步</span>
-          <el-tag type="info" size="small">策略/观察/行情/资金流·两融/预计算复盘·SMC/财务/权限</el-tag>
+          <el-tag type="info" size="small">策略/观察/行情/资金流·两融/预计算复盘·SMC/财务/权限/用户·自选</el-tag>
         </div>
       </template>
       <p class="hint">
         本地发起 Pull（从生产拉取并写入本地）或 Push（导出本地写入生产）。生产端维护 Sync Key 并校验；
         管理端只调本地包装接口，Key 不由浏览器直连生产。行情、资金流与预计算/复盘数据量大，勾选后必须指定日期范围；
         同步策略信号前建议先同步对应策略配置。大体量请用「异步 Pull / 异步 Push」（落盘分片，避免 Nginx 502）；
-        原同步按钮仍保留给小数据。
+        原同步按钮仍保留给小数据。用户账号含密码哈希，会覆盖对端同名用户的前台登录口令（不含管理端 admins）；
+        用户权限覆盖与自选股按用户整表替换，对端该用户多出的自选会被删除。建议先同步用户账号，再同步权限覆盖和自选股。
       </p>
     </el-card>
 
@@ -168,7 +169,8 @@
                   :key="m.code"
                   :label="m.code"
                 >
-                  {{ m.name }}
+                  <span :title="m.desc">{{ m.name }}</span>
+                  <el-tag v-if="m.sensitive" size="small" type="danger" class="ml-tag">含口令</el-tag>
                 </el-checkbox>
               </el-checkbox-group>
             </div>
@@ -242,6 +244,7 @@ type ModuleItem = {
   code: string
   name: string
   desc?: string
+  sensitive?: boolean
   requires_date_range?: boolean
   date_range_optional?: boolean
 }
@@ -625,6 +628,21 @@ async function testConn() {
   }
 }
 
+function userDataHint(): string {
+  const selected = new Set(selectedModules.value)
+  const lines: string[] = []
+  if (selected.has('users')) {
+    lines.push('用户账号含密码哈希，将覆盖对端同名用户的前台登录口令（不含管理端 admins）')
+  }
+  if (selected.has('user_permissions')) {
+    lines.push('用户权限覆盖按用户整表替换（额外授予与撤销）')
+  }
+  if (selected.has('watchlist') || selected.has('watchlist_groups')) {
+    lines.push('自选股/分组按用户覆盖，对端该用户多出的记录会被删除')
+  }
+  return lines.length ? `\n${lines.join('；')}。` : ''
+}
+
 function summarize(res: any): string {
   const results = res?.results || {}
   const lines: string[] = []
@@ -658,7 +676,7 @@ async function confirmPull() {
   const range = formatConfirmRange()
   try {
     await ElMessageBox.confirm(
-      `将从生产拉取并写入本地数据库（选中模块：${mods}）${range}\n本地同名数据可能被覆盖，是否继续？`,
+      `将从生产拉取并写入本地数据库（选中模块：${mods}）${range}${userDataHint()}\n本地同名数据可能被覆盖，是否继续？`,
       '从生产 Pull',
       { type: 'warning', confirmButtonText: '确认 Pull', cancelButtonText: '取消' }
     )
@@ -691,7 +709,7 @@ async function confirmPush() {
   const range = formatConfirmRange()
   try {
     await ElMessageBox.prompt(
-      `将把本地选中模块覆盖写入生产（${mods}）${range}\n请确认生产已备份。输入 PUSH 以继续。`,
+      `将把本地选中模块覆盖写入生产（${mods}）${range}${userDataHint()}\n请确认生产已备份。输入 PUSH 以继续。`,
       'Push 到生产',
       {
         confirmButtonText: '确认覆盖生产',
@@ -728,7 +746,7 @@ async function confirmAsyncPull() {
   if (!assertDateRange()) return
   try {
     await ElMessageBox.confirm(
-      '将创建异步 Pull：生产端落盘分片后本机下载导入。大体量行情请优先用此方式。是否继续？',
+      `将创建异步 Pull：生产端落盘分片后本机下载导入。大体量行情请优先用此方式。${userDataHint()}\n是否继续？`,
       '异步 Pull',
       { type: 'warning', confirmButtonText: '开始', cancelButtonText: '取消' }
     )
@@ -754,7 +772,7 @@ async function confirmAsyncPush() {
   if (!assertDateRange()) return
   try {
     await ElMessageBox.prompt(
-      '将创建异步 Push：本机落盘分片后逐片上传生产。输入 PUSH 继续。',
+      `将创建异步 Push：本机落盘分片后逐片上传生产。${userDataHint()}\n输入 PUSH 继续。`,
       '异步 Push',
       {
         confirmButtonText: '开始',

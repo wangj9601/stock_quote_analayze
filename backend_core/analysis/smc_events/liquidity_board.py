@@ -175,6 +175,7 @@ def _board_from_bars(
     smc = ms.get("smc") if isinstance(ms.get("smc"), dict) else {}
     pa = smc.get("price_action") if isinstance(smc.get("price_action"), dict) else {}
     pools = list(pa.get("pools") or [])
+    sweeps = list(pa.get("sweeps") or [])
     return {
         "ok": bool(ms.get("ok")),
         "code": symbol,
@@ -185,9 +186,13 @@ def _board_from_bars(
         "price_adjust": price_adjust,
         "last_close": ms.get("last_close"),
         "pools": pools,
+        "sweeps": sweeps,
         "open_count": sum(1 for p in pools if p.get("status") == "open"),
         "swept_count": sum(1 for p in pools if p.get("status") == "swept"),
         "broken_count": sum(1 for p in pools if p.get("status") == "broken"),
+        "sweep_count": len(sweeps),
+        "sweep_bullish": sum(1 for s in sweeps if s.get("direction") == "bullish"),
+        "sweep_bearish": sum(1 for s in sweeps if s.get("direction") == "bearish"),
         "answers": pa.get("answers") or {},
         "error": None if ms.get("ok") else (ms.get("summary") or "样本不足"),
     }
@@ -201,9 +206,13 @@ def _empty_board(symbol: str, name: str, day: str, error: str) -> Dict[str, Any]
         "name": name,
         "asof": day,
         "pools": [],
+        "sweeps": [],
         "open_count": 0,
         "swept_count": 0,
         "broken_count": 0,
+        "sweep_count": 0,
+        "sweep_bullish": 0,
+        "sweep_bearish": 0,
     }
 
 
@@ -332,11 +341,13 @@ def list_liquidity_boards(
                 "name": names.get(symbol) or "",
                 "asof": day,
                 "pools": [],
+                "sweeps": [],
                 "open_count": 0,
                 "swept_count": 0,
                 "broken_count": 0,
             }
         board.pop("answers", None)
+        board.pop("sweeps", None)
         board["mode"] = "list"
         items.append(board)
         open_n += int(board.get("open_count") or 0)

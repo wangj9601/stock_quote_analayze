@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
-from typing import AbstractSet, Iterable, List, Optional, Tuple
+from typing import AbstractSet, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -45,6 +45,60 @@ def is_market_holiday_on_date(db: Session, market: str, d: date) -> bool:
             e,
         )
         return False
+
+
+def load_market_holiday_dates(
+    db: Optional[Session],
+    market: str,
+    start: date,
+    end: date,
+) -> Set[str]:
+    """读取 trading_calendar 中 [start, end] 的节假日，返回 YYYY-MM-DD。
+
+    表不存在或查询失败时返回空集，调用方退回「只认周末」的旧口径。
+    """
+    if db is None or start is None or end is None:
+        return set()
+    m = (market or "").strip().upper()
+    if m not in ("CN", "HK"):
+        m = "CN"
+    d0, d1 = (start, end) if start <= end else (end, start)
+    try:
+        bind = db.get_bind() if hasattr(db, "get_bind") else getattr(db, "bind", None)
+        if bind is None:
+            return set()
+        from sqlalchemy import inspect
+
+        if not inspect(bind).has_table("trading_calendar"):
+            return set()
+        rows = (
+            db.query(TradingCalendar.holiday_date)
+            .filter(
+                TradingCalendar.market == m,
+                TradingCalendar.holiday_date >= d0,
+                TradingCalendar.holiday_date <= d1,
+            )
+            .all()
+        )
+    except Exception as e:
+        logger.warning(
+            "读取 trading_calendar 节假日失败，按无节假日处理: market=%s %s..%s err=%s",
+            m,
+            d0,
+            d1,
+            e,
+        )
+        return set()
+    out: Set[str] = set()
+    for row in rows:
+        hd = row if isinstance(row, date) else row[0]
+        if hasattr(hd, "isoformat"):
+            out.add(hd.isoformat()[:10])
+            continue
+        text = str(hd or "")[:10]
+        if len(text) >= 10 and text[4] == "-":
+            out.add(text)
+    return out
 
 
 def is_market_session_closed(db: Session, market: str, d: date) -> bool:

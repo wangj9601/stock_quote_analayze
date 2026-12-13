@@ -572,14 +572,30 @@ const MarketStructureTool = {
         return body.data || {};
     },
 
-    _renderSmcHistoryRows(history) {
+    _formatNearestZone(count, direction, low, high) {
+        const n = Number(count || 0);
+        if (!n) return '<span class="ms-muted">--</span>';
+        const dir = direction === 'bullish' ? '看涨' : direction === 'bearish' ? '看跌' : '';
+        const hasRange = low != null && low !== '' && high != null && high !== '';
+        const range = hasRange
+            ? `${dir ? dir + ' ' : ''}[${Number(low).toFixed(2)}–${Number(high).toFixed(2)}]`
+            : '';
+        return `${n} 个${range ? ' ' + this.esc(range) : ''}`;
+    },
+
+    _renderSmcHistoryRows(history, emptyText) {
         const rows = Array.isArray(history) ? history : [];
         if (!rows.length) {
-            return '<p class="ms-muted ms-smc-empty">暂无落库事件，可点下方补算</p>';
+            return (
+                '<p class="ms-muted ms-smc-empty">' +
+                this.esc(emptyText || '暂无落库事件，可点下方补算') +
+                '</p>'
+            );
         }
         let html =
             '<table class="ms-points-table ms-smc-table ms-smc-history-table"><thead><tr>' +
             '<th>日期</th><th>事件</th><th>位价</th><th>超越%</th><th>趋势</th><th>偏向</th>' +
+            '<th>活跃 OB</th><th>未补 FVG</th>' +
             '</tr></thead><tbody>';
         rows.forEach((row) => {
             const ev = this.dbRowToEventBadge(row);
@@ -596,6 +612,8 @@ const MarketStructureTool = {
                 `<td>${excess}</td>` +
                 `<td>${this.esc(row.trend_label || row.trend || '--')}</td>` +
                 `<td>${this.esc(row.structure_bias_label || row.structure_bias || '--')}</td>` +
+                `<td>${this._formatNearestZone(row.active_ob_count, row.nearest_ob_direction, row.nearest_ob_low, row.nearest_ob_high)}</td>` +
+                `<td>${this._formatNearestZone(row.open_fvg_count, row.nearest_fvg_direction, row.nearest_fvg_low, row.nearest_fvg_high)}</td>` +
                 `</tr>`;
         });
         html += '</tbody></table>';
@@ -645,13 +663,14 @@ const MarketStructureTool = {
         const renderToolbar = () => {
             const days = daysFor(period);
             const unit = periodUnit(period);
-            panel.innerHTML =
+            const periodHost = panel.querySelector('[data-ms-smc-period-panel]');
+            if (!periodHost) return;
+            periodHost.innerHTML =
                 `<div class="ms-smc-events-toolbar">` +
                 `<div class="ms-subtitle">SMC 事件记录</div>` +
                 `<div class="ms-smc-period-tabs">` +
                 `<button type="button" class="ms-btn ${period === 'daily' ? 'ms-btn--primary' : ''}" data-ms-smc-period="daily">日线</button>` +
                 `<button type="button" class="ms-btn ${period === 'weekly' ? 'ms-btn--primary' : ''}" data-ms-smc-period="weekly">周线</button>` +
-                `<button type="button" class="ms-btn ${period === 'monthly' ? 'ms-btn--primary' : ''}" data-ms-smc-period="monthly">月线</button>` +
                 `</div>` +
                 `<div class="ms-smc-events-actions">` +
                 `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-recompute="days">补算近 ${days} ${unit}</button>` +
@@ -660,6 +679,21 @@ const MarketStructureTool = {
                 `<p class="ms-muted ms-smc-events-status" data-ms-smc-status>加载中…</p>` +
                 `</div>` +
                 `<div class="ms-smc-events-history" data-ms-smc-history></div>`;
+        };
+
+        const ensureShell = () => {
+            if (panel.querySelector('[data-ms-smc-period-panel]')) return;
+            panel.innerHTML =
+                `<div data-ms-smc-period-panel></div>` +
+                `<div class="ms-smc-monthly-block">` +
+                `<div class="ms-subtitle">月线 SMC 事件</div>` +
+                `<p class="ms-muted ms-smc-events-status" data-ms-smc-monthly-status>加载中…</p>` +
+                `<div data-ms-smc-monthly-history></div>` +
+                `<div class="ms-smc-events-actions">` +
+                `<button type="button" class="ms-btn ms-btn--primary" data-ms-smc-monthly-recompute="days">补算近 24 月</button>` +
+                `<button type="button" class="ms-btn" data-ms-smc-monthly-recompute="today">仅补当月</button>` +
+                `</div>` +
+                `</div>`;
         };
 
         const bindActions = () => {
@@ -724,6 +758,69 @@ const MarketStructureTool = {
             }
         };
 
+        const loadMonthly = async () => {
+            const monthlyDays = 24;
+            const status = panel.querySelector('[data-ms-smc-monthly-status]');
+            const hist = panel.querySelector('[data-ms-smc-monthly-history]');
+            if (status) status.textContent = '加载月线落库事件…';
+            try {
+                const data = await this.fetchSymbolSmcEvents({
+                    code: ctx.code,
+                    market_type: marketType,
+                    asof,
+                    days: monthlyDays,
+                    period: 'monthly',
+                });
+                const rows = data.history || [];
+                if (hist) {
+                    hist.innerHTML = this._renderSmcHistoryRows(
+                        rows,
+                        '暂无月线落库事件，可点下方补算'
+                    );
+                }
+                if (status) {
+                    status.textContent = rows.length
+                        ? `月线已落库 ${rows.length} 条（月末交易日）`
+                        : '月线尚无落库事件';
+                }
+            } catch (e) {
+                if (status) status.textContent = `月线加载失败：${e && e.message ? e.message : e}`;
+                if (hist) hist.innerHTML = '';
+            }
+        };
+
+        const runMonthlyRecompute = async (mode) => {
+            const monthlyDays = 24;
+            const status = panel.querySelector('[data-ms-smc-monthly-status]');
+            const btns = panel.querySelectorAll('[data-ms-smc-monthly-recompute]');
+            btns.forEach((b) => {
+                b.disabled = true;
+            });
+            if (status) {
+                status.textContent = mode === 'today' ? '正在补算当月…' : '正在补算近 24 月…';
+            }
+            try {
+                const out = await this.recomputeSymbolSmcEvents({
+                    code: ctx.code,
+                    market_type: marketType,
+                    mode,
+                    days: monthlyDays,
+                    trade_date: asof || undefined,
+                    period: 'monthly',
+                });
+                const saved = out.saved != null ? out.saved : '--';
+                const hits = out.hit_count != null ? out.hit_count : '--';
+                if (status) status.textContent = `月线补算完成：命中 ${hits}，写入 ${saved}。正在刷新…`;
+                await loadMonthly();
+            } catch (e) {
+                if (status) status.textContent = `月线补算失败：${e && e.message ? e.message : e}`;
+            } finally {
+                btns.forEach((b) => {
+                    b.disabled = false;
+                });
+            }
+        };
+
         const runRecompute = async (mode) => {
             const days = daysFor(period);
             const unit = periodUnit(period);
@@ -754,9 +851,17 @@ const MarketStructureTool = {
             }
         };
 
+        ensureShell();
+        panel.querySelectorAll('[data-ms-smc-monthly-recompute]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-ms-smc-monthly-recompute') || 'days';
+                runMonthlyRecompute(mode);
+            });
+        });
         renderToolbar();
         bindActions();
         load();
+        loadMonthly();
     },
 
     renderEmbedded(host, payload, opts) {

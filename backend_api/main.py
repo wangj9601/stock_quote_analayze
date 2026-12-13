@@ -322,6 +322,13 @@ except ImportError as e:
     formal_trade_router = None
 
 try:
+    from .trade_desk_routes import router as trade_desk_router
+    print("trade_desk_router 导入成功")
+except ImportError as e:
+    print(f"trade_desk_router 导入失败: {e}")
+    trade_desk_router = None
+
+try:
     from .sbbr_routes import router as sbbr_router
     print("sbbr_router 导入成功")
 except ImportError as e:
@@ -821,6 +828,7 @@ _include_router(app, urt_trade_observe_router, "urt_trade_observe")
 _include_router(app, urt_formal_trade_router, "urt_formal_trade")
 _include_router(app, trade_observe_router, "trade_observe")
 _include_router(app, formal_trade_router, "formal_trade")
+_include_router(app, trade_desk_router, "trade_desk")
 _include_router(app, sbbr_router, "sbbr")
 _include_router(app, rpe_stock_router, "rpe_stock")
 _include_router(app, rpe_frontend_router, "rpe_frontend")
