@@ -8,6 +8,7 @@ const DailyReviewPage = {
     /** @type {Set<string>} 已加入交易观察（source=market_review）的代码 */
     _stockStartupObserved: new Set(),
     _stockStartupRowsByCode: Object.create(null),
+    _smcTradeGradeRowsByCode: Object.create(null),
 
     init() {
         const dateEl = document.getElementById('drTradeDate');
@@ -689,6 +690,114 @@ const DailyReviewPage = {
                 btn.disabled = true;
                 btn.textContent = '已加入';
             }
+            this.markMarketReviewObserveAdded(c);
+            if (window.CommonUtils) {
+                CommonUtils.showToast(`已将 ${name || c} 加入交易观察`, 'success');
+            }
+        } catch (e) {
+            if (btn) {
+                btn.disabled = false;
+                btn.removeAttribute('aria-busy');
+                btn.textContent = prevText || '加入观察';
+            }
+            if (window.CommonUtils) {
+                CommonUtils.showToast((e && e.message) || '加入观察失败', 'error');
+            }
+        }
+    },
+
+    /** 将同代码的复盘「加入观察」按钮统一标为已加入（SMC / 启动观察互相同步） */
+    markMarketReviewObserveAdded(code) {
+        const c = String(code || '').trim();
+        if (!c) return;
+        const mark = (sel, attr) => {
+            document.querySelectorAll(sel).forEach((b) => {
+                if ((b.getAttribute('data-code') || '') !== c) return;
+                b.removeAttribute(attr);
+                b.removeAttribute('aria-busy');
+                b.classList.add('is-added');
+                b.disabled = true;
+                b.textContent = '已加入';
+            });
+        };
+        mark('[data-dr-observe]', 'data-dr-observe');
+        mark('[data-dr-smc-observe]', 'data-dr-smc-observe');
+    },
+
+    smcTradeGradeObserveBtn(row) {
+        const code = String((row && row.code) || '').trim();
+        const name = String((row && (row.name || row.code)) || '').trim();
+        if (!code) return '—';
+        if (this._stockStartupObserved.has(code)) {
+            return '<button type="button" class="btn btn-secondary btn-sm is-added" disabled>已加入</button>';
+        }
+        return `<button type="button" class="btn btn-secondary btn-sm" data-dr-smc-observe
+            data-code="${this.escapeHtml(code)}" data-name="${this.escapeHtml(name)}"
+            title="加入交易观察（来源：交易级 SMC）">加入观察</button>`;
+    },
+
+    bindSmcTradeGradeObserve(body) {
+        if (!body) return;
+        body.querySelectorAll('[data-dr-smc-observe]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const code = btn.getAttribute('data-code') || '';
+                const name = btn.getAttribute('data-name') || '';
+                this.addSmcTradeGradeObserve(code, name, btn);
+            });
+        });
+    },
+
+    async addSmcTradeGradeObserve(code, name, btn) {
+        const c = String(code || '').trim();
+        if (!c) return;
+        const row = this._smcTradeGradeRowsByCode[c] || {};
+        const signalDate = this._loadedDate || this.tradeDate() || null;
+        const prevText = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+            btn.textContent = '加入中…';
+        }
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const res = await fetchFn(`${this.API_BASE_URL}/api/stock/trade-observe/add`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    source: 'market_review',
+                    code: c,
+                    market: 'CN',
+                    name: name || row.name || c,
+                    signal_date: signalDate,
+                    snapshot: {
+                        source: 'market_review',
+                        from: 'smc_trade_grade',
+                        code: c,
+                        name: name || row.name || c,
+                        trade_date: signalDate,
+                        signal_date: signalDate,
+                        trade_grade: row.trade_grade || null,
+                        trade_side: row.trade_side || null,
+                        trade_side_label: row.trade_side_label || null,
+                        event_key: row.event_key || null,
+                        event_key_label: row.event_key_label || null,
+                        excess_pct: row.excess_pct != null ? row.excess_pct : null,
+                        trade_zone_kind: row.trade_zone_kind || null,
+                        trade_zone_label: row.trade_zone_label || null,
+                        trade_zone_low: row.trade_zone_low != null ? row.trade_zone_low : null,
+                        trade_zone_high: row.trade_zone_high != null ? row.trade_zone_high : null,
+                        trade_hint: row.trade_hint || null,
+                        note: row.trade_hint || null,
+                    },
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const msg = data.detail || data.message || `加入失败(${res.status})`;
+                throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+            }
+            this._stockStartupObserved.add(c);
+            this.markMarketReviewObserveAdded(c);
             if (window.CommonUtils) {
                 CommonUtils.showToast(`已将 ${name || c} 加入交易观察`, 'success');
             }
@@ -711,11 +820,12 @@ const DailyReviewPage = {
         const d = this.tradeDate();
         if (!d) {
             if (summary) summary.textContent = '';
-            body.innerHTML = '<tr><td colspan="7" class="dr-empty-cell">暂无</td></tr>';
+            body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">暂无</td></tr>';
+            this._smcTradeGradeRowsByCode = Object.create(null);
             return;
         }
         if (summary) summary.textContent = '加载交易级 SMC…';
-        body.innerHTML = '<tr><td colspan="7" class="dr-empty-cell">加载中…</td></tr>';
+        body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载中…</td></tr>';
         const bosEl = document.getElementById('drSmcIncludeBos');
         const includeBos = !!(bosEl && bosEl.checked);
         try {
@@ -735,7 +845,8 @@ const DailyReviewPage = {
             const payload = await resp.json().catch(() => ({}));
             if (!resp.ok || !payload.success) {
                 if (summary) summary.textContent = payload.message || '交易级 SMC 加载失败';
-                body.innerHTML = '<tr><td colspan="7" class="dr-empty-cell">加载失败</td></tr>';
+                body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载失败</td></tr>';
+                this._smcTradeGradeRowsByCode = Object.create(null);
                 return;
             }
             const pack = payload.data || {};
@@ -749,9 +860,17 @@ const DailyReviewPage = {
                     : '当日无交易级事件（默认 A/B）。';
             }
             if (!items.length) {
-                body.innerHTML = '<tr><td colspan="7" class="dr-empty-cell">暂无</td></tr>';
+                body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">暂无</td></tr>';
+                this._smcTradeGradeRowsByCode = Object.create(null);
                 return;
             }
+            await this.refreshStockStartupObserved();
+            const byCode = Object.create(null);
+            items.forEach((r) => {
+                const code = String((r && r.code) || '').trim();
+                if (code) byCode[code] = r;
+            });
+            this._smcTradeGradeRowsByCode = byCode;
             body.innerHTML = items
                 .map((r) => {
                     const zone =
@@ -766,13 +885,16 @@ const DailyReviewPage = {
                         <td class="num">${this.signed(r.excess_pct)}</td>
                         <td>${zone}</td>
                         <td>${this.escapeHtml(r.trade_hint || '')}</td>
+                        <td class="dr-op-cell">${this.smcTradeGradeObserveBtn(r)}</td>
                     </tr>`;
                 })
                 .join('');
+            this.bindSmcTradeGradeObserve(body);
         } catch (e) {
             console.warn('[daily_review] loadSmcTradeGrade failed', e);
             if (summary) summary.textContent = (e && e.message) || '交易级 SMC 加载失败';
-            body.innerHTML = '<tr><td colspan="7" class="dr-empty-cell">加载失败</td></tr>';
+            body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载失败</td></tr>';
+            this._smcTradeGradeRowsByCode = Object.create(null);
         }
     },
 
