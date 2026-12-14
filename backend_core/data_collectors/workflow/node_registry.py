@@ -48,6 +48,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_smc_events_monthly_cn,
     exec_smc_events_monthly_cn_board,
     exec_smc_events_monthly_cn_idx,
+    exec_smc_liquidity_pools_cn,
     exec_fina_indicator_cn,
     exec_index_daily_cn,
     exec_rs_rating_cn,
@@ -480,6 +481,17 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "行业+概念板块已收盘月 SMC 事件写入 smc_structure_events"
             "（CN_IND/CN_CON，period=monthly，不复权）"
+        ),
+    ),
+    _n(
+        "smc_liquidity_pools_cn",
+        "SMC扫荡池日快照(A股)",
+        "strategy",
+        exec_smc_liquidity_pools_cn,
+        param_schema=_SMC_EVENTS_SCHEMA,
+        description=(
+            "全市场 A 股日线扫荡池 Point-in-Time 快照写入 smc_liquidity_pool_snapshots"
+            "（含 pools + answers）；一期仅 CN/daily；建议挂在 smc_events_cn 之后"
         ),
     ),
     _n(

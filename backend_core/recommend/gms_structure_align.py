@@ -312,6 +312,12 @@ def apply_gms_structure_alignment(
         text = _join(text, "距前高不足5%，降为观察")
 
     position_short = bool(side == "right" and weekly_bear and final_action == "buy")
+    from backend_core.recommend.smc_sweep_align import attach_sweep_to_evidence, join_sweep_summary
+
+    sweep = pack.get("recent_bull_sweep") if isinstance(pack, dict) else None
+    evidence = attach_sweep_to_evidence(evidence, sweep)
+    if sweep:
+        text = join_sweep_summary(text, sweep)
     return {
         "action": final_action,
         "summary": text,
@@ -529,6 +535,9 @@ def load_gms_structure_context(
 
     highs = _load_prior_highs(db, norm, day)
     factors = _load_factors(db, day, norm, recent, latest, weekly)
+    from backend_core.recommend.smc_sweep_align import load_recent_bull_sweeps
+
+    sweeps = load_recent_bull_sweeps(db, norm, day)
     out: Dict[str, Dict[str, Any]] = {}
     for code in norm:
         bull = recent.get(code)
@@ -543,6 +552,7 @@ def load_gms_structure_context(
             "weekly": weekly.get(code),
             "prior_highs": list((highs.get(code) or {}).get("prior_highs") or []),
             "factors": factors.get(code) or {},
+            "recent_bull_sweep": sweeps.get(code),
         }
     return out
 

@@ -16,6 +16,8 @@ STRUCTURE_LINK_BARS = 8
 EQUAL_LEVEL_PCT = 0.0015
 EQUAL_LEVEL_ATR_FRAC = 0.15
 EQUAL_LEVEL_MAX_BARS = 40
+SWEEP_MIN_PENETRATION_PCT = 0.002
+SWEEP_MIN_PENETRATION_ATR_FRAC = 0.10
 MAX_CHAINS = 5
 
 _FVG_STATUS_ZH = {
@@ -113,19 +115,33 @@ def _cluster_side(
     return pools
 
 
+def _sweep_min_penetration(level: float, atr: Optional[float]) -> float:
+    """最小刺破比例：max(0.2%, 0.1×ATR/价位)，过滤 1 分钱毛刺。"""
+    pct = SWEEP_MIN_PENETRATION_PCT
+    if atr is not None and atr > 0 and level > 0:
+        pct = max(pct, float(atr) * SWEEP_MIN_PENETRATION_ATR_FRAC / level)
+    return pct
+
+
 def _detect_sweeps(
     ohlc: Sequence[Dict[str, Any]],
     pools: Sequence[Dict[str, Any]],
     *,
     confirm_right: int,
+    atr: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
-    """刺破流动性后收盘收回才算扫单。同一根 K 只保留刺得更深的那一侧。"""
+    """刺破流动性后收盘收回才算扫单。
+
+    若此前已有 K 线收盘直接击穿该流动性位，说明流动性已被实盘消耗，后续不再触发扫单。
+    同一根 K 只保留刺得更深的那一侧。
+    """
     cr = max(0, int(confirm_right))
     found: List[Dict[str, Any]] = []
     for pool in pools:
         level = _f(pool.get("price"))
         if level is None or level <= 0:
             continue
+        min_pen = _sweep_min_penetration(level, atr)
         start = int(pool["index"]) + cr + 1
         for bar in ohlc:
             i = int(bar["index"])
@@ -134,14 +150,30 @@ def _detect_sweeps(
             high = float(bar["high"])
             low = float(bar["low"])
             close = float(bar["close"])
-            if pool["side"] == "sell_side" and low < level and close > level:
-                penetration = (level - low) / level
-                direction = "bullish"
-                wick = low
-            elif pool["side"] == "buy_side" and high > level and close < level:
-                penetration = (high - level) / level
-                direction = "bearish"
-                wick = high
+            if pool["side"] == "sell_side":
+                if close < level:
+                    # 收盘跌破卖侧流动性：池子已失效，不再视为后续扫单目标
+                    break
+                if low < level and close > level:
+                    penetration = (level - low) / level
+                    if penetration < min_pen:
+                        continue
+                    direction = "bullish"
+                    wick = low
+                else:
+                    continue
+            elif pool["side"] == "buy_side":
+                if close > level:
+                    # 收盘突破买侧流动性：池子已失效
+                    break
+                if high > level and close < level:
+                    penetration = (high - level) / level
+                    if penetration < min_pen:
+                        continue
+                    direction = "bearish"
+                    wick = high
+                else:
+                    continue
             else:
                 continue
             found.append(
@@ -780,7 +812,7 @@ def sweep_on_date(
     if not target or not ohlc:
         return None
     pools = _cluster_pools(labeled or [], atr)
-    sweeps = _detect_sweeps(ohlc, pools, confirm_right=confirm_right)
+    sweeps = _detect_sweeps(ohlc, pools, confirm_right=confirm_right, atr=atr)
     for sweep in reversed(sweeps):
         if str(sweep.get("bar_date") or "")[:10] == target:
             return sweep
@@ -800,7 +832,7 @@ def build_price_action_chain(
     """最近一次扫单的四个回答，并附上更早的若干条链。"""
     pools = _cluster_pools(labeled or [], atr)
     close = float(ohlc[-1]["close"]) if ohlc else 0.0
-    sweeps = _detect_sweeps(ohlc or [], pools, confirm_right=confirm_right)
+    sweeps = _detect_sweeps(ohlc or [], pools, confirm_right=confirm_right, atr=atr)
     annotated = _annotate_pools(pools, ohlc or [], sweeps, close)
     chains = [
         _build_one_chain(

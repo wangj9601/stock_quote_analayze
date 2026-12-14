@@ -623,6 +623,9 @@ def build_stock_startup_watch(
     zt_meta = _load_zt_meta(db, day, code_list)
     quotes = _quotes_limit_flags(db, code_list, day)
     gms = _load_gms(db, day, code_list)
+    from backend_core.recommend.smc_sweep_align import load_recent_bull_sweeps, note_with_sweep
+
+    sweeps = load_recent_bull_sweeps(db, code_list, day)
 
     rows: List[Dict[str, Any]] = []
     for code in code_list:
@@ -707,13 +710,17 @@ def build_stock_startup_watch(
         pct = q.get("pct_chg")
         if pct is None:
             pct = zt.get("change_percent")
+        note = verdict["note"]
+        # 仅结构已确认时附加扫单证据；无扫单不否决
+        if structure_ok:
+            note = note_with_sweep(note, sweeps.get(code))
         rows.append(
             {
                 "code": code,
                 "name": names.get(code) or role.get("name") or code,
                 "stance": verdict["stance"],
                 "reason": verdict["reason"],
-                "note": verdict["note"],
+                "note": note,
                 "board_code": board_code or None,
                 "board_name": board_name or None,
                 "board_signal": board_item.get("signal_label") or signal_key,
@@ -728,6 +735,7 @@ def build_stock_startup_watch(
                 "change_percent": pct,
                 "is_limit_up": is_limit,
                 "board_count": board_count if board_count else None,
+                "has_recent_bull_sweep": code in sweeps,
             }
         )
 

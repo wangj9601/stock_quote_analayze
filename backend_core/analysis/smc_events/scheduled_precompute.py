@@ -122,3 +122,72 @@ def scheduled_smc_events_monthly_cn_board() -> Dict[str, Any]:
     ind = run_smc_events_precompute(market_type="CN_IND", period="monthly")
     con = run_smc_events_precompute(market_type="CN_CON", period="monthly")
     return {"CN_IND": ind, "CN_CON": con}
+
+
+def run_smc_liquidity_pool_snapshots(
+    *,
+    trade_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    stock_codes: Optional[Sequence[str]] = None,
+    market_type: str = "CN",
+    period: str = "daily",
+) -> Dict[str, Any]:
+    """执行单日或区间扫荡池快照批算并落库（一期仅 CN daily）。"""
+    from backend_core.analysis.smc_events.liquidity_pool_batch import (
+        compute_liquidity_pool_snapshots_for_date,
+        compute_liquidity_pool_snapshots_for_range,
+    )
+    from backend_core.database.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        s = (start_date or "").strip()[:10] or None
+        e = (end_date or "").strip()[:10] or None
+        td = (trade_date or "").strip()[:10] or None
+        if s and e:
+            return compute_liquidity_pool_snapshots_for_range(
+                db,
+                start_date=s,
+                end_date=e,
+                market_type=market_type,
+                period=period,
+                stock_codes=stock_codes,
+                persist=True,
+            )
+        if s and not e:
+            return compute_liquidity_pool_snapshots_for_range(
+                db,
+                start_date=s,
+                end_date=td or s,
+                market_type=market_type,
+                period=period,
+                stock_codes=stock_codes,
+                persist=True,
+            )
+        return compute_liquidity_pool_snapshots_for_date(
+            db,
+            trade_date=td or e,
+            market_type=market_type,
+            period=period,
+            stock_codes=stock_codes,
+            persist=True,
+        )
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        db.close()
+
+
+def scheduled_smc_liquidity_pools_cn() -> Dict[str, Any]:
+    """A 股扫荡池日快照定时入口。"""
+    if datetime.now().weekday() >= 5:
+        return {"skipped": True, "reason": "周末跳过"}
+    if not _env_bool("ENABLE_SMC_LIQ_POOL_SNAPSHOTS", True):
+        logger.info("SMC 扫荡池快照已禁用（ENABLE_SMC_LIQ_POOL_SNAPSHOTS=false）")
+        return {"skipped": True, "reason": "ENABLE_SMC_LIQ_POOL_SNAPSHOTS=false"}
+    return run_smc_liquidity_pool_snapshots(market_type="CN", period="daily")

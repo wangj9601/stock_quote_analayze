@@ -218,7 +218,7 @@ def test_merge_order_blocks_overlapping_same_direction():
             "low": 11.81,
             "high": 12.14,
             "mid": 11.975,
-            "status": "mitigated",
+            "status": "active",
             "source_event": "structure_shift_unconfirmed",
             "bar_date": "2026-06-03",
             "bar_index": 10,
@@ -502,3 +502,134 @@ def test_retest_fails_when_close_breaks_the_gap():
     assert answers["structure_shift"]["value"] == "choch"
     assert answers["retest"]["value"] == "failed"
     assert "不再作为这笔扫单的进场目标" in answers["next_liquidity"]["text"]
+
+
+def test_merge_order_blocks_does_not_resurrect_mitigated():
+    """活跃 OB 不与已缓解 OB 合并，避免失效区间复活。"""
+    blocks = [
+        {"direction": "bullish", "low": 10.0, "high": 10.5, "status": "active", "bar_date": "2026-12-10", "bar_index": 20},
+        {"direction": "bullish", "low": 10.1, "high": 10.6, "status": "mitigated", "bar_date": "2026-12-01", "bar_index": 10},
+    ]
+    out = merge_order_blocks(blocks, last_close=10.3)
+    assert len(out) == 2
+    assert {b["status"] for b in out} == {"active", "mitigated"}
+
+
+def test_merge_fvgs_does_not_resurrect_filled():
+    """未回补 FVG 不与已回补 FVG 合并。"""
+    fvgs = [
+        {"direction": "bullish", "low": 10.0, "high": 10.5, "status": "open", "end_date": "2026-12-10", "bar_index": 20},
+        {"direction": "bullish", "low": 10.1, "high": 10.6, "status": "filled", "end_date": "2026-12-01", "bar_index": 10},
+    ]
+    out = merge_fvgs(fvgs)
+    assert len(out) == 2
+    assert {f["status"] for f in out} == {"open", "filled"}
+
+
+def test_ob_stays_mitigated_after_mid_path_breakdown_and_rebound():
+    """看涨 OB 形成后若中间被收盘跌穿，即使末日反弹站回区间上方也应保持 mitigated。"""
+    from backend_core.analysis.smc_engine import detect_order_blocks
+
+    ohlc = [
+        {"index": 0, "date": "2026-12-01", "open": 10.5, "high": 10.6, "low": 10.0, "close": 10.1},  # OB 阴线 [10.0, 10.6]
+        {"index": 1, "date": "2026-12-02", "open": 10.1, "high": 11.2, "low": 10.1, "close": 11.0},  # 向上破位
+        {"index": 2, "date": "2026-12-03", "open": 10.8, "high": 10.8, "low": 9.4, "close": 9.5},   # 收盘跌穿 10.0
+        {"index": 3, "date": "2026-12-04", "open": 9.6, "high": 10.8, "low": 9.6, "close": 10.7},   # 反弹站回上方
+    ]
+    events = [
+        {
+            "direction": "bullish",
+            "type": "bos",
+            "event_key": "bos_bullish",
+            "bar_index": 1,
+            "bar_date": "2026-12-02",
+            "leg_start_index": 0,
+        }
+    ]
+    obs = detect_order_blocks(ohlc, events)
+    assert len(obs) == 1
+    assert obs[0]["status"] == "mitigated"
+
+
+def test_sweep_ignored_after_pool_already_closed_through_and_tiny_wick_filtered():
+    """流动性池被收盘击穿后不再触发假扫单；极微小毛刺（<0.2%）不触发扫单。"""
+    from backend_core.analysis.smc_price_action import _detect_sweeps
+
+    pools = [{"side": "sell_side", "kind": "swing_low", "price": 10.0, "date": "2026-12-01", "index": 0}]
+    # 场景1：index=3 先收盘跌破 10.0（9.8），index=4 再下影线刺破并收回 -> 不算扫单
+    ohlc_broken = [
+        {"index": 0, "date": "2026-12-01", "open": 10.2, "high": 10.3, "low": 10.0, "close": 10.1},
+        {"index": 1, "date": "2026-12-02", "open": 10.1, "high": 10.4, "low": 10.1, "close": 10.3},
+        {"index": 2, "date": "2026-12-03", "open": 10.3, "high": 10.5, "low": 10.2, "close": 10.4},
+        {"index": 3, "date": "2026-12-04", "open": 10.2, "high": 10.2, "low": 9.7, "close": 9.8},
+        {"index": 4, "date": "2026-12-05", "open": 9.9, "high": 10.2, "low": 9.6, "close": 10.15},
+    ]
+    assert _detect_sweeps(ohlc_broken, pools, confirm_right=2) == []
+
+    # 场景2：index=3 仅刺破 0.01（0.1% < 0.2%），过滤掉；index=4 刺破 0.5% 触发
+    ohlc_tiny = [
+        {"index": 0, "date": "2026-12-01", "open": 10.2, "high": 10.3, "low": 10.0, "close": 10.1},
+        {"index": 1, "date": "2026-12-02", "open": 10.1, "high": 10.4, "low": 10.1, "close": 10.3},
+        {"index": 2, "date": "2026-12-03", "open": 10.3, "high": 10.5, "low": 10.2, "close": 10.4},
+        {"index": 3, "date": "2026-12-04", "open": 10.2, "high": 10.3, "low": 9.99, "close": 10.15},
+        {"index": 4, "date": "2026-12-05", "open": 10.1, "high": 10.3, "low": 9.95, "close": 10.2},
+    ]
+    sweeps = _detect_sweeps(ohlc_tiny, pools, confirm_right=2)
+    assert len(sweeps) == 1
+    assert sweeps[0]["bar_index"] == 4
+
+
+def test_batch_engine_single_source_factors_and_nearest_zone():
+    """批算复权因子按单源隔离；nearest_ob / nearest_fvg 按真实价距选取而非仅取最新。"""
+    from datetime import date as _date
+    from backend_core.analysis.smc_events.batch_engine import (
+        _pick_nearest_zone,
+        _pick_single_source_factors,
+    )
+
+    picked = _pick_single_source_factors(
+        {
+            "baostock_qfq": [(_date(2026, 1, 5), 2.5), (_date(2026, 12, 1), 5.0)],
+            "akshare_sina_qfq": [(_date(2026, 1, 5), 0.5), (_date(2026, 12, 1), 1.0)],
+        }
+    )
+    assert picked == [(_date(2026, 1, 5), 0.5), (_date(2026, 12, 1), 1.0)]
+
+    zones = [
+        {"low": 12.0, "high": 12.5, "bar_date": "2026-12-10", "bar_index": 30, "status": "active"},  # 更新但更远
+        {"low": 10.0, "high": 10.4, "bar_date": "2026-12-01", "bar_index": 20, "status": "active"},  # 更旧但更近
+    ]
+    nearest = _pick_nearest_zone(zones, close=10.5)
+    assert nearest is not None
+    assert nearest["low"] == 10.0
+
+
+def test_transition_prior_bear_break_high_is_choch_bullish():
+    """前空后多 transition 态（bull_pair_after_bear）向上破位应归为 choch_bullish，而非未确认位移。"""
+    from backend_core.analysis.smc_engine import _break_context_bias, detect_structure_events
+
+    assert _break_context_bias("transition", {"reason": "bull_pair_after_bear"}) == "bearish"
+    assert _break_context_bias("transition", {"reason": "bear_pair_after_bull"}) == "bullish"
+    assert _break_context_bias("range", {"hh": 1, "hl": 1, "lh": 2, "ll": 2}) == "neutral"
+
+    # 构造前空（LH/LL >= 2）+ 近端 HH/HL（触发 bull_pair_after_bear -> transition），随后收盘突破最近摆动高点
+    labeled = [
+        {"index": 0, "kind": "high", "price": 15.0, "date": "2026-11-01", "structure": "—"},
+        {"index": 2, "kind": "low", "price": 13.0, "date": "2026-11-03", "structure": "—"},
+        {"index": 4, "kind": "high", "price": 14.0, "date": "2026-11-05", "structure": "LH"},
+        {"index": 6, "kind": "low", "price": 12.0, "date": "2026-11-07", "structure": "LL"},
+        {"index": 8, "kind": "high", "price": 13.0, "date": "2026-11-09", "structure": "LH"},
+        {"index": 10, "kind": "low", "price": 11.0, "date": "2026-11-11", "structure": "LL"},
+        {"index": 12, "kind": "high", "price": 13.5, "date": "2026-11-13", "structure": "HH"},
+        {"index": 14, "kind": "low", "price": 12.2, "date": "2026-11-15", "structure": "HL"},
+    ]
+    ohlc = [
+        {"index": i, "date": f"2026-11-{i + 1:02d}", "open": 12.5, "high": 12.8, "low": 12.3, "close": 12.6}
+        for i in range(18)
+    ]
+    # index=17 时 index=14 的 HL 已确认（14+2 < 17），收盘 14.0 突破 13.5（+3.7%）
+    ohlc[17] = {"index": 17, "date": "2026-11-18", "open": 13.2, "high": 14.1, "low": 13.1, "close": 14.0}
+    events = detect_structure_events(ohlc, labeled, confirm_right=2, atr=None)
+    assert events
+    assert events[-1]["event_key"] == "choch_bullish"
+    assert events[-1]["type"] == "choch"

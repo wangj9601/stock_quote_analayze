@@ -441,24 +441,52 @@ def _preload_daily_bars_range(
     return by_code, names
 
 
+_ADJ_FACTOR_SOURCE_ORDER = (
+    "akshare_sina_qfq",
+    "baostock_qfq",
+    "akshare_sina_hk_qfq",
+    "akshare_em_hk_qfq",
+)
+
+
+def _pick_single_source_factors(
+    by_source: Dict[str, List[Tuple[date, float]]],
+) -> List[Tuple[date, float]]:
+    """同一只股票只选用单一复权因子来源，避免不同锚点的因子混用导致价格跳变。"""
+    if not by_source:
+        return []
+    chosen: Optional[List[Tuple[date, float]]] = None
+    for src in _ADJ_FACTOR_SOURCE_ORDER:
+        if by_source.get(src):
+            chosen = by_source[src]
+            break
+    if chosen is None:
+        chosen = max(by_source.items(), key=lambda kv: (len(kv[1]), kv[0]))[1]
+    dedup: Dict[date, float] = {}
+    for d_obj, fv in sorted(chosen, key=lambda x: x[0]):
+        dedup[d_obj] = fv
+    return sorted(dedup.items(), key=lambda x: x[0])
+
+
 def _preload_local_adj_factors(
     db: Session,
     *,
     stock_codes: Optional[Sequence[str]] = None,
 ) -> Dict[str, List[Tuple[date, float]]]:
-    """一次性只读加载本地 stock_adj_factor，绝不触发外部网络拉取。"""
+    """一次性只读加载本地 stock_adj_factor，绝不触发外部网络拉取；单股只保留单一 source。"""
     t0 = time.perf_counter()
     codes_filter = [str(c).strip() for c in (stock_codes or []) if str(c).strip()]
+    has_source = True
     try:
         if codes_filter:
             stmt = text(
                 """
-                SELECT code, trade_date, adj_factor
+                SELECT code, source, trade_date, adj_factor
                 FROM stock_adj_factor
                 WHERE code IN :codes
                   AND adj_factor IS NOT NULL
                   AND adj_factor > 0
-                ORDER BY code ASC, trade_date ASC
+                ORDER BY code ASC, source ASC, trade_date ASC
                 """
             ).bindparams(bindparam("codes", expanding=True))
             rows = db.execute(stmt, {"codes": codes_filter}).fetchall()
@@ -466,24 +494,68 @@ def _preload_local_adj_factors(
             rows = db.execute(
                 text(
                     """
-                    SELECT code, trade_date, adj_factor
+                    SELECT code, source, trade_date, adj_factor
                     FROM stock_adj_factor
                     WHERE adj_factor IS NOT NULL
                       AND adj_factor > 0
-                    ORDER BY code ASC, trade_date ASC
+                    ORDER BY code ASC, source ASC, trade_date ASC
                     """
                 )
             ).fetchall()
     except Exception as e:
-        logger.warning("读取 stock_adj_factor 失败，将全部降级为不复权: %s", e)
-        try:
-            db.rollback()
-        except Exception:
-            pass
-        return {}
+        if "source" in str(e).lower():
+            # 兼容无 source 列的旧表或精简测试表
+            has_source = False
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            try:
+                if codes_filter:
+                    stmt = text(
+                        """
+                        SELECT code, trade_date, adj_factor
+                        FROM stock_adj_factor
+                        WHERE code IN :codes
+                          AND adj_factor IS NOT NULL
+                          AND adj_factor > 0
+                        ORDER BY code ASC, trade_date ASC
+                        """
+                    ).bindparams(bindparam("codes", expanding=True))
+                    rows = db.execute(stmt, {"codes": codes_filter}).fetchall()
+                else:
+                    rows = db.execute(
+                        text(
+                            """
+                            SELECT code, trade_date, adj_factor
+                            FROM stock_adj_factor
+                            WHERE adj_factor IS NOT NULL
+                              AND adj_factor > 0
+                            ORDER BY code ASC, trade_date ASC
+                            """
+                        )
+                    ).fetchall()
+            except Exception as e2:
+                logger.warning("读取 stock_adj_factor 失败，将全部降级为不复权: %s", e2)
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return {}
+        else:
+            logger.warning("读取 stock_adj_factor 失败，将全部降级为不复权: %s", e)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            return {}
 
-    factors_map: Dict[str, List[Tuple[date, float]]] = {}
-    for code, td, f in rows:
+    grouped: Dict[str, Dict[str, List[Tuple[date, float]]]] = {}
+    for row in rows:
+        if has_source:
+            code, source, td, f = row[0], row[1], row[2], row[3]
+        else:
+            code, source, td, f = row[0], "", row[1], row[2]
         if td is None or f is None:
             continue
         if isinstance(td, datetime):
@@ -498,7 +570,14 @@ def _preload_local_adj_factors(
         fv = float(f)
         if fv <= 0:
             continue
-        factors_map.setdefault(str(code), []).append((d_obj, fv))
+        grouped.setdefault(str(code), {}).setdefault(str(source or ""), []).append(
+            (d_obj, fv)
+        )
+
+    factors_map: Dict[str, List[Tuple[date, float]]] = {
+        code: _pick_single_source_factors(by_src)
+        for code, by_src in grouped.items()
+    }
 
     logger.info(
         "SMC 预加载本地复权因子完成 codes=%s rows=%s elapsed=%.3fs",
@@ -568,8 +647,10 @@ def _stage1_scan(
     )
     last_event = events[-1] if events else None
     if last_event is None and ohlc:
-        trend, _ = _trend_from_labels(labeled)
-        bias = trend_to_structure_bias(trend)
+        from backend_core.analysis.smc_engine import _break_context_bias
+
+        trend, tmeta = _trend_from_labels(labeled)
+        bias = _break_context_bias(trend, tmeta)
         last_event = _snapshot_last_event(ohlc[-1], labeled, bias, atr=atr)
 
     structure_today = bool(
@@ -642,6 +723,46 @@ def _build_sweep_record(
     }
 
 
+def _pick_nearest_zone(
+    zones: Sequence[Dict[str, Any]],
+    close: Any,
+) -> Optional[Dict[str, Any]]:
+    """按距事件收盘价的真实价距选最近区间（在带内距离为 0），同距离取更新者。"""
+    if not zones:
+        return None
+    try:
+        c = float(close) if close is not None else None
+    except (TypeError, ValueError):
+        c = None
+
+    def key(z: Dict[str, Any]):
+        lo = z.get("low")
+        hi = z.get("high")
+        if c is not None and lo is not None and hi is not None:
+            lo_f, hi_f = float(lo), float(hi)
+            if lo_f > hi_f:
+                lo_f, hi_f = hi_f, lo_f
+            if c < lo_f:
+                dist = lo_f - c
+            elif c > hi_f:
+                dist = c - hi_f
+            else:
+                dist = 0.0
+        else:
+            d_pct = z.get("distance_pct")
+            dist = float(d_pct) if d_pct is not None else 1e18
+        # 距离越小越优先；距离相同时日期/索引越新越优先
+        rec_date = str(z.get("bar_date") or z.get("end_date") or z.get("event_bar_date") or "")
+        rec_idx = int(z.get("bar_index") or 0)
+        return (dist, -rec_idx, "" if not rec_date else _invert_date_key(rec_date))
+
+    return min(zones, key=key)
+
+
+def _invert_date_key(s: str) -> Tuple[int, ...]:
+    return tuple(-ord(ch) for ch in s)
+
+
 def _build_event_record(
     *,
     code: str,
@@ -664,8 +785,8 @@ def _build_event_record(
     active_obs = [b for b in obs if b.get("status") == "active"]
     open_fvgs = [f for f in fvgs if f.get("status") in ("open", "partial")]
 
-    nearest_ob = active_obs[0] if active_obs else None
-    nearest_fvg = open_fvgs[0] if open_fvgs else None
+    nearest_ob = _pick_nearest_zone(active_obs, le.get("close"))
+    nearest_fvg = _pick_nearest_zone(open_fvgs, le.get("close"))
 
     detail = {
         "last_event": le,

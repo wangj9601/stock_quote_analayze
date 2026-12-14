@@ -1477,3 +1477,68 @@ def exec_smc_events_monthly_cn_board(ctx: WorkflowContext) -> NodeResult:
         display_name="SMC结构事件月算(A股板块)",
         period="monthly",
     )
+
+
+def exec_smc_liquidity_pools_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 扫荡池日快照(A股个股)：Point-in-Time 入库。"""
+    from backend_core.data_collectors.workflow.signal_count import classify_signal_payload
+
+    display_name = "SMC扫荡池日快照(A股)"
+    trade_date: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    stock_codes: Optional[list] = None
+    force = False
+    for src in (ctx.node_params, ctx.params):
+        if not src or not isinstance(src, dict):
+            continue
+        if not trade_date and src.get("trade_date"):
+            trade_date = str(src.get("trade_date")).strip()[:10]
+        if not start_date and src.get("start_date"):
+            start_date = str(src.get("start_date")).strip()[:10]
+        if not end_date and src.get("end_date"):
+            end_date = str(src.get("end_date")).strip()[:10]
+        if stock_codes is None and src.get("stock_codes"):
+            stock_codes = _parse_optional_codes(src.get("stock_codes"))
+        if str(src.get("force") or "").strip().lower() in ("1", "true", "yes", "y", "on") or src.get("force") is True:
+            force = True
+
+    explicit_date = bool(trade_date or start_date or end_date)
+    if not explicit_date and not force and cn_session_closed_today():
+        return NodeResult.skip(f"A股休市，跳过{display_name}")
+    if not explicit_date and not force and not _env_bool("ENABLE_SMC_LIQ_POOL_SNAPSHOTS", True):
+        return NodeResult.skip("SMC扫荡池快照已禁用（ENABLE_SMC_LIQ_POOL_SNAPSHOTS=false）")
+
+    try:
+        from backend_core.analysis.smc_events.scheduled_precompute import (
+            run_smc_liquidity_pool_snapshots,
+        )
+
+        result = run_smc_liquidity_pool_snapshots(
+            trade_date=trade_date,
+            start_date=start_date,
+            end_date=end_date,
+            stock_codes=stock_codes,
+            market_type="CN",
+            period="daily",
+        )
+        decision = classify_signal_payload(display_name, result)
+        data = _signal_result_data(result, decision)
+        if trade_date:
+            data["trade_date"] = trade_date
+        if start_date:
+            data["start_date"] = start_date
+        if end_date:
+            data["end_date"] = end_date
+        if decision["skipped"]:
+            return NodeResult.skip(decision["message"], data=data)
+        if decision["failed"]:
+            return NodeResult.fail(
+                decision["error"] or f"{display_name}失败",
+                message=decision["message"],
+                data=data,
+            )
+        return NodeResult.ok(decision["message"], data=data)
+    except Exception as e:
+        logger.exception("%s 异常", display_name)
+        return NodeResult.fail(str(e), message=f"{display_name}失败")

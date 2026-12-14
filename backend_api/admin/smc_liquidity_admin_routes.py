@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""管理端：扫单事件查询，以及按股票现算的扫荡池。"""
+"""管理端：扫单事件查询、扫荡池现算，以及日快照读库。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,15 @@ from backend_core.analysis.smc_events.liquidity_board import (
     MAX_POOL_PAGE_SIZE,
     list_liquidity_boards,
     load_liquidity_board,
+)
+from backend_core.analysis.smc_events.liquidity_pool_batch import (
+    compute_liquidity_pool_snapshots_for_date,
+    compute_liquidity_pool_snapshots_for_range,
+)
+from backend_core.analysis.smc_events.liquidity_pool_storage import (
+    get_liquidity_pool_snapshot,
+    list_pool_snapshot_dates,
+    query_liquidity_pool_snapshots,
 )
 from backend_core.analysis.smc_events.liquidity_storage import (
     get_liquidity_sweep_detail,
@@ -61,6 +70,17 @@ class SmcLiquidityRecomputeRequest(BaseModel):
     )
     market_type: str = Field("CN", description="CN | HK | CN_IDX | CN_IND | CN_CON")
     period: str = Field("daily", description="daily | weekly | monthly")
+
+
+class SmcPoolSnapshotRecomputeRequest(BaseModel):
+    trade_date: Optional[str] = Field(
+        None, description="单日补算 YYYY-MM-DD（留空默认最新行情日）"
+    )
+    start_date: Optional[str] = Field(None, description="区间开始日 YYYY-MM-DD")
+    end_date: Optional[str] = Field(None, description="区间结束日 YYYY-MM-DD")
+    stock_codes: Optional[List[str]] = Field(
+        None, description="可选：限定代码；空则全市场（较慢）"
+    )
 
 
 @router.get("/sweeps")
@@ -128,10 +148,65 @@ async def liquidity_pools(
     period: str = Query("daily"),
     page: int = Query(1, ge=1),
     page_size: int = Query(DEFAULT_POOL_PAGE_SIZE, ge=1, le=MAX_POOL_PAGE_SIZE),
+    source: str = Query(
+        "snapshot",
+        description="snapshot=读库快照（一期 CN/daily）；live=现算对照",
+    ),
     db: Session = Depends(get_db),
     _admin: Admin = Depends(_require_admin),
 ) -> Dict[str, Any]:
     symbol = str(code or "").strip()
+    src = (source or "snapshot").strip().lower()
+    mkt = str(market_type or "CN").strip().upper() or "CN"
+    prd = str(period or "daily").strip().lower() or "daily"
+
+    if src == "snapshot":
+        if mkt != "CN" or prd != "daily":
+            raise HTTPException(
+                400,
+                "读库快照一期仅支持 A股个股日线（market_type=CN, period=daily）；"
+                "其它市场/周期请改用 source=live 现算",
+            )
+        try:
+            if symbol:
+                item = get_liquidity_pool_snapshot(
+                    db,
+                    code=symbol,
+                    trade_date=asof,
+                    market_type=mkt,
+                    period=prd,
+                )
+                if not item:
+                    return {
+                        "success": True,
+                        "data": {
+                            "ok": False,
+                            "mode": "one",
+                            "source": "snapshot",
+                            "error": "无该日快照，可先补算或改用现算",
+                            "code": symbol,
+                            "asof": asof,
+                            "market_type": mkt,
+                            "period": prd,
+                            "pools": [],
+                            "answers": {},
+                        },
+                    }
+                return {"success": True, "data": item}
+            data = query_liquidity_pool_snapshots(
+                db,
+                trade_date=asof,
+                market_type=mkt,
+                period=prd,
+                page=page,
+                page_size=min(page_size, MAX_POOL_PAGE_SIZE),
+                include_answers=False,
+            )
+            return {"success": True, "data": data}
+        except Exception as exc:
+            logger.exception("读库扫荡池快照失败 code=%s", symbol or "*")
+            raise HTTPException(500, f"读库扫荡池失败: {exc}") from exc
+
     try:
         if symbol:
             data = load_liquidity_board(
@@ -150,10 +225,76 @@ async def liquidity_pools(
                 page=page,
                 page_size=page_size,
             )
+        if isinstance(data, dict):
+            data["source"] = "live"
     except Exception as exc:
         logger.exception("现算扫荡池失败 code=%s", symbol or "*")
         raise HTTPException(500, f"扫荡池计算失败: {exc}") from exc
     return {"success": True, "data": data}
+
+
+@router.get("/pools/dates")
+async def pool_snapshot_dates(
+    market_type: str = Query("CN"),
+    period: str = Query("daily"),
+    limit: int = Query(60, ge=1, le=365),
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(_require_admin),
+) -> Dict[str, Any]:
+    return {
+        "success": True,
+        "data": {
+            "items": list_pool_snapshot_dates(
+                db, market_type=market_type, period=period, limit=limit
+            )
+        },
+    }
+
+
+@router.post("/pools/recompute")
+def recompute_liquidity_pool_snapshots(
+    body: SmcPoolSnapshotRecomputeRequest,
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(_require_admin),
+) -> Dict[str, Any]:
+    """补算扫荡池日快照（一期仅 CN daily），不改动结构事件/扫单表。"""
+    s = (body.start_date or "").strip()[:10] or None
+    e = (body.end_date or "").strip()[:10] or None
+    td = (body.trade_date or "").strip()[:10] or None
+    codes = (
+        [str(c).strip() for c in body.stock_codes if str(c).strip()]
+        if body.stock_codes
+        else None
+    )
+    try:
+        if s or e:
+            start = s or e
+            end = e or s
+            assert start and end
+            out = compute_liquidity_pool_snapshots_for_range(
+                db,
+                start_date=start,
+                end_date=end,
+                market_type="CN",
+                period="daily",
+                stock_codes=codes,
+                persist=True,
+            )
+        else:
+            out = compute_liquidity_pool_snapshots_for_date(
+                db,
+                trade_date=td,
+                market_type="CN",
+                period="daily",
+                stock_codes=codes,
+                persist=True,
+            )
+    except Exception as exc:
+        logger.exception("扫荡池快照补算失败")
+        raise HTTPException(500, f"扫荡池快照补算失败: {exc}") from exc
+    if not out.get("ok"):
+        raise HTTPException(400, out.get("error") or "扫荡池快照补算失败")
+    return {"success": True, "data": out}
 
 
 @router.post("/recompute")

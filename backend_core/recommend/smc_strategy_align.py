@@ -14,7 +14,22 @@ from backend_core.recommend.gms_structure_align import (
     apply_gms_structure_alignment,
     compare_close,
 )
+from backend_core.recommend.smc_sweep_align import (
+    attach_sweep_to_evidence,
+    join_sweep_summary,
+)
 from backend_core.recommend.structure_rules import BULL_EVENT_KEYS, assess_space, zone_from_levels
+
+
+def _finalize_with_sweep(out: Dict[str, Any], pack: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """对齐结果附加近端看涨扫单证据与摘要，不改 action。"""
+    sweep = None
+    if isinstance(pack, dict):
+        sweep = pack.get("recent_bull_sweep")
+    out["evidence"] = attach_sweep_to_evidence(out.get("evidence"), sweep)
+    if sweep:
+        out["summary"] = join_sweep_summary(str(out.get("summary") or ""), sweep)
+    return out
 
 
 def _join(summary: str, clause: str) -> str:
@@ -207,15 +222,18 @@ def apply_urt_smc_alignment(
     position_short = bool(weekly_bear and final == "buy")
     if weekly_bear:
         text = _join(text, "周线看跌，仅短线")
-    return {
-        "action": final,
-        "summary": text,
-        "stop_zone": zone,
-        "buy_zone": buy_zone,
-        "reasons": reasons,
-        "position_short": position_short,
-        "evidence": evidence,
-    }
+    return _finalize_with_sweep(
+        {
+            "action": final,
+            "summary": text,
+            "stop_zone": zone,
+            "buy_zone": buy_zone,
+            "reasons": reasons,
+            "position_short": position_short,
+            "evidence": evidence,
+        },
+        pack,
+    )
 
 
 def _band_between_ma(zone: Dict[str, Any], ma20: Any, close: Any) -> bool:
@@ -347,15 +365,18 @@ def apply_csb_smc_alignment(
     position_short = bool(kind == "breakout" and weekly_bear and final == "buy" and not bear)
     if kind == "breakout" and weekly_bear:
         text = _join(text, "周线看跌，突破仅短线")
-    return {
-        "action": final,
-        "summary": text,
-        "stop_zone": zone,
-        "buy_zone": buy_zone,
-        "reasons": reasons,
-        "position_short": position_short,
-        "evidence": evidence,
-    }
+    return _finalize_with_sweep(
+        {
+            "action": final,
+            "summary": text,
+            "stop_zone": zone,
+            "buy_zone": buy_zone,
+            "reasons": reasons,
+            "position_short": position_short,
+            "evidence": evidence,
+        },
+        pack,
+    )
 
 
 def _still_above_defense(close: Any, defense_low: Any) -> bool:
@@ -451,15 +472,18 @@ def apply_sbbr_smc_alignment(
     ):
         evidence["tag"] = evidence["tag"] or "sbbr_box_confirm"
         text = _join(text, f"结构确认箱体上沿，止盈可看摆动高点{level:.2f}")
-    return {
-        "action": action,
-        "summary": text,
-        "stop_zone": zone,
-        "buy_zone": buy_zone,
-        "reasons": [],
-        "position_short": False,
-        "evidence": evidence,
-    }
+    return _finalize_with_sweep(
+        {
+            "action": action,
+            "summary": text,
+            "stop_zone": zone,
+            "buy_zone": buy_zone,
+            "reasons": [],
+            "position_short": False,
+            "evidence": evidence,
+        },
+        pack,
+    )
 
 
 def apply_primary_smc_alignment(
@@ -492,7 +516,7 @@ def apply_primary_smc_alignment(
             asof=asof,
         )
         out.setdefault("buy_zone", None)
-        return out
+        return _finalize_with_sweep(out, pack)
     if primary == "urt":
         return apply_urt_smc_alignment(
             action=action,
@@ -528,4 +552,4 @@ def apply_primary_smc_alignment(
             pack=pack,
             asof=asof,
         )
-    return _blank(action, summary, stop_zone)
+    return _finalize_with_sweep(_blank(action, summary, stop_zone), pack)

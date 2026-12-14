@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""按截至日现算扫荡池。不写库。
+"""按截至日现算扫荡池（对照用）。
 
-单只代码返回该标的的池和事件链回答。
-不填代码时按市场、周期列出当日有行情的全部标的，调用方按页取。
+生产日终快照请走 liquidity_pool_batch → smc_liquidity_pool_snapshots。
+单只代码返回该标的的池和事件链回答；不填代码时按页现算当日有行情标的。
 """
 
 from __future__ import annotations

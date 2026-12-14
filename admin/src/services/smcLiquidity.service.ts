@@ -102,6 +102,7 @@ export const smcLiquidityService = {
     period: string
     page?: number
     page_size?: number
+    source?: 'snapshot' | 'live'
   }) {
     const q = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => {
@@ -113,6 +114,7 @@ export const smcLiquidityService = {
       data: {
         ok: boolean
         mode?: 'one' | 'list'
+        source?: 'snapshot' | 'live'
         error?: string | null
         code: string
         name: string
@@ -148,6 +150,20 @@ export const smcLiquidityService = {
         }>
         summary?: { symbols: number; open: number; swept: number; broken: number }
       }
+    }>
+  },
+
+  recomputePoolSnapshots(payload: {
+    trade_date?: string
+    start_date?: string
+    end_date?: string
+    stock_codes?: string[]
+  }) {
+    return apiService.post(`${PREFIX}/pools/recompute`, payload, {
+      timeout: 600000,
+    }) as Promise<{
+      success: boolean
+      data: Record<string, any>
     }>
   },
 }

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""流动性扫单事件的写入与查询。扫荡池本身按股票现算，不落这张表。"""
+"""流动性扫单事件的写入与查询。扫荡池日快照见 liquidity_pool_storage。"""
 
 from __future__ import annotations
 

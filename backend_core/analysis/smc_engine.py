@@ -168,6 +168,37 @@ def trend_to_structure_bias(trend: str) -> str:
     return "neutral"
 
 
+def _break_context_bias(
+    trend: str,
+    trend_meta: Optional[Dict[str, Any]] = None,
+) -> str:
+    """破位分类语境偏向。
+
+    - uptrend / downtrend 直接映射 bullish / bearish
+    - transition 区分前序主趋势（例如前空后多 bull_pair_after_bear 语境仍属空头转多，
+      向上破位归 choch_bullish 而非落入 structure_shift_unconfirmed）
+    - range / insufficient 保持 neutral
+    """
+    base = trend_to_structure_bias(trend)
+    if base != "neutral":
+        return base
+    if str(trend or "").strip().lower() != "transition":
+        return "neutral"
+    meta = trend_meta or {}
+    reason = str(meta.get("reason") or "")
+    if reason == "bull_pair_after_bear":
+        return "bearish"
+    if reason == "bear_pair_after_bull":
+        return "bullish"
+    bull_cnt = int(meta.get("hh") or 0) + int(meta.get("hl") or 0)
+    bear_cnt = int(meta.get("lh") or 0) + int(meta.get("ll") or 0)
+    if bear_cnt >= 2 and bear_cnt > bull_cnt:
+        return "bearish"
+    if bull_cnt >= 2 and bull_cnt > bear_cnt:
+        return "bullish"
+    return "neutral"
+
+
 def _apply_zone_relevance(
     zones: Sequence[Dict[str, Any]],
     *,
@@ -327,16 +358,16 @@ def detect_structure_events(
             if len(active) < 2:
                 continue
             if changed:
-                trend, _ = _trend_from_labels(active)
-                bias = trend_to_structure_bias(trend)
+                trend, tmeta = _trend_from_labels(active)
+                bias = _break_context_bias(trend, tmeta)
                 last_high = _last_swing(active, "high")
                 last_low = _last_swing(active, "low")
         else:
             active = [p for idx_p, p in indexed_labeled if idx_p + cr < i]
             if len(active) < 2:
                 continue
-            trend, _ = _trend_from_labels(active)
-            bias = trend_to_structure_bias(trend)
+            trend, tmeta = _trend_from_labels(active)
+            bias = _break_context_bias(trend, tmeta)
             last_high = _last_swing(active, "high")
             last_low = _last_swing(active, "low")
 
@@ -441,6 +472,25 @@ def _is_bullish_candle(bar: Dict[str, Any], prev_close: Optional[float]) -> bool
     return False
 
 
+def _ob_mitigation_status(
+    ohlc: Sequence[Dict[str, Any]],
+    after_index: int,
+    lo: float,
+    hi: float,
+    direction: str,
+) -> str:
+    """从破位事件之后逐根检查：一旦收盘击穿防守沿即永久 mitigated，不再因反弹复活。"""
+    for bar in ohlc:
+        if int(bar["index"]) < after_index:
+            continue
+        c = float(bar["close"])
+        if direction == "bullish" and c < lo:
+            return "mitigated"
+        if direction == "bearish" and c > hi:
+            return "mitigated"
+    return "active"
+
+
 def detect_order_blocks(
     ohlc: Sequence[Dict[str, Any]],
     events: Sequence[Dict[str, Any]],
@@ -487,17 +537,10 @@ def detect_order_blocks(
 
         lo = float(chosen["low"])
         hi = float(chosen["high"])
-        if direction == "bullish":
-            # 收盘跌破区块下沿 → mitigated
-            if last_close < lo:
-                status = "mitigated"
-            else:
-                status = "active"
-        else:
-            if last_close > hi:
-                status = "mitigated"
-            else:
-                status = "active"
+        # 从破位 K 线（若 OB 就是该根，则从其后一根）起逐根检查是否曾被收盘击穿
+        chosen_idx = int(chosen.get("index") or 0)
+        check_from = end_i if end_i > chosen_idx else chosen_idx + 1
+        status = _ob_mitigation_status(ohlc, check_from, lo, hi, direction)
 
         mid = (lo + hi) / 2.0
         blocks.append(
@@ -759,7 +802,10 @@ def merge_order_blocks(
         clusters = _merge_by_overlap(
             items,
             min_overlap_ratio=float(min_overlap_ratio),
-            group_key=lambda z: str(z.get("direction") or ""),
+            group_key=lambda z: (
+                str(z.get("direction") or ""),
+                str(z.get("status") or ""),
+            ),
         )
         out = [_finalize_merged_ob(c, last_close=last_close) for c in clusters]
 
@@ -825,7 +871,10 @@ def merge_fvgs(
         clusters = _merge_by_overlap(
             items,
             min_overlap_ratio=float(min_overlap_ratio),
-            group_key=lambda z: str(z.get("direction") or ""),
+            group_key=lambda z: (
+                str(z.get("direction") or ""),
+                "filled" if str(z.get("status") or "") == "filled" else "alive",
+            ),
         )
         out = [_finalize_merged_fvg(c) for c in clusters]
 
@@ -966,8 +1015,9 @@ def analyze_smc(
     if atr is None:
         atr = wilder_atr(_parsed_hlc_for_atr(ohlc))
 
-    trend, _ = _trend_from_labels(labeled_zigzag)
+    trend, trend_meta = _trend_from_labels(labeled_zigzag)
     bias = trend_to_structure_bias(trend)
+    break_bias = _break_context_bias(trend, trend_meta)
     bias_meta = structure_bias_meta(bias)
     events = detect_structure_events(
         ohlc, labeled_zigzag, confirm_right=confirm_right, atr=atr
@@ -975,7 +1025,7 @@ def analyze_smc(
     last_event = events[-1] if events else None
     # 若历史扫描无事件，用最新收盘对全链做一次即时判定（与旧 last_bos_like 对齐）
     if last_event is None and ohlc:
-        snap = _snapshot_last_event(ohlc[-1], labeled_zigzag, bias, atr=atr)
+        snap = _snapshot_last_event(ohlc[-1], labeled_zigzag, break_bias, atr=atr)
         if snap:
             events = [snap]
             last_event = snap

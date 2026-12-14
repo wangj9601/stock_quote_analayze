@@ -47,10 +47,15 @@ REASON_ZH = {
     "board_weak": "板块短窗斜率过弱",
     "e_slope_floor": "环境乘数触及地板",
     "theme_board_cap": "同一主题板块名额已满",
-    "volume_quiet": "截至日量能未放大到 1.5 倍均量",
-    "volume_heavy": "回踩日放量且收盘低于开盘",
+    "volume_quiet": "事件日或截至日量能未放大到 1.5 倍均量",
+    "volume_heavy": "截至日放量且收盘低于开盘",
     "volume_chase": "没有结构事件却放量，视为追高",
     "room_tight": "现价距离此前 20 日高点不足 5%",
+    "stop_too_wide": "止损太宽",
+    "reward_risk_short": "盈亏比不足",
+    "weekly_stale": "周线事件已超过 8 周",
+    "zone_pierced": "事件日以来最低价已打穿买区下沿",
+    "stock_flow_heavy": "个股主力净流出占成交额超过 10%",
     "csb_lps_below_ob": "回踩收盘未守住看涨订单块",
 }
 
@@ -167,8 +172,8 @@ def build_structure_indicators(
         f"事件日 {row.get('event_date')}" if row.get("event_date") else "",
         "结构",
     )
-    _add(rows, "level", "被突破或跌破的摆动位", _px(row.get("level")), "收盘需守住该价位才保留结构转折", "结构")
-    _add(rows, "compare_close", "对照收盘（前复权口径）", _px(row.get("compare_close")), "事件日当天用事件收盘，更早的价位用复权因子换算", "结构")
+    _add(rows, "level", "被突破或跌破的摆动位", _px(row.get("level")), "结构转折只查事件日之后最近 2 日收盘有没有跌回该价位", "结构")
+    _add(rows, "compare_close", "对照收盘（截至日未复权）", _px(row.get("compare_close")), "结构价位、买区、失效位已按复权因子换算到截至日口径", "结构")
     quote = row.get("quote") if isinstance(row.get("quote"), dict) else {}
     _add(rows, "close", "未复权收盘", _px(quote.get("close") if quote.get("close") is not None else row.get("raw_close")), "", "结构")
     _add(
@@ -236,7 +241,7 @@ def build_structure_indicators(
         "main_net_inflow",
         "主力净流入",
         flow_text if flow_text is not None else ("流出" if evidence.get("stock_flow_out") else "未覆盖"),
-        "小于 0 记为 stock_flow_out，买入改为观察",
+        "净流出占截至日成交额超过 10% 记为 stock_flow_heavy，买入改为观察；成交额缺失时，净流入小于 0 仍降级",
         "环境",
     )
     _add(rows, "strategy_overlap", "同时有策略买点", _yn(row.get("strategy_overlap")), "两边都保留", "结论")
@@ -271,6 +276,16 @@ def _add_volume_space(rows: List[Dict[str, str]], row: Dict[str, Any]) -> None:
         "量能",
     )
     _add(rows, "volume_judge", "量能判定", _judge(volume) if volume else "未覆盖", "", "量能")
+    event_ratio = volume.get("event_ratio")
+    if event_ratio is not None:
+        _add(
+            rows,
+            "event_volume_ratio",
+            "事件日量比",
+            _px(event_ratio),
+            "事件发生在 1–5 个交易日前时，事件日量比须 ≥ 1.5",
+            "量能",
+        )
     room = space.get("room")
     if room is None:
         room_text = "未覆盖"
@@ -290,13 +305,63 @@ def _add_volume_space(rows: List[Dict[str, str]], row: Dict[str, Any]) -> None:
     _add(rows, "space_judge", "空间判定", space_judge, "", "空间")
     if space.get("prior_high") is not None:
         _add(rows, "prior_high", "此前 20 日最高价", _px(space.get("prior_high")), "不含截至日当天", "空间")
+    _add_payoff(rows, row)
+
+
+def _add_payoff(rows: List[Dict[str, str]], row: Dict[str, Any]) -> None:
+    payoff = row.get("payoff") if isinstance(row.get("payoff"), dict) else {}
+    distance = payoff.get("distance")
+    if distance is None:
+        distance_text = "未覆盖"
+    else:
+        distance_text = f"{float(distance) * 100:.2f}%"
+    _add(
+        rows,
+        "stop_distance",
+        "止损距离",
+        distance_text if payoff else "未覆盖",
+        "（收盘 − 失效位）/ 收盘；超过 8% 降级，刚好 8% 通过。没有失效位为未覆盖",
+        "盈亏",
+    )
+    reward = payoff.get("reward_risk")
+    if reward is None:
+        reward_text = "未覆盖"
+    else:
+        reward_text = f"{float(reward):.2f}"
+    _add(
+        rows,
+        "reward_risk",
+        "盈亏比",
+        reward_text,
+        "上方空间 / 止损距离；小于 1.5 降级，刚好 1.5 通过。上方空间未覆盖或已经打开时不计算",
+        "盈亏",
+    )
+    _add(rows, "payoff_judge", "盈亏判定", _judge(payoff) if payoff else "未覆盖", "", "盈亏")
+    if row.get("weekly_age_weeks") is not None:
+        _add(
+            rows,
+            "weekly_age_weeks",
+            "周线事件年龄",
+            f"{float(row.get('weekly_age_weeks')):.1f} 周",
+            "超过 8 周降为观察；截至日收盘跌破周线突破位 × 0.99 则剔除",
+            "周期",
+        )
+    if row.get("board_flow_rank") is not None:
+        _add(
+            rows,
+            "board_flow_rank",
+            "板块资金名次",
+            row.get("board_flow_rank"),
+            "按当日行业主力净流入从高到低，1 为最高。排序时排在相对强度之前",
+            "资金",
+        )
 
 
 def _volume_param(mode: str) -> str:
     if mode == "quiet":
-        return "右侧：截至日量比 ≥ 1.5 才通过，刚好 1.5 通过，不看阴阳。样本不足 10 个有效交易日为未覆盖"
+        return "事件当天：截至日量比 ≥ 1.5 通过，刚好 1.5 通过，不看阴阳。事件在 1–5 日前：改看事件日量比 ≥ 1.5，截至日量比 ≤ 1.0 为缩量回踩；截至日量比 > 1.5 且收阴才降级"
     if mode == "heavy":
-        return "回踩：量比 > 1.5 且收盘低于开盘才降级；收盘不低于开盘记为放量转强。开盘缺失时，量比 > 1.5 即降级"
+        return "事件当天：截至日量比 > 1.5 且收阴才降级。事件在 1–5 日前：事件日量比须 ≥ 1.5；截至日量比 ≤ 1.0 为缩量回踩，截至日量比 > 1.5 且收阴才降级"
     if mode == "chase":
         return "无结构事件的轮动修复：量比 > 1.5 不论阴阳都降级。不要求放量"
     return "有效成交量不足 10 天、或截至日无成交量时为未覆盖，不降级"

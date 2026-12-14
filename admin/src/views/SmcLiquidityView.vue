@@ -5,13 +5,16 @@
         <div>
           <h2>扫荡池与扫单</h2>
           <p>
-            扫荡池按行情现算。代码留空时，按所选市场和周期列出截至当日全部标的，每页 20 只。
-            填了代码则只看这一只，并给出事件链的四个回答。
-            扫单事件与 SMC 结构事件同批入库；本页可按当日或区间重算（会一并刷新结构事件）。
+            扫荡池默认读日终落库快照（A股日线）；可切「现算」对照。
+            代码留空时分页列出全部标的；填代码可看事件链四个回答。
+            扫单事件与 SMC 结构事件同批入库；扫荡池快照由独立日终节点写入。
           </p>
         </div>
         <el-button v-if="tab === 'sweeps'" type="primary" @click="openRecomputeDialog">
-          手动重算
+          手动重算扫单
+        </el-button>
+        <el-button v-else type="primary" @click="openPoolRecomputeDialog">
+          补算扫荡池快照
         </el-button>
       </div>
     </header>
@@ -93,14 +96,29 @@
 
       <el-tab-pane label="扫荡池" name="pools">
         <el-form :inline="true" class="liq-form" @submit.prevent="searchPools">
+          <el-form-item label="数据源">
+            <el-radio-group v-model="poolForm.source" @change="onPoolSourceChange">
+              <el-radio-button value="snapshot">读库快照</el-radio-button>
+              <el-radio-button value="live">现算对照</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
           <el-form-item label="代码">
             <el-input v-model="poolForm.code" placeholder="留空查询全部" clearable />
           </el-form-item>
           <el-form-item label="截至日">
-            <el-date-picker v-model="poolForm.asof" type="date" value-format="YYYY-MM-DD" placeholder="默认最新行情日" />
+            <el-date-picker
+              v-model="poolForm.asof"
+              type="date"
+              value-format="YYYY-MM-DD"
+              :placeholder="poolForm.source === 'snapshot' ? '默认最新快照日' : '默认最新行情日'"
+            />
           </el-form-item>
           <el-form-item label="市场">
-            <el-select v-model="poolForm.market_type" style="width: 140px">
+            <el-select
+              v-model="poolForm.market_type"
+              style="width: 140px"
+              :disabled="poolForm.source === 'snapshot'"
+            >
               <el-option label="A股" value="CN" />
               <el-option label="港股" value="HK" />
               <el-option label="指数" value="CN_IDX" />
@@ -109,14 +127,25 @@
             </el-select>
           </el-form-item>
           <el-form-item label="周期">
-            <el-select v-model="poolForm.period" style="width: 100px">
+            <el-select
+              v-model="poolForm.period"
+              style="width: 100px"
+              :disabled="poolForm.source === 'snapshot'"
+            >
               <el-option label="日线" value="daily" />
               <el-option label="周线" value="weekly" />
               <el-option label="月线" value="monthly" />
             </el-select>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="poolLoading" @click="searchPools">查看扫荡池</el-button>
+            <el-button type="primary" :loading="poolLoading" @click="searchPools">查询</el-button>
+            <el-button
+              v-if="poolForm.source === 'snapshot'"
+              :loading="poolRecomputing"
+              @click="openPoolRecomputeDialog"
+            >
+              补算快照
+            </el-button>
           </el-form-item>
         </el-form>
 
@@ -124,8 +153,8 @@
 
         <template v-if="poolMode === 'list'">
           <p class="liq-sum" v-if="poolSummary">
-            截至 {{ poolAsof || '--' }} · 共 {{ poolTotal }} 只
-            · 本页未扫 {{ poolSummary.open }} · 已扫 {{ poolSummary.swept }} · 已穿越 {{ poolSummary.broken }}
+            {{ poolForm.source === 'snapshot' ? '快照' : '现算' }} · 截至 {{ poolAsof || '--' }} · 共 {{ poolTotal }} 只
+            · 未扫合计 {{ poolSummary.open }} · 已扫 {{ poolSummary.swept }} · 已穿越 {{ poolSummary.broken }}
           </p>
           <el-table :data="poolRows" v-loading="poolLoading" size="small" border>
             <el-table-column prop="code" label="代码" width="120" />
@@ -190,6 +219,51 @@
         </template>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="poolRecomputeVisible" title="补算扫荡池日快照" width="480px">
+      <el-form label-width="88px" size="small">
+        <el-form-item label="模式">
+          <el-radio-group v-model="poolRecomputeForm.mode">
+            <el-radio value="single">单日</el-radio>
+            <el-radio value="range">区间</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="poolRecomputeForm.mode === 'single'" label="交易日">
+          <el-date-picker
+            v-model="poolRecomputeForm.trade_date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="留空=最新行情交易日"
+            clearable
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item v-else label="日期区间">
+          <el-date-picker
+            v-model="poolRecomputeForm.range"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日"
+            end-placeholder="结束日"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="限定代码">
+          <el-input
+            v-model="poolRecomputeForm.stock_codes_text"
+            type="textarea"
+            :rows="2"
+            placeholder="可选；逗号/空格分隔。留空=全市场（较慢）"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="liq-hint">一期仅 A 股日线快照；写入 smc_liquidity_pool_snapshots（含 pools + answers），不改扫单/结构事件表。</p>
+      <template #footer>
+        <el-button @click="poolRecomputeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="poolRecomputing" @click="submitPoolRecompute">开始补算</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="recomputeVisible" title="重算扫单事件" width="480px">
       <el-form label-width="88px" size="small">
@@ -271,6 +345,8 @@ const sweepLoading = ref(false)
 const poolLoading = ref(false)
 const recomputing = ref(false)
 const recomputeVisible = ref(false)
+const poolRecomputing = ref(false)
+const poolRecomputeVisible = ref(false)
 const sweeps = ref<LiquiditySweepItem[]>([])
 const sweepTotal = ref(0)
 const page = ref(1)
@@ -303,6 +379,7 @@ const poolForm = reactive({
   asof: '',
   market_type: 'CN',
   period: 'daily',
+  source: 'snapshot' as 'snapshot' | 'live',
 })
 const recomputeForm = reactive({
   mode: 'single' as 'single' | 'range',
@@ -310,6 +387,12 @@ const recomputeForm = reactive({
   range: null as [string, string] | null,
   market_type: 'CN',
   period: 'daily',
+  stock_codes_text: '',
+})
+const poolRecomputeForm = reactive({
+  mode: 'single' as 'single' | 'range',
+  trade_date: '',
+  range: null as [string, string] | null,
   stock_codes_text: '',
 })
 
@@ -468,10 +551,70 @@ function searchPools() {
   loadPools()
 }
 
+function onPoolSourceChange() {
+  if (poolForm.source === 'snapshot') {
+    poolForm.market_type = 'CN'
+    poolForm.period = 'daily'
+  }
+  searchPools()
+}
+
 function onPoolPage(next: number) {
   if (next === poolPage.value) return
   poolPage.value = next
   loadPools()
+}
+
+function openPoolRecomputeDialog() {
+  poolRecomputeForm.mode = 'single'
+  poolRecomputeForm.trade_date = poolForm.asof || ''
+  poolRecomputeForm.range = null
+  poolRecomputeForm.stock_codes_text = poolForm.code.trim()
+  poolRecomputeVisible.value = true
+}
+
+async function submitPoolRecompute() {
+  const codes = parseCodeText(poolRecomputeForm.stock_codes_text)
+  const payload: Record<string, any> = {}
+  if (codes.length) payload.stock_codes = codes
+  if (poolRecomputeForm.mode === 'single') {
+    if (poolRecomputeForm.trade_date) payload.trade_date = poolRecomputeForm.trade_date
+  } else {
+    if (!poolRecomputeForm.range || poolRecomputeForm.range.length !== 2) {
+      ElMessage.warning('请选择补算日期区间')
+      return
+    }
+    payload.start_date = poolRecomputeForm.range[0]
+    payload.end_date = poolRecomputeForm.range[1]
+  }
+
+  poolRecomputing.value = true
+  const loadingIns = ElLoading.service({
+    lock: true,
+    text: '扫荡池快照补算执行中…',
+    background: 'rgba(0, 0, 0, 0.2)',
+  })
+  try {
+    const res = await smcLiquidityService.recomputePoolSnapshots(payload)
+    const d = res?.data || {}
+    ElMessage.success(
+      `快照补算完成：${d.trade_date || (d.start_date && d.end_date ? `${d.start_date}~${d.end_date}` : '')}` +
+        ` 扫描 ${d.screened ?? 0}，写入 ${d.saved ?? 0}`
+    )
+    poolRecomputeVisible.value = false
+    poolForm.source = 'snapshot'
+    poolForm.market_type = 'CN'
+    poolForm.period = 'daily'
+    if (d.trade_date) poolForm.asof = d.trade_date
+    if (codes.length === 1) poolForm.code = codes[0]
+    await searchPools()
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    ElMessage.error(typeof detail === 'string' ? detail : e?.message || '快照补算失败')
+  } finally {
+    loadingIns.close()
+    poolRecomputing.value = false
+  }
 }
 
 async function loadPools() {
@@ -489,6 +632,7 @@ async function loadPools() {
       period: poolForm.period,
       page: code ? undefined : poolPage.value,
       page_size: code ? undefined : poolPageSize,
+      source: poolForm.source,
     })
     const data = res.data
     if (data.mode === 'list') {
