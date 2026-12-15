@@ -503,6 +503,41 @@ def build_buy_logic(detail: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, An
         elif isinstance(mb_gate, dict) and mb_gate.get("pass") is False:
             ma_bull_mid_gate_ok = False
 
+    rr_high_thr = None
+    try:
+        raw_rr_hi = cfg.get("exclude_structure_rr_ge")
+        if raw_rr_hi is not None and float(raw_rr_hi) > 0:
+            rr_high_thr = float(raw_rr_hi)
+    except (TypeError, ValueError):
+        rr_high_thr = None
+    rr_high_gate = detail.get("rr_high_gate") or {}
+    if not rr_high_gate and isinstance(detail.get("score_detail"), dict):
+        rr_high_gate = detail["score_detail"].get("rr_high_gate") or {}
+    rr_high_gate_ok = True
+    if rr_high_thr is not None:
+        if detail.get("rr_high_gate_ok") is not None:
+            rr_high_gate_ok = bool(detail.get("rr_high_gate_ok"))
+        elif isinstance(rr_high_gate, dict) and rr_high_gate.get("blocked"):
+            rr_high_gate_ok = False
+        else:
+            try:
+                rr_v = detail.get("structure_rr")
+                if rr_v is not None and float(rr_v) >= rr_high_thr:
+                    rr_high_gate_ok = False
+            except (TypeError, ValueError):
+                pass
+
+    regime_enabled = bool(cfg.get("market_regime_filter_enabled"))
+    regime_gate = detail.get("market_regime_gate") or {}
+    if not regime_gate and isinstance(detail.get("score_detail"), dict):
+        regime_gate = detail["score_detail"].get("market_regime_gate") or {}
+    market_regime_gate_ok = True
+    if regime_enabled:
+        if detail.get("market_regime_gate_ok") is not None:
+            market_regime_gate_ok = bool(detail.get("market_regime_gate_ok"))
+        elif isinstance(regime_gate, dict) and regime_gate.get("blocked"):
+            market_regime_gate_ok = False
+
     buy = (
         bool(detail.get("buy_signal"))
         if detail.get("buy_signal") is not None
@@ -512,6 +547,8 @@ def build_buy_logic(detail: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, An
             and overheat_gate_ok
             and score_ok
             and ma_bull_mid_gate_ok
+            and rr_high_gate_ok
+            and market_regime_gate_ok
         )
     )
 
@@ -630,7 +667,7 @@ def build_buy_logic(detail: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, An
                 "actual": gate_actual,
                 "pass": structure_gate_ok,
                 "required": True,
-                "note": "KDE 无效时不硬闸",
+                "note": "KDE 无效时否决正式买点",
             }
         )
     if overheat_gate_enabled:
@@ -679,6 +716,32 @@ def build_buy_logic(detail: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, An
                 "pass": ma_bull_mid_gate_ok,
                 "required": True,
                 "note": "A/B 验证弱项区间，默认开启",
+            }
+        )
+    if rr_high_thr is not None:
+        rr_val = detail.get("structure_rr")
+        steps.append(
+            {
+                "id": "rr_high_gate",
+                "name": "超高盈亏比过滤闸",
+                "rule": f"否决：结构盈亏比 RR ≥ {rr_high_thr:g}",
+                "actual": f"RR={rr_val if rr_val is not None else '—'}",
+                "pass": rr_high_gate_ok,
+                "required": True,
+                "note": "P2 实证：RR≥4.0 样本显著偏弱，排除反向高估",
+            }
+        )
+    if regime_enabled:
+        idx_code = str(cfg.get("market_regime_index_code") or "000300")
+        idx_ma = int(cfg.get("market_regime_ma_period") or 20)
+        steps.append(
+            {
+                "id": "market_regime_gate",
+                "name": "大盘趋势滤网",
+                "rule": f"要求基准指数 {idx_code} 收盘 ≥ MA{idx_ma}",
+                "actual": "大盘站上均线" if market_regime_gate_ok else "大盘弱势（跌破均线）",
+                "pass": market_regime_gate_ok,
+                "required": True,
             }
         )
     steps.append(
@@ -734,12 +797,20 @@ def evaluate_buy_signal(
     cfg: Dict[str, Any],
     *,
     require_pass: bool = True,
+    market_regime_ok: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     对截至最新日的 DESC K 线判定 URT 买点。
     require_pass=True：仅硬筛+结构硬闸+得分通过才返回；False：始终返回指标与得分明细（供明细页）。
     KDE 支撑/阻力参与混合结构硬闸；RR 偏低仅软标签（另计入位置与 RR 分项）。
     """
+    regime_enabled = bool(cfg.get("market_regime_filter_enabled"))
+    market_regime_gate_ok = True
+    if regime_enabled and market_regime_ok is False:
+        market_regime_gate_ok = False
+        if require_pass:
+            return None
+
     ind = build_indicators(bars_desc, cfg)
     if not ind:
         return None
@@ -790,7 +861,48 @@ def evaluate_buy_signal(
 
     ma_bull_mid_gate = evaluate_ma_bull_mid_gate(score_detail, cfg)
     ma_bull_mid_gate_ok = not bool(ma_bull_mid_gate.get("blocked"))
-    buy = bool(ok and structure_gate_ok and overheat_gate_ok and score_ok and ma_bull_mid_gate_ok)
+
+    rr_high_thr = None
+    try:
+        raw_rr_hi = cfg.get("exclude_structure_rr_ge")
+        if raw_rr_hi is not None and float(raw_rr_hi) > 0:
+            rr_high_thr = float(raw_rr_hi)
+    except (TypeError, ValueError):
+        rr_high_thr = None
+    rr_val = structure.get("rr")
+    rr_high_blocked = False
+    if rr_high_thr is not None and rr_val is not None:
+        try:
+            rr_high_blocked = float(rr_val) >= rr_high_thr
+        except (TypeError, ValueError):
+            rr_high_blocked = False
+    rr_high_gate = {
+        "enabled": rr_high_thr is not None,
+        "threshold": rr_high_thr,
+        "rr": rr_val,
+        "blocked": rr_high_blocked,
+        "pass": not rr_high_blocked,
+    }
+    rr_high_gate_ok = not rr_high_blocked
+
+    market_regime_gate = {
+        "enabled": regime_enabled,
+        "index_code": str(cfg.get("market_regime_index_code") or "000300"),
+        "ma_period": int(cfg.get("market_regime_ma_period") or 20),
+        "market_regime_ok": market_regime_ok,
+        "blocked": not market_regime_gate_ok,
+        "pass": market_regime_gate_ok,
+    }
+
+    buy = bool(
+        ok
+        and structure_gate_ok
+        and overheat_gate_ok
+        and score_ok
+        and ma_bull_mid_gate_ok
+        and rr_high_gate_ok
+        and market_regime_gate_ok
+    )
 
     if require_pass and not buy:
         return None
@@ -845,6 +957,8 @@ def evaluate_buy_signal(
         score_detail["structure_hard_gate"] = hard_gate
         score_detail["overheat_hard_gate"] = overheat_gate
         score_detail["ma_bull_mid_gate"] = ma_bull_mid_gate
+        score_detail["rr_high_gate"] = rr_high_gate
+        score_detail["market_regime_gate"] = market_regime_gate
         score_detail["ret_from_low_n"] = ind.get("ret_from_low_n")
         score_detail["ma20_bias"] = ind.get("ma20_bias")
         score_detail["overheat_lookback_days"] = ind.get("overheat_lookback_days")
@@ -919,6 +1033,10 @@ def evaluate_buy_signal(
         "overheat_hard_gate": overheat_gate,
         "ma_bull_mid_gate_ok": ma_bull_mid_gate_ok,
         "ma_bull_mid_gate": ma_bull_mid_gate,
+        "rr_high_gate_ok": rr_high_gate_ok,
+        "rr_high_gate": rr_high_gate,
+        "market_regime_gate_ok": market_regime_gate_ok,
+        "market_regime_gate": market_regime_gate,
         "ret_from_low_n": ind.get("ret_from_low_n"),
         "ma20_bias": ind.get("ma20_bias"),
         "overheat_lookback_days": ind.get("overheat_lookback_days"),
@@ -1013,6 +1131,7 @@ def extract_signal_structure_levels(sig: Dict[str, Any]) -> Dict[str, Any]:
         "structure_rr": rr,
         "kde_ok": kde_ok,
         "kde_reason": kde_reason,
+        "atr": sig.get("atr") if sig.get("atr") is not None else st.get("atr"),
         "structure_level_source": (
             sig.get("structure_level_source")
             if sig.get("structure_level_source") is not None
@@ -1116,6 +1235,7 @@ def resolve_structure_exit_levels(
     target_pct: float = 0.10,
     structure_source: Optional[str] = None,
     smc_invalidation: Any = None,
+    atr: Any = None,
 ) -> Dict[str, Any]:
     """
     结构出场价位：
@@ -1160,6 +1280,49 @@ def resolve_structure_exit_levels(
     if fallback_stop_max <= 0:
         fallback_stop_max = stop_max
 
+    raw_min_stop = cfg.get("min_stop_distance_pct")
+    if raw_min_stop is None:
+        min_stop_dist = 0.03
+    else:
+        try:
+            min_stop_dist = float(raw_min_stop)
+        except (TypeError, ValueError):
+            min_stop_dist = 0.03
+    if min_stop_dist < 0:
+        min_stop_dist = 0.0
+
+    atr_v = None
+    try:
+        if atr is not None:
+            av = float(atr)
+            if av > 0 and av == av:
+                atr_v = av
+    except (TypeError, ValueError):
+        atr_v = None
+
+    atr_stop_enabled = bool(cfg.get("structure_atr_stop_enabled"))
+    raw_atr_k = cfg.get("structure_atr_stop_k")
+    if raw_atr_k is None:
+        atr_k = 1.5
+    else:
+        try:
+            atr_k = float(raw_atr_k)
+        except (TypeError, ValueError):
+            atr_k = 1.5
+    if atr_k < 0:
+        atr_k = 0.0
+
+    raw_max_loss = cfg.get("structure_stop_max_loss_pct")
+    if raw_max_loss is None:
+        max_loss_pct = fallback_stop_max
+    else:
+        try:
+            max_loss_pct = float(raw_max_loss)
+        except (TypeError, ValueError):
+            max_loss_pct = fallback_stop_max
+    if max_loss_pct <= 0:
+        max_loss_pct = fallback_stop_max
+
     entry = float(entry_price)
     src = str(structure_source or "").strip() or None
     out: Dict[str, Any] = {
@@ -1174,6 +1337,7 @@ def resolve_structure_exit_levels(
         "nearest_resistance": None,
         "buffer_pct": buf,
         "fallback_stop_loss_pct": fallback_stop_max,
+        "min_stop_distance_pct": min_stop_dist,
     }
     if entry <= 0:
         return out
@@ -1227,15 +1391,53 @@ def resolve_structure_exit_levels(
         stop_px = round(support * (1.0 - buf), 4)
         # 止损须严格低于入场，否则回退百分比
         if stop_px < entry:
-            out["stop_price"] = stop_px
-            basis = (
-                "weak_structure_support" if str(out.get("structure_source") or "").startswith("weak_") else "structure_support"
-            )
-            if out.get("stop_zone_band"):
-                basis = "zone_band_support_low"
-            out["stop_basis"] = basis
-            out["structure_fallback"] = False
-            out["fallback_reason"] = None
+            stop_dist = (entry - stop_px) / entry
+            if atr_stop_enabled and atr_v is not None and atr_v > 0:
+                atr_stop = entry - atr_k * atr_v
+                candidates = [stop_px, atr_stop]
+                if min_stop_dist > 0:
+                    candidates.append(entry * (1.0 - min_stop_dist))
+                widened = min(candidates)
+                floor_stop = entry * (1.0 - max_loss_pct / 100.0)
+                if stop_px <= floor_stop:
+                    final_stop = stop_px
+                else:
+                    final_stop = round(max(widened, floor_stop), 4)
+                if final_stop < stop_px - 1e-6:
+                    out["stop_price"] = final_stop
+                    out["stop_basis"] = "structure_atr_stop"
+                    out["structure_fallback"] = False
+                    out["fallback_reason"] = None
+                    out["raw_structure_stop_price"] = stop_px
+                    out["atr_stop_applied"] = True
+                    out["atr"] = round(atr_v, 4)
+                else:
+                    out["stop_price"] = stop_px
+                    basis = (
+                        "weak_structure_support" if str(out.get("structure_source") or "").startswith("weak_") else "structure_support"
+                    )
+                    if out.get("stop_zone_band"):
+                        basis = "zone_band_support_low"
+                    out["stop_basis"] = basis
+                    out["structure_fallback"] = False
+                    out["fallback_reason"] = None
+            elif min_stop_dist > 0 and stop_dist < min_stop_dist:
+                fb_pct = max(fallback_stop_max / 100.0, min_stop_dist)
+                out["stop_price"] = round(entry * (1.0 - fb_pct), 4)
+                out["stop_basis"] = "pct_fallback_stop_too_tight"
+                out["structure_fallback"] = True
+                out["fallback_reason"] = "stop_too_tight"
+                out["raw_structure_stop_price"] = stop_px
+            else:
+                out["stop_price"] = stop_px
+                basis = (
+                    "weak_structure_support" if str(out.get("structure_source") or "").startswith("weak_") else "structure_support"
+                )
+                if out.get("stop_zone_band"):
+                    basis = "zone_band_support_low"
+                out["stop_basis"] = basis
+                out["structure_fallback"] = False
+                out["fallback_reason"] = None
         else:
             out["stop_price"] = round(entry * (1.0 - fallback_stop_max / 100.0), 4)
             out["stop_basis"] = "pct_fallback_stop_above_entry"
@@ -1271,11 +1473,50 @@ def resolve_structure_exit_levels(
         except (TypeError, ValueError):
             current = None
         if tightened is not None and current is not None and tightened > current + 1e-9:
-            out["stop_price"] = tightened
-            out["stop_basis"] = "smc_invalidation"
-            out["smc_stop_applied"] = True
+            tight_dist = (entry - float(tightened)) / entry
+            if min_stop_dist <= 0 or tight_dist >= min_stop_dist - 1e-12:
+                out["stop_price"] = tightened
+                out["stop_basis"] = "smc_invalidation"
+                out["smc_stop_applied"] = True
 
     return out
+
+
+_DEFAULT_PROTECT_TRAIL_TIERS = (
+    (0.20, 0.025),
+    (0.12, 0.035),
+    (0.065, 0.045),
+)
+
+
+def _resolve_effective_trail_pct(
+    peak_gain: float,
+    default_trail: float,
+    cfg: Dict[str, Any],
+) -> float:
+    """分档阶梯回撤：按最高浮盈匹配对应回撤阈值；未开启时返回 default_trail。"""
+    if not bool(cfg.get("structure_protect_tiered_trail_enabled")):
+        return default_trail
+    raw_tiers = cfg.get("structure_protect_trail_tiers")
+    tiers: List[tuple] = []
+    if isinstance(raw_tiers, (list, tuple)):
+        for item in raw_tiers:
+            if not isinstance(item, dict):
+                continue
+            try:
+                mg = float(item.get("min_gain"))
+                tp = float(item.get("trail_pct"))
+            except (TypeError, ValueError):
+                continue
+            if tp >= 0:
+                tiers.append((mg, tp))
+    if not tiers:
+        tiers = list(_DEFAULT_PROTECT_TRAIL_TIERS)
+    tiers.sort(key=lambda x: x[0], reverse=True)
+    for mg, tp in tiers:
+        if peak_gain >= mg:
+            return tp
+    return default_trail
 
 
 def step_structure_fallback_protection(
@@ -1290,6 +1531,9 @@ def step_structure_fallback_protection(
     """
     全路径浮盈保护（原 P1，已扩展出回退路径）：
     浮盈达 arm_pct（默认约 +6.5%）后抬止损至 max(原止损, 入场价, 峰值×(1-trail))。
+    支持：
+    - structure_protect_arm_mode: intraday（同日武装生效）| next_day（盘中武装次日生效）| close（收盘浮盈武装次日生效）
+    - structure_protect_tiered_trail_enabled: 按浮盈档位收紧回撤阈值
     兼容旧键 structure_fallback_*；优先读 structure_protect_*。
     """
     cfg = cfg or {}
@@ -1317,6 +1561,9 @@ def step_structure_fallback_protection(
     )
     if trail < 0:
         trail = 0.0
+    arm_mode = str(cfg.get("structure_protect_arm_mode") or "intraday").strip().lower()
+    if arm_mode not in ("intraday", "next_day", "close"):
+        arm_mode = "intraday"
 
     entry = float(entry_price)
     peak = float(peak_high) if peak_high is not None else entry
@@ -1332,23 +1579,33 @@ def step_structure_fallback_protection(
             "stop_price": cur_stop,
             "exit_reason": None,
             "protect_basis": None,
+            "effective_trail_pct": round(trail, 4),
+            "arm_mode": arm_mode,
         }
 
+    was_armed = bool(armed)
     peak_gain = peak / entry - 1.0 if entry else 0.0
-    new_armed = bool(armed) or peak_gain >= arm_pct
+    close_gain = cl / entry - 1.0 if entry else 0.0
+    if arm_mode == "close":
+        new_armed = was_armed or close_gain >= arm_pct
+    else:
+        new_armed = was_armed or peak_gain >= arm_pct
+
+    eff_trail = _resolve_effective_trail_pct(peak_gain, trail, cfg)
     new_stop = cur_stop
     protect_basis = None
     if new_armed:
         be_stop = entry
-        trail_stop = peak * (1.0 - trail) if peak > 0 else entry
+        trail_stop = peak * (1.0 - eff_trail) if peak > 0 else entry
         new_stop = max(cur_stop, be_stop, trail_stop)
         protect_basis = "fallback_trail" if trail_stop >= be_stop else "breakeven"
 
     exit_reason = None
-    if new_armed and cl <= new_stop:
+    can_trigger_exit = (arm_mode == "intraday") or was_armed
+    if can_trigger_exit and new_armed and cl <= new_stop:
         # 触及抬升后的止损：区分保本 / 回撤
         if cl >= entry * 0.999 or new_stop >= entry * 0.999:
-            exit_reason = "fallback_trail" if (peak * (1.0 - trail)) >= entry else "breakeven_stop"
+            exit_reason = "fallback_trail" if (peak * (1.0 - eff_trail)) >= entry else "breakeven_stop"
         else:
             exit_reason = "price_stop"
 
@@ -1357,6 +1614,8 @@ def step_structure_fallback_protection(
         "stop_price": round(new_stop, 4),
         "exit_reason": exit_reason,
         "protect_basis": protect_basis,
+        "effective_trail_pct": round(eff_trail, 4),
+        "arm_mode": arm_mode,
     }
 
 
@@ -1364,11 +1623,39 @@ def step_structure_fallback_protection(
 step_structure_protect = step_structure_fallback_protection
 
 
+def _resolve_target_fill_price(
+    target_price: float,
+    *,
+    bar_open: Optional[float],
+    bar_high: float,
+    bar_close: float,
+) -> float:
+    """盘中触及阻力/目标时的限价成交近似。"""
+    tp = float(target_price)
+    hi = float(bar_high)
+    op = None
+    if bar_open is not None:
+        try:
+            op_v = float(bar_open)
+            if op_v > 0:
+                op = op_v
+        except (TypeError, ValueError):
+            op = None
+    if op is not None:
+        fill = min(max(tp, op), hi)
+    else:
+        fill = min(tp, hi)
+    if fill <= 0:
+        fill = float(bar_close)
+    return round(fill, 4)
+
+
 def evaluate_structure_exit_rules(
     *,
     entry_price: float,
     last_close: float,
     last_high: Optional[float] = None,
+    last_open: Optional[float] = None,
     stop_price: Optional[float] = None,
     target_price: Optional[float] = None,
     target_basis: Optional[str] = None,
@@ -1377,7 +1664,7 @@ def evaluate_structure_exit_rules(
     """
     结构出场判定（持仓第 2 根 K 起逐日调用）：
     - 收盘 ≤ 止损 → structure_stop（百分比回退则为 price_stop；弱结构为 structure_stop）
-    - 最高价 ≥ 止盈 → structure_target / pct_target
+    - 最高价 ≥ 止盈 → structure_target / pct_target（按限价成交近似计算 exit_price 与 pnl_pct）
     同日优先止损。
     """
     if entry_price <= 0:
@@ -1403,6 +1690,7 @@ def evaluate_structure_exit_rules(
                 "exit_reason": reason,
                 "pnl_pct": round(pnl_pct, 2),
                 "stop_price": sp,
+                "exit_price": round(cl, 4),
             }
 
     if target_price is not None:
@@ -1418,10 +1706,18 @@ def evaluate_structure_exit_rules(
                 reason = "structure_target"
             else:
                 reason = "structure_target"
+            fill_px = _resolve_target_fill_price(
+                tp,
+                bar_open=last_open,
+                bar_high=hi,
+                bar_close=cl,
+            )
+            fill_pnl_pct = (fill_px - entry_price) / entry_price * 100.0
             return {
                 "exit_reason": reason,
-                "pnl_pct": round(pnl_pct, 2),
+                "pnl_pct": round(fill_pnl_pct, 2),
                 "target_price": tp,
+                "exit_price": fill_px,
             }
     return None
 

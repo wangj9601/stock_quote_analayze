@@ -123,8 +123,20 @@
           <el-descriptions-item v-if="targetRangeOpen" label="上限触及率">{{ pct(task.summary.hit_rate_upper) }}</el-descriptions-item>
           <template v-if="resolvedExitMode !== 'hit_rate'">
             <el-descriptions-item label="胜率">{{ pct(task.summary.win_rate) }}</el-descriptions-item>
-            <el-descriptions-item label="均盈亏(期末)">{{ task.summary.avg_pnl_pct ?? '-' }}%</el-descriptions-item>
+            <el-descriptions-item label="净均盈亏(期末)">{{ task.summary.avg_pnl_pct ?? '-' }}%</el-descriptions-item>
+            <el-descriptions-item v-if="task.summary.avg_gross_pnl_pct != null" label="毛均盈亏">
+              {{ task.summary.avg_gross_pnl_pct }}%
+            </el-descriptions-item>
+            <el-descriptions-item v-if="task.summary.profit_factor != null" label="盈亏比(PF)">
+              {{ task.summary.profit_factor }}
+            </el-descriptions-item>
           </template>
+          <el-descriptions-item v-if="task.summary.round_trip_cost_pct != null" label="双边交易成本">
+            {{ (Number(task.summary.round_trip_cost_pct) * 100).toFixed(2) }}%
+          </el-descriptions-item>
+          <el-descriptions-item v-if="task.summary.market_regime_filter" label="大盘趋势滤网">
+            {{ formatRegimeFilter(task.summary.market_regime_filter) }}
+          </el-descriptions-item>
           <el-descriptions-item label="均最大涨幅">{{ task.summary.avg_max_gain_pct ?? '-' }}%</el-descriptions-item>
           <el-descriptions-item label="目标涨幅">{{ formatTargetPctRange(task.summary) }}</el-descriptions-item>
           <el-descriptions-item label="出场模式">{{ exitModeLabel }}</el-descriptions-item>
@@ -133,11 +145,25 @@
           </el-descriptions-item>
         </el-descriptions>
 
+        <template v-if="portfolioMetrics">
+          <h4 class="mt-4 mb-2">组合表现（等权槽位）</h4>
+          <el-descriptions :column="3" border size="small">
+            <el-descriptions-item label="并发槽位上限">{{ portfolioMetrics.max_concurrent_positions ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="接受 / 跳过笔数">
+              {{ portfolioMetrics.taken_trades ?? 0 }} / {{ portfolioMetrics.skipped_trades ?? 0 }}
+            </el-descriptions-item>
+            <el-descriptions-item label="期末净值">{{ portfolioMetrics.final_equity ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="组合累计净收益">{{ portfolioMetrics.cumulative_return_pct ?? '-' }}%</el-descriptions-item>
+            <el-descriptions-item label="组合最大回撤">{{ portfolioMetrics.max_drawdown_pct ?? '-' }}%</el-descriptions-item>
+            <el-descriptions-item label="收益回撤比(Calmar)">{{ portfolioMetrics.calmar_ratio ?? '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </template>
+
         <template v-if="task.summary.structure_exit_stats">
           <h4 class="mt-4 mb-2">结构出场归因</h4>
           <el-descriptions :column="2" border size="small">
             <el-descriptions-item label="结构止损">{{ task.summary.structure_exit_stats.structure_stop ?? 0 }}</el-descriptions-item>
-            <el-descriptions-item label="阻力止盈">{{ task.summary.structure_exit_stats.structure_target ?? 0 }}</el-descriptions-item>
+            <el-descriptions-item label="阻力止盈(含分批)">{{ task.summary.structure_exit_stats.structure_target ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="百分比止盈">{{ task.summary.structure_exit_stats.pct_target ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="百分比止损回退">{{ task.summary.structure_exit_stats.price_stop ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="保本止损">{{ task.summary.structure_exit_stats.breakeven_stop ?? 0 }}</el-descriptions-item>
@@ -147,6 +173,7 @@
             <el-descriptions-item label="结构缺失回退率">{{ pct(task.summary.structure_exit_stats.structure_fallback_rate) }}</el-descriptions-item>
             <el-descriptions-item label="回退-无支撑">{{ task.summary.structure_exit_stats.fallback_no_support ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="回退-止损≥入场">{{ task.summary.structure_exit_stats.fallback_stop_above_entry ?? 0 }}</el-descriptions-item>
+            <el-descriptions-item label="回退-止损过窄">{{ task.summary.structure_exit_stats.fallback_stop_too_tight ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="弱结构笔数">{{ task.summary.structure_exit_stats.weak_structure_count ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="KDE重算笔数">{{ task.summary.structure_exit_stats.kde_recomputed_count ?? 0 }}</el-descriptions-item>
           </el-descriptions>
@@ -228,6 +255,27 @@
           <el-table-column prop="label" label="中文" width="120" />
           <el-table-column prop="count" label="笔数" width="100" />
         </el-table>
+
+        <template v-if="optimizationAdviceList.length">
+          <h4 class="mt-4 mb-2">策略诊断与优化建议</h4>
+          <el-alert
+            v-for="(item, idx) in optimizationAdviceList"
+            :key="idx"
+            :type="mapAdviceType(item.level)"
+            :closable="false"
+            show-icon
+            class="mb-2"
+          >
+            <template #title>
+              <el-tag size="small" :type="mapTagType(item.level)" class="mr-2">{{ item.category || '诊断' }}</el-tag>
+              <span class="advice-title">{{ item.title }}</span>
+            </template>
+            <div class="advice-body">
+              <div v-if="item.detail"><strong>实证：</strong>{{ item.detail }}</div>
+              <div v-if="item.suggestion" class="mt-1"><strong>建议：</strong>{{ item.suggestion }}</div>
+            </div>
+          </el-alert>
+        </template>
       </template>
 
       <h4 class="mt-4 mb-2">日志</h4>
@@ -463,6 +511,33 @@ const scoreBucketRows = computed(() => {
 })
 
 const hitRateCompare = computed(() => task.value?.summary?.hit_rate_compare || null)
+const portfolioMetrics = computed(() => task.value?.summary?.portfolio_metrics || null)
+const optimizationAdviceList = computed(() => {
+  const list = task.value?.summary?.optimization_advice
+  return Array.isArray(list) ? list : []
+})
+
+function formatRegimeFilter(mrf: any) {
+  if (!mrf) return '-'
+  if (!mrf.enabled) return '未开启'
+  return `${mrf.index_code || '000300'} ≥ MA${mrf.ma_period || 20}（屏蔽 ${mrf.blocked_days ?? 0} 日）`
+}
+
+function mapAdviceType(level: string): 'success' | 'info' | 'warning' | 'error' {
+  const lv = String(level || '').toLowerCase()
+  if (lv === 'success') return 'success'
+  if (lv === 'warning') return 'warning'
+  if (lv === 'danger' || lv === 'error') return 'error'
+  return 'info'
+}
+
+function mapTagType(level: string): 'success' | 'info' | 'warning' | 'danger' {
+  const lv = String(level || '').toLowerCase()
+  if (lv === 'success') return 'success'
+  if (lv === 'warning') return 'warning'
+  if (lv === 'danger' || lv === 'error') return 'danger'
+  return 'info'
+}
 const pairedHitRate = computed(() => task.value?.summary?.paired_hit_rate_summary || null)
 const pairedTaskId = computed(() => {
   return (
@@ -637,7 +712,11 @@ onUnmounted(stopPolling)
 <style scoped>
 .mt-4 { margin-top: 16px; }
 .mt-2 { margin-top: 8px; }
+.mt-1 { margin-top: 4px; }
 .mb-2 { margin-bottom: 8px; }
+.mr-2 { margin-right: 8px; }
+.advice-title { font-weight: 600; }
+.advice-body { font-size: 13px; line-height: 1.55; color: #334155; }
 .flex { display: flex; }
 .justify-center { justify-content: center; }
 .p-8 { padding: 32px; }

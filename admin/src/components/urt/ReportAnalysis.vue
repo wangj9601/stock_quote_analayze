@@ -9,13 +9,18 @@
           <template #default="{ row }">{{ (row.report_id || '').slice(0, 8) }}</template>
         </el-table-column>
         <el-table-column prop="name" label="名称" min-width="160" />
-        <el-table-column label="结果摘要" min-width="280">
+        <el-table-column label="结果摘要" min-width="340">
           <template #default="{ row }">
             <span v-if="row.summary">
               {{ row.summary.total_signals ?? row.summary.total_samples ?? 0 }} 信号 ·
-              命中率 {{ formatPct(row.summary.hit_rate) }} ·
               胜率 {{ formatPct(row.summary.win_rate) }} ·
               均盈亏 {{ row.summary.avg_pnl_pct ?? '-' }}%
+              <template v-if="row.summary.profit_factor != null">
+                · PF {{ row.summary.profit_factor }}
+              </template>
+              <template v-if="row.summary.portfolio_metrics?.cumulative_return_pct != null">
+                · 组合 {{ row.summary.portfolio_metrics.cumulative_return_pct }}% / 回撤 {{ row.summary.portfolio_metrics.max_drawdown_pct ?? '-' }}%
+              </template>
             </span>
             <span v-else>-</span>
           </template>
@@ -31,7 +36,7 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="detailVisible" title="URT 报告详情" width="860px" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="URT 报告详情" width="960px" destroy-on-close>
       <div v-if="currentReport" class="report-detail">
         <el-tabs v-model="detailTab">
           <el-tab-pane label="摘要" name="summary">
@@ -45,14 +50,63 @@
                 <el-descriptions-item label="命中率">{{ formatPct(currentReport.summary.hit_rate) }}</el-descriptions-item>
                 <el-descriptions-item v-if="reportTargetRangeOpen" label="上限触及率">{{ formatPct(currentReport.summary.hit_rate_upper) }}</el-descriptions-item>
                 <el-descriptions-item label="胜率">{{ formatPct(currentReport.summary.win_rate) }}</el-descriptions-item>
-                <el-descriptions-item label="均盈亏">{{ currentReport.summary.avg_pnl_pct }}%</el-descriptions-item>
+                <el-descriptions-item label="净均盈亏">{{ currentReport.summary.avg_pnl_pct }}%</el-descriptions-item>
+                <el-descriptions-item v-if="currentReport.summary.avg_gross_pnl_pct != null" label="毛均盈亏">
+                  {{ currentReport.summary.avg_gross_pnl_pct }}%
+                </el-descriptions-item>
+                <el-descriptions-item v-if="currentReport.summary.profit_factor != null" label="盈亏比(PF)">
+                  {{ currentReport.summary.profit_factor }}
+                </el-descriptions-item>
+                <el-descriptions-item v-if="currentReport.summary.round_trip_cost_pct != null" label="双边交易成本">
+                  {{ (Number(currentReport.summary.round_trip_cost_pct) * 100).toFixed(2) }}%
+                </el-descriptions-item>
+                <el-descriptions-item v-if="currentReport.summary.market_regime_filter" label="大盘趋势滤网">
+                  {{ formatRegimeFilter(currentReport.summary.market_regime_filter) }}
+                </el-descriptions-item>
                 <el-descriptions-item label="目标涨幅">{{ formatTargetPctRange(currentReport.summary) }}</el-descriptions-item>
                 <el-descriptions-item label="观察日数">{{ currentReport.summary.horizon_days }}</el-descriptions-item>
-                <el-descriptions-item label="日期区间">
+                <el-descriptions-item label="日期区间" :span="2">
                   {{ currentReport.summary.start_date }} ~ {{ currentReport.summary.end_date }}
                 </el-descriptions-item>
               </template>
             </el-descriptions>
+
+            <template v-if="portfolioMetrics">
+              <h4 class="mt-4 mb-2">组合表现（等权槽位）</h4>
+              <el-descriptions :column="3" border size="small">
+                <el-descriptions-item label="并发槽位上限">{{ portfolioMetrics.max_concurrent_positions ?? '-' }}</el-descriptions-item>
+                <el-descriptions-item label="接受 / 跳过笔数">
+                  {{ portfolioMetrics.taken_trades ?? 0 }} / {{ portfolioMetrics.skipped_trades ?? 0 }}
+                </el-descriptions-item>
+                <el-descriptions-item label="期末净值">{{ portfolioMetrics.final_equity ?? '-' }}</el-descriptions-item>
+                <el-descriptions-item label="组合累计净收益">{{ portfolioMetrics.cumulative_return_pct ?? '-' }}%</el-descriptions-item>
+                <el-descriptions-item label="组合最大回撤">{{ portfolioMetrics.max_drawdown_pct ?? '-' }}%</el-descriptions-item>
+                <el-descriptions-item label="收益回撤比(Calmar)">{{ portfolioMetrics.calmar_ratio ?? '-' }}</el-descriptions-item>
+              </el-descriptions>
+            </template>
+
+            <template v-if="optimizationAdviceList.length">
+              <h4 class="mt-4 mb-2">策略诊断与优化建议</h4>
+              <div class="advice-list">
+                <el-alert
+                  v-for="(item, idx) in optimizationAdviceList"
+                  :key="idx"
+                  :type="mapAdviceType(item.level)"
+                  :closable="false"
+                  show-icon
+                  class="mb-2"
+                >
+                  <template #title>
+                    <el-tag size="small" :type="mapTagType(item.level)" class="mr-2">{{ item.category || '诊断' }}</el-tag>
+                    <span class="advice-title">{{ item.title }}</span>
+                  </template>
+                  <div class="advice-body">
+                    <div v-if="item.detail"><strong>实证：</strong>{{ item.detail }}</div>
+                    <div v-if="item.suggestion" class="mt-1"><strong>建议：</strong>{{ item.suggestion }}</div>
+                  </div>
+                </el-alert>
+              </div>
+            </template>
 
             <h4 v-if="scoreBucketRows.length" class="mt-4 mb-2">按分数分桶</h4>
             <el-table v-if="scoreBucketRows.length" :data="scoreBucketRows" size="small" border>
@@ -87,6 +141,11 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane label="分布图表" name="charts" v-if="currentReport.summary">
+            <div
+              v-if="hasEquityCurve"
+              ref="equityChartRef"
+              style="width:100%;height:280px;margin-bottom:16px"
+            ></div>
             <div ref="holdingChartRef" style="width:100%;height:260px;margin-bottom:16px"></div>
             <div ref="monthlyChartRef" style="width:100%;height:260px"></div>
           </el-tab-pane>
@@ -107,10 +166,44 @@ const reports = ref<any[]>([])
 const detailVisible = ref(false)
 const detailTab = ref('summary')
 const currentReport = ref<any>(null)
+const equityChartRef = ref<HTMLElement | null>(null)
 const holdingChartRef = ref<HTMLElement | null>(null)
 const monthlyChartRef = ref<HTMLElement | null>(null)
+let equityChart: echarts.ECharts | null = null
 let holdingChart: echarts.ECharts | null = null
 let monthlyChart: echarts.ECharts | null = null
+
+const portfolioMetrics = computed(() => currentReport.value?.summary?.portfolio_metrics || null)
+const optimizationAdviceList = computed(() => {
+  const list = currentReport.value?.summary?.optimization_advice
+  return Array.isArray(list) ? list : []
+})
+const hasEquityCurve = computed(() => {
+  const curve = portfolioMetrics.value?.equity_curve
+  return Array.isArray(curve) && curve.length > 0
+})
+
+function formatRegimeFilter(mrf: any) {
+  if (!mrf) return '-'
+  if (!mrf.enabled) return '未开启'
+  return `${mrf.index_code || '000300'} ≥ MA${mrf.ma_period || 20}（屏蔽 ${mrf.blocked_days ?? 0} 日）`
+}
+
+function mapAdviceType(level: string): 'success' | 'info' | 'warning' | 'error' {
+  const lv = String(level || '').toLowerCase()
+  if (lv === 'success') return 'success'
+  if (lv === 'warning') return 'warning'
+  if (lv === 'danger' || lv === 'error') return 'error'
+  return 'info'
+}
+
+function mapTagType(level: string): 'success' | 'info' | 'warning' | 'danger' {
+  const lv = String(level || '').toLowerCase()
+  if (lv === 'success') return 'success'
+  if (lv === 'warning') return 'warning'
+  if (lv === 'danger' || lv === 'error') return 'danger'
+  return 'info'
+}
 
 const scoreBucketRows = computed(() => {
   const buckets = currentReport.value?.summary?.by_score_bucket || {}
@@ -196,8 +289,41 @@ async function viewReport(row: any) {
 function renderCharts() {
   const summary = currentReport.value?.summary
   if (!summary) return
+  const curve = summary.portfolio_metrics?.equity_curve || []
   const hist = summary.holding_days_histogram || {}
   const monthly = summary.monthly_returns || []
+  if (equityChartRef.value && Array.isArray(curve) && curve.length) {
+    equityChart?.dispose()
+    equityChart = echarts.init(equityChartRef.value)
+    equityChart.setOption({
+      title: { text: '组合资金净值与回撤曲线', left: 'center', textStyle: { fontSize: 14 } },
+      tooltip: { trigger: 'axis' },
+      legend: { bottom: 0, data: ['组合净值', '回撤(%)'] },
+      grid: { left: 52, right: 56, top: 40, bottom: 36 },
+      xAxis: { type: 'category', data: curve.map((c: any) => c.date) },
+      yAxis: [
+        { type: 'value', name: '净值', scale: true },
+        { type: 'value', name: '回撤%', max: 0 },
+      ],
+      series: [
+        {
+          name: '组合净值',
+          type: 'line',
+          data: curve.map((c: any) => c.equity),
+          smooth: true,
+          itemStyle: { color: '#409eff' },
+        },
+        {
+          name: '回撤(%)',
+          type: 'line',
+          yAxisIndex: 1,
+          data: curve.map((c: any) => Number((Number(c.drawdown || 0) * 100).toFixed(2))),
+          areaStyle: { color: 'rgba(245, 108, 108, 0.18)' },
+          itemStyle: { color: '#f56c6c' },
+        },
+      ],
+    })
+  }
   if (holdingChartRef.value) {
     holdingChart?.dispose()
     holdingChart = echarts.init(holdingChartRef.value)
@@ -231,8 +357,10 @@ watch(detailTab, async (tab) => {
 
 watch(detailVisible, (v) => {
   if (!v) {
+    equityChart?.dispose()
     holdingChart?.dispose()
     monthlyChart?.dispose()
+    equityChart = null
     holdingChart = null
     monthlyChart = null
   }
@@ -261,5 +389,9 @@ defineExpose({ refresh })
 <style scoped>
 .report-header { margin-bottom: 12px; }
 .mt-4 { margin-top: 16px; }
+.mt-1 { margin-top: 4px; }
 .mb-2 { margin-bottom: 8px; }
+.mr-2 { margin-right: 8px; }
+.advice-title { font-weight: 600; }
+.advice-body { font-size: 13px; line-height: 1.55; color: #334155; }
 </style>

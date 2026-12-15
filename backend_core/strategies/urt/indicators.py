@@ -54,19 +54,29 @@ def compute_candle_quality(
             vol = float(b.get("volume") or 0)
         except (TypeError, ValueError):
             continue
-        rng = max(hi - lo, 1e-6)
-        body = abs(c - o)
-        is_yang = c > o
-        br = (body / rng) if is_yang else 0.0
-        body_ratios.append(br)
         pre = None
         if i + 1 < len(bars_desc):
             try:
                 pre = float(bars_desc[i + 1].get("close") or 0)
             except (TypeError, ValueError):
                 pre = None
+        rng = hi - lo
+        body = abs(c - o)
+        # 一字涨停板特判（high==low==open==close 且较前收涨幅显著为正）
+        is_limit_up_flat = (
+            rng <= 1e-6 and pre is not None and pre > 0 and c >= pre * 1.045
+        )
+        is_yang = (c > o) or is_limit_up_flat
+        if is_limit_up_flat:
+            br = 1.0
+        else:
+            br = (body / max(rng, 1e-6)) if is_yang else 0.0
+        body_ratios.append(br)
         if pre and pre > 0:
-            amps.append(body / pre if is_yang else 0.0)
+            if is_limit_up_flat:
+                amps.append((c - pre) / pre)
+            else:
+                amps.append(body / pre if is_yang else 0.0)
         else:
             amps.append(0.0)
         vol_weights.append(max(vol, 0.0))

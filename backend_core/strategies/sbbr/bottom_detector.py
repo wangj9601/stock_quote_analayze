@@ -133,6 +133,7 @@ def detect_range_bottom(
     min_touches: int,
     max_touches: int,
     require_up_vol_gt_down: bool,
+    touch_min_gap_bars: int = 5,
     max_close_drop_pct: float = -0.12,
     min_close_slope_norm: float = -0.002,
     reject_new_low_seq: bool = True,
@@ -242,9 +243,16 @@ def detect_range_bottom(
         }
 
     # P2：均线环境（深度空头 / MA 明显下行则拒绝横盘底）
+    # 使用截断前更长的历史收盘序列（最多 lookback + ma_env_period - 1 根），
+    # 避免 lookback == ma_env_period 时 ma_series 长度恒为 1 导致斜率过滤退化失效。
     if require_ma_env:
+        ma_hist_need = max(len(cl_vals), lookback + max(ma_env_period - 1, 0))
+        all_cl_raw = [_f(b.get("close")) for b in bars[-ma_hist_need:]]
+        ma_closes = [x for x in all_cl_raw if x is not None and x > 0]
+        if len(ma_closes) < len(cl_vals):
+            ma_closes = cl_vals
         ma_ok, ma_detail = _ma_env_ok(
-            cl_vals,
+            ma_closes,
             ma_period=ma_env_period,
             max_discount_pct=ma_env_max_discount_pct,
             min_slope_norm=ma_env_min_slope_norm,
@@ -275,16 +283,23 @@ def detect_range_bottom(
     vol_ok = (not require_up_vol_gt_down) or (up_avg > down_avg and down_avg >= 0)
 
     touches = 0
+    touch_bars = 0
     touch_dates: List[str] = []
+    last_touch_idx: Optional[int] = None
     support = lo
-    for b, c in zip(window, cl_vals):
+    gap = max(0, int(touch_min_gap_bars))
+    for idx_w, (b, c) in enumerate(zip(window, cl_vals)):
         if support <= 0:
             continue
-        if abs(c - support) / support <= touch_tol_pct or (_f(b.get("low")) or 0) <= support * (
-            1 + touch_tol_pct
-        ):
-            touches += 1
-            touch_dates.append(str(b.get("date") or "")[:10])
+        is_touch = abs(c - support) / support <= touch_tol_pct or (
+            _f(b.get("low")) or 0
+        ) <= support * (1 + touch_tol_pct)
+        if is_touch:
+            touch_bars += 1
+            if gap == 0 or last_touch_idx is None or (idx_w - last_touch_idx) >= gap:
+                touches += 1
+                last_touch_idx = idx_w
+                touch_dates.append(str(b.get("date") or "")[:10])
 
     touch_ok = min_touches <= touches <= max_touches
     matched = bool(vol_ok and touch_ok)
@@ -298,6 +313,8 @@ def detect_range_bottom(
         "detail": {
             "up_vol_avg": up_avg,
             "down_vol_avg": down_avg,
+            "touch_bars": touch_bars,
+            "touch_min_gap_bars": gap,
             "touch_dates": touch_dates[-8:],
             "vol_ok": vol_ok,
             "touch_ok": touch_ok,
@@ -309,7 +326,7 @@ def detect_range_bottom(
 
 def detect_panic_bottom(
     bars: List[Dict[str, Any]],
-    market_returns: List[float],
+    market_returns: Any,
     *,
     panic_market_drop_pct: float,
     panic_stock_drop_pct: float,
@@ -317,7 +334,7 @@ def detect_panic_bottom(
 ) -> Dict[str, Any]:
     """
     打压恐慌：近几日个股急跌且大盘同步走弱，之后收盘回到/上穿 MA20。
-    bars/market_returns 时间正序；market_returns 与 bars 对齐（同长度或更短取尾部）。
+    bars 时间正序；market_returns 支持 {date_str: ret} 按日精确对齐，或 List[float] 按尾部对齐（兼容旧调用）。
     """
     n = len(bars)
     if n < 25:
@@ -343,8 +360,12 @@ def detect_panic_bottom(
             continue
         stock_ret = (c - c_prev) / c_prev
         mkt_ret = 0.0
-        if market_returns:
-            # align from end
+        if isinstance(market_returns, dict):
+            bar_d = str(bars[i].get("date") or "")[:10]
+            if bar_d in market_returns and market_returns[bar_d] is not None:
+                mkt_ret = float(market_returns[bar_d])
+        elif market_returns:
+            # 兼容 List[float]：按尾部偏移对齐
             off = (n - 1) - i
             mi = len(market_returns) - 1 - off
             if 0 <= mi < len(market_returns):
@@ -382,8 +403,9 @@ def _range_detect_kwargs(bcfg: Dict[str, Any]) -> Dict[str, Any]:
         "lookback": int(bcfg.get("lookback_days", 60)),
         "max_range_pct": float(bcfg.get("max_range_pct", 0.35)),
         "touch_tol_pct": float(bcfg.get("touch_tol_pct", 0.02)),
-        "min_touches": int(bcfg.get("min_touches", 3)),
-        "max_touches": int(bcfg.get("max_touches", 4)),
+        "touch_min_gap_bars": int(bcfg.get("touch_min_gap_bars", 5)),
+        "min_touches": int(bcfg.get("min_touches", 2)),
+        "max_touches": int(bcfg.get("max_touches", 6)),
         "require_up_vol_gt_down": bool(bcfg.get("up_volume_gt_down", True)),
         "max_close_drop_pct": float(bcfg.get("max_close_drop_pct", -0.12)),
         "min_close_slope_norm": float(bcfg.get("min_close_slope_norm", -0.002)),
@@ -581,7 +603,7 @@ def detect_range_bottom_with_freeze(
 
 def detect_bottom(
     bars: List[Dict[str, Any]],
-    market_returns: List[float],
+    market_returns: Any,
     config: Dict[str, Any],
 ) -> Dict[str, Any]:
     bcfg = (config or {}).get("bottom") or {}

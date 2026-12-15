@@ -33,14 +33,17 @@ def market_value_yi(raw: Any) -> Optional[float]:
 
 
 def finalize_share_info(info: Dict[str, Any], as_of_date: Optional[str]) -> Dict[str, Any]:
-    """指定历史日期时，没有该日及之前的市值就不用今天的股本。"""
+    """指定历史日期时，优先用实时行情历史市值；若缺失则保留股本，由下游按历史当日收盘价估算。"""
     if not as_of_date:
         return info
     if info.get("total_mv_yi") is None:
-        info["total_shares"] = None
-        info["free_float_shares"] = None
         info["circ_mv_yi"] = None
-        info["shares_source"] = "missing_asof"
+        if info.get("total_shares"):
+            info["shares_source"] = "basic_info_asof_close"
+        else:
+            info["total_shares"] = None
+            info["free_float_shares"] = None
+            info["shares_source"] = "missing_asof"
     else:
         info["shares_source"] = "realtime_asof"
     return info
@@ -70,6 +73,14 @@ def _parse_optional_float(val: Any) -> Optional[float]:
         return None
 
 
+def is_st_or_delisting(name: Optional[str]) -> bool:
+    """判断是否为 ST / *ST / 退市整理股。"""
+    s = str(name or "").strip().upper()
+    if not s:
+        return False
+    return "ST" in s or "退" in s
+
+
 def evaluate_size(
     *,
     total_shares: Optional[float],
@@ -78,8 +89,10 @@ def evaluate_size(
     config: Dict[str, Any],
     total_mv_yi: Optional[float] = None,
     circ_mv_yi: Optional[float] = None,
+    name: Optional[str] = None,
+    avg_amount_20d_wan: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """做小过滤：总市值必须落在区间内。
+    """做小过滤：总市值必须落在区间内，并支持 ST 与流动性（20 日均成交额）过滤。
 
     流通股本不再单独放行大市值。`match_mode=all` 时还要求流通股本达到下限。
     """
@@ -87,6 +100,30 @@ def evaluate_size(
     total_mv = market_value_yi(total_mv_yi) if total_mv_yi is not None else calc_mv_yi(total_shares, close)
     circ_mv = market_value_yi(circ_mv_yi) if circ_mv_yi is not None else calc_mv_yi(free_float_shares, close)
     circ_shares_yi = calc_shares_yi(free_float_shares)
+
+    if bool(size_cfg.get("exclude_st", True)) and is_st_or_delisting(name):
+        return {
+            "size_ok": False,
+            "total_mv": total_mv,
+            "circ_mv": circ_mv,
+            "circ_shares_yi": circ_shares_yi,
+            "size_reason": "st_excluded",
+        }
+
+    min_amt_wan = _parse_optional_float(size_cfg.get("min_avg_amount_20d_wan"))
+    if (
+        min_amt_wan is not None
+        and min_amt_wan > 0
+        and avg_amount_20d_wan is not None
+        and float(avg_amount_20d_wan) < min_amt_wan
+    ):
+        return {
+            "size_ok": False,
+            "total_mv": total_mv,
+            "circ_mv": circ_mv,
+            "circ_shares_yi": circ_shares_yi,
+            "size_reason": "low_liquidity",
+        }
 
     unknown = total_mv is None and circ_shares_yi is None
     exclude_unknown = bool(size_cfg.get("exclude_unknown_size", True))

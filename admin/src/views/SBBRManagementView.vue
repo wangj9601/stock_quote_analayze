@@ -89,7 +89,7 @@
             <el-table-column prop="status" label="状态" width="100" />
             <el-table-column prop="progress" label="进度" width="70" />
             <el-table-column prop="created_at" label="创建时间" width="170" />
-            <el-table-column label="操作" width="140" fixed="right">
+            <el-table-column label="操作" width="160" fixed="right">
               <template #default="{ row }">
                 <el-button
                   link
@@ -99,7 +99,7 @@
                 >
                   股票
                 </el-button>
-                <el-button link type="primary" @click="viewBt(row.task_id)">详情</el-button>
+                <el-button link type="primary" @click="viewBt(row.task_id)">报告与建议</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -174,8 +174,144 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showDetail" title="回测详情" width="720px">
-      <pre class="json-pre">{{ detailText }}</pre>
+    <el-dialog v-model="showDetail" title="SBBR 历史回测报告与优化建议" width="920px" destroy-on-close>
+      <div v-if="detailTask" class="report-container">
+        <el-alert
+          v-if="detailTask.summary?.report_conclusion"
+          type="info"
+          :closable="false"
+          show-icon
+          class="report-alert"
+          :title="detailTask.summary.report_conclusion"
+        />
+
+        <el-descriptions :column="3" border size="small" class="report-desc">
+          <el-descriptions-item label="任务名称">{{ detailTask.name || detailTask.task_id }}</el-descriptions-item>
+          <el-descriptions-item label="回测类型">
+            {{ detailTask.backtest_type === 'trade_simulation' ? '交易模拟' : '信号命中率' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="detailTask.status === 'completed' ? 'success' : 'warning'" size="small">
+              {{ detailTask.status }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="回测区间">
+            {{ detailTask.config?.start_date || '-' }} ~ {{ detailTask.config?.end_date || '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="数据范围">{{ formatScope(detailTask) }}</el-descriptions-item>
+          <el-descriptions-item label="目标/观察期">
+            {{ formatPct(detailTask.config?.target_pct ?? detailTask.summary?.target_pct) }} /
+            {{ detailTask.config?.horizon_days ?? detailTask.summary?.horizon_days ?? '-' }}日
+          </el-descriptions-item>
+          <el-descriptions-item label="入场信号数">{{ formatNum(detailTask.summary?.entry_count) }}</el-descriptions-item>
+          <el-descriptions-item :label="detailTask.backtest_type === 'trade_simulation' ? '实际成交笔数' : '有效评估样本'">
+            {{
+              formatNum(
+                detailTask.backtest_type === 'trade_simulation'
+                  ? detailTask.summary?.total_trades
+                  : detailTask.summary?.total_samples
+              )
+            }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="detailTask.backtest_type === 'trade_simulation' ? '交易胜率' : '信号命中率'">
+            {{
+              formatPct(
+                detailTask.backtest_type === 'trade_simulation'
+                  ? detailTask.summary?.win_rate
+                  : detailTask.summary?.hit_rate
+              )
+            }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detailTask.backtest_type === 'trade_simulation'" label="组合累计净收益">
+            <span :class="pnlClass(detailTask.summary?.total_return)">
+              {{ formatSignedPct(detailTask.summary?.total_return) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detailTask.backtest_type === 'trade_simulation'" label="组合最大回撤">
+            {{ formatPct(detailTask.summary?.max_drawdown) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="单笔均净收益">
+            <span :class="pnlClass(detailTask.summary?.report_metrics?.avg_pnl_pct ?? detailTask.summary?.avg_pnl_pct)">
+              {{ formatSignedPct(detailTask.summary?.report_metrics?.avg_pnl_pct ?? detailTask.summary?.avg_pnl_pct) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="平均盈利 / 亏损">
+            {{ formatSignedPct(detailTask.summary?.report_metrics?.avg_win_pct) }} /
+            {{ formatSignedPct(detailTask.summary?.report_metrics?.avg_loss_pct) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="盈亏比 / 获利因子">
+            {{ detailTask.summary?.report_metrics?.payoff_ratio ?? '-' }} /
+            {{ detailTask.summary?.report_metrics?.profit_factor ?? '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detailTask.backtest_type === 'trade_simulation'" label="槽位跳过笔数">
+            {{ formatNum(detailTask.summary?.book_trades_skipped) }}
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <div v-if="exitReasonItems.length" class="report-section">
+          <h4 class="detail-title">离场原因归因</h4>
+          <div class="reason-tags">
+            <el-tag v-for="item in exitReasonItems" :key="item.key" size="small" effect="plain">
+              {{ item.label }}：{{ item.count }} 笔
+            </el-tag>
+          </div>
+        </div>
+
+        <div class="report-section">
+          <h4 class="detail-title">策略优化建议（基于本次回测诊断）</h4>
+          <div v-if="detailSuggestions.length" class="suggestion-list">
+            <div v-for="(sug, idx) in detailSuggestions" :key="idx" class="suggestion-card">
+              <div class="suggestion-head">
+                <el-tag :type="priorityTagType(sug.priority)" size="small">{{ sug.priority || 'P1' }}</el-tag>
+                <el-tag type="info" size="small" effect="plain">{{ sug.category || '策略诊断' }}</el-tag>
+                <span class="suggestion-title">{{ sug.title }}</span>
+              </div>
+              <p class="suggestion-finding"><strong>数据发现：</strong>{{ sug.finding }}</p>
+              <p class="suggestion-action"><strong>优化建议：</strong>{{ sug.action }}</p>
+            </div>
+          </div>
+          <el-empty v-else description="该历史任务尚未生成结构化优化建议，请重新运行回测生成" :image-size="60" />
+        </div>
+
+        <div v-if="detailPreviewRows.length" class="report-section">
+          <h4 class="detail-title">交易/样本明细预览（最多 50 笔）</h4>
+          <el-table :data="detailPreviewRows" size="small" stripe max-height="260">
+            <el-table-column prop="code" label="代码" width="85" />
+            <el-table-column prop="name" label="名称" min-width="95" show-overflow-tooltip />
+            <el-table-column label="信号日" width="100">
+              <template #default="{ row }">{{ row.signal_date || row.date || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="筑底模式" width="120" show-overflow-tooltip>
+              <template #default="{ row }">{{ formatBottomMode(row.bottom_mode) }}</template>
+            </el-table-column>
+            <el-table-column label="评分" width="65" align="right">
+              <template #default="{ row }">{{ row.sbbr_score ?? '-' }}</template>
+            </el-table-column>
+            <el-table-column label="入场/离场" width="120" align="right">
+              <template #default="{ row }">
+                {{ formatPrice(row.entry) }} → {{ formatPrice(row.exit) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="净盈亏" width="85" align="right">
+              <template #default="{ row }">
+                <span :class="pnlClass(row.pnl_pct)">{{ formatSignedPct(row.pnl_pct) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="离场原因" min-width="110" show-overflow-tooltip>
+              <template #default="{ row }">{{ formatExitReason(row.exit_reason) }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <el-collapse class="detail-raw">
+          <el-collapse-item title="查看原始回测 JSON" name="raw">
+            <pre class="json-pre">{{ detailText }}</pre>
+          </el-collapse-item>
+        </el-collapse>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="showDetail = false">关闭</el-button>
+      </template>
     </el-dialog>
 
     <el-dialog
@@ -313,7 +449,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { confirmStrategyJob } from '@/utils/confirmDanger'
 import BoardPickerDialog from '@/components/common/BoardPickerDialog.vue'
@@ -343,8 +479,79 @@ const showPrecomputeResult = ref(false)
 const precomputeResult = ref<any | null>(null)
 const editId = ref<number | null>(null)
 const editJson = ref('')
+const detailTask = ref<any | null>(null)
 const detailText = ref('')
 const stocksDialogTitle = ref('入场/命中股票')
+
+const EXIT_REASON_LABELS: Record<string, string> = {
+  target: '触达目标止盈',
+  defense: '防守止损',
+  defense_initial: '初始防守止损',
+  defense_breakeven: '保本止损',
+  defense_trailing: '移动回撤止盈',
+  three_factors: '三要素退出',
+  horizon: '持有到期平仓',
+}
+
+const detailSuggestions = computed(() => {
+  const list = detailTask.value?.summary?.optimization_suggestions
+  return Array.isArray(list) ? list : []
+})
+
+const detailPreviewRows = computed(() => {
+  const list = detailTask.value?.summary?.details_preview
+  return Array.isArray(list) ? list : []
+})
+
+const exitReasonItems = computed(() => {
+  const map = detailTask.value?.summary?.by_exit_reason
+  if (!map || typeof map !== 'object') return []
+  return Object.entries(map).map(([k, v]) => ({
+    key: k,
+    label: EXIT_REASON_LABELS[k] || k,
+    count: Number(v || 0),
+  }))
+})
+
+function formatSignedPct(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '-'
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '-'
+  const s = (n * 100).toFixed(2)
+  return n > 0 ? `+${s}%` : `${s}%`
+}
+
+function formatPrice(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '-'
+  const n = Number(v)
+  return Number.isFinite(n) ? n.toFixed(2) : '-'
+}
+
+function pnlClass(v: unknown): string {
+  const n = Number(v)
+  if (!Number.isFinite(n) || n === 0) return ''
+  return n > 0 ? 'pnl-up' : 'pnl-down'
+}
+
+function priorityTagType(p: unknown): 'danger' | 'warning' | 'success' | 'info' {
+  const s = String(p || '').toUpperCase()
+  if (s === 'P0') return 'danger'
+  if (s === 'P1') return 'warning'
+  if (s === 'P2') return 'success'
+  return 'info'
+}
+
+function formatBottomMode(m: unknown): string {
+  if (m === 'range_accumulation') return '横盘收集'
+  if (m === 'panic_accumulation') return '打压恐慌'
+  return m ? String(m) : '-'
+}
+
+function formatExitReason(r: unknown): string {
+  if (!r) return '-'
+  const k = String(r)
+  return EXIT_REASON_LABELS[k] || k
+}
 const stockEntryRows = ref<any[]>([])
 const stockHitRows = ref<any[]>([])
 const selectedIndustryBoardCodes = ref<string[]>([])
@@ -656,9 +863,14 @@ async function viewStocks(taskId: string) {
 }
 
 async function viewBt(taskId: string) {
-  const data = await sbbrApi.getBacktest(taskId)
-  detailText.value = JSON.stringify(data, null, 2)
-  showDetail.value = true
+  try {
+    const data = await sbbrApi.getBacktest(taskId)
+    detailTask.value = data
+    detailText.value = JSON.stringify(data, null, 2)
+    showDetail.value = true
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e.message || '加载回测报告失败')
+  }
 }
 
 onMounted(() => {
@@ -697,7 +909,35 @@ onUnmounted(() => {
   font-size: 14px;
   color: #0f172a;
 }
-.detail-raw { margin-top: 8px; }
+.detail-raw { margin-top: 12px; }
+.report-container { display: flex; flex-direction: column; gap: 12px; }
+.report-alert { margin-bottom: 4px; }
+.report-desc { margin-bottom: 4px; }
+.report-section { margin-top: 4px; }
+.reason-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.suggestion-list { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.suggestion-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+.suggestion-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.suggestion-title { font-weight: 600; color: #0f172a; font-size: 13px; }
+.suggestion-finding,
+.suggestion-action {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #334155;
+}
+.pnl-up { color: #dc2626; font-weight: 600; }
+.pnl-down { color: #16a34a; font-weight: 600; }
 .json-pre {
   max-height: 480px;
   overflow: auto;
