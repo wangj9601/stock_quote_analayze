@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+import logging
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 ALL_EVENT_KEYS = (
     "choch_bullish",
@@ -303,6 +306,7 @@ def _build_where_clause(
     trade_grade: bool = False,
     min_abs_excess_pct: Optional[float] = None,
     include_bos_continuation: bool = False,
+    only_grade_s: bool = False,
 ) -> Tuple[str, Dict[str, Any], List[Any]]:
     clauses: List[str] = ["market_type = :mkt", "period = :prd"]
     params: Dict[str, Any] = {"mkt": market_type, "prd": period}
@@ -372,11 +376,104 @@ def _build_where_clause(
                 if include_bos_continuation is not None
                 else DEFAULT_INCLUDE_BOS_CONTINUATION
             ),
+            only_grade_s=bool(only_grade_s),
+            is_pg=is_pg,
         )
         clauses.append(f"({tg_sql})")
         params.update(tg_params)
 
     return " AND ".join(clauses), params, expanding_binds
+
+
+def _attach_prior_sweeps_for_items(
+    db: Session,
+    items: Sequence[Dict[str, Any]],
+    *,
+    market_type: str,
+    period: str,
+    lookback_days: int,
+    is_pg: bool,
+) -> None:
+    """批量从 smc_liquidity_sweeps 加载前置同向扫单，就地挂载到 item['recent_sweep']。
+
+    表缺失或查询异常时静默降级，不阻塞交易级主列表。
+    """
+    if not items:
+        return
+    codes = sorted({str(it.get("code") or "").strip() for it in items if str(it.get("code") or "").strip()})
+    dates = [_as_date_obj(it.get("trade_date")) for it in items]
+    valid_dates = [d for d in dates if d is not None]
+    if not codes or not valid_dates:
+        return
+    lookback = max(0, int(lookback_days))
+    d0 = min(valid_dates) - timedelta(days=lookback)
+    d1 = max(valid_dates)
+    try:
+        stmt = text(
+            """
+            SELECT code, trade_date, direction, pool_side, pool_kind,
+                   pool_price, pool_date, penetration_pct
+            FROM smc_liquidity_sweeps
+            WHERE market_type = :mkt
+              AND period = :prd
+              AND code IN :codes
+              AND trade_date >= :d0
+              AND trade_date <= :d1
+            ORDER BY trade_date DESC
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        rows = db.execute(
+            stmt,
+            {
+                "mkt": market_type,
+                "prd": period,
+                "codes": codes,
+                "d0": d0 if is_pg else d0.isoformat(),
+                "d1": d1 if is_pg else d1.isoformat(),
+            },
+        ).fetchall()
+    except Exception as exc:
+        logger.debug("加载前置扫单失败，跳过 S 级共振关联: %s", exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return
+
+    by_key: Dict[Tuple[str, str], List[Tuple[date, Dict[str, Any]]]] = {}
+    for r in rows:
+        code_s = str(r[0] or "").strip()
+        sd = _as_date_obj(r[1])
+        sdir = str(r[2] or "").strip().lower()
+        if not code_s or sd is None or sdir not in ("bullish", "bearish"):
+            continue
+        by_key.setdefault((code_s, sdir), []).append(
+            (
+                sd,
+                {
+                    "trade_date": sd.isoformat(),
+                    "direction": sdir,
+                    "pool_side": r[3],
+                    "pool_kind": r[4],
+                    "pool_price": r[5],
+                    "pool_date": _as_iso_date(r[6]),
+                    "penetration_pct": r[7],
+                },
+            )
+        )
+
+    for it in items:
+        code_s = str(it.get("code") or "").strip()
+        sdir = str(it.get("direction") or "").strip().lower()
+        ed = _as_date_obj(it.get("trade_date"))
+        if not code_s or ed is None:
+            continue
+        cands = by_key.get((code_s, sdir)) or []
+        for sd, payload in cands:
+            delta = (ed - sd).days
+            if 0 <= delta <= lookback:
+                it["recent_sweep"] = payload
+                break
 
 
 def _row_to_item(r: Any, *, include_detail: bool = False) -> Dict[str, Any]:
@@ -437,6 +534,7 @@ def query_smc_events(
     trade_grade: bool = False,
     min_abs_excess_pct: Optional[float] = None,
     include_bos_continuation: bool = False,
+    only_grade_s: bool = False,
     market_type: str = "CN",
     period: str = "daily",
     sort_by: str = "trade_date",
@@ -474,6 +572,7 @@ def query_smc_events(
         trade_grade=trade_grade,
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
+        only_grade_s=only_grade_s,
     )
 
     # 概览统计：忽略 event_keys 本身过滤，以便用户在管理端点击胶囊切换时仍能看到 5 类总数
@@ -494,6 +593,7 @@ def query_smc_events(
         trade_grade=trade_grade,
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
+        only_grade_s=only_grade_s,
     )
 
     count_stmt = text(f"SELECT COUNT(*) FROM smc_structure_events WHERE {where_sql}")
@@ -561,22 +661,36 @@ def query_smc_events(
     if trade_grade:
         from backend_core.analysis.smc_events.trade_grade import (
             DEFAULT_MIN_ABS_EXCESS_PCT,
+            DEFAULT_SWEEP_LOOKBACK_DAYS,
+            GRADE_S,
             enrich_trade_grade,
         )
 
+        _attach_prior_sweeps_for_items(
+            db,
+            items,
+            market_type=market_type,
+            period=period,
+            lookback_days=DEFAULT_SWEEP_LOOKBACK_DAYS,
+            is_pg=is_pg,
+        )
         min_ex = (
             float(min_abs_excess_pct)
             if min_abs_excess_pct is not None
             else DEFAULT_MIN_ABS_EXCESS_PCT
         )
+        allowed = (GRADE_S,) if only_grade_s else None
         enriched: List[Dict[str, Any]] = []
         for it in items:
             eg = enrich_trade_grade(
                 it,
                 min_abs_excess_pct=min_ex,
-                include_bos_continuation=include_bos_continuation,
+                allowed_grades=allowed,
+                include_bos_continuation=(False if only_grade_s else include_bos_continuation),
             )
-            enriched.append(eg or it)
+            row_out = eg or it
+            row_out.pop("recent_sweep", None)
+            enriched.append(row_out)
         items = enriched
 
     return {
@@ -589,6 +703,7 @@ def query_smc_events(
         "effective_end_date": eff_end,
         "trade_grade": bool(trade_grade),
         "include_bos_continuation": bool(include_bos_continuation),
+        "only_grade_s": bool(only_grade_s),
         "summary": {
             "total": summary_total,
             "bullish": bullish_count,
@@ -775,6 +890,8 @@ def export_smc_events_rows(
     trade_grade: bool = False,
     min_abs_excess_pct: Optional[float] = None,
     include_bos_continuation: bool = False,
+    only_grade_s: bool = False,
+    include_detail: bool = False,
     market_type: str = "CN",
     period: str = "daily",
     limit: int = 10000,
@@ -807,7 +924,9 @@ def export_smc_events_rows(
         trade_grade=trade_grade,
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
+        only_grade_s=only_grade_s,
     )
+    detail_col = ", detail" if include_detail else ""
     stmt = text(
         f"""
         SELECT
@@ -818,7 +937,7 @@ def export_smc_events_rows(
             active_ob_count, open_fvg_count,
             nearest_ob_direction, nearest_ob_low, nearest_ob_high,
             nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
-            smc_summary, updated_at
+            smc_summary{detail_col}, updated_at
         FROM smc_structure_events
         WHERE {where_sql}
         ORDER BY trade_date DESC, ABS(COALESCE(excess_pct, 0)) DESC, code ASC
@@ -828,26 +947,39 @@ def export_smc_events_rows(
     if binds:
         stmt = stmt.bindparams(*binds)
     rows = db.execute(stmt, {**params, "lim": max(1, min(10000, int(limit)))}).fetchall()
-    items = [_row_to_item(r, include_detail=False) for r in rows]
+    items = [_row_to_item(r, include_detail=include_detail) for r in rows]
     if trade_grade:
         from backend_core.analysis.smc_events.trade_grade import (
             DEFAULT_MIN_ABS_EXCESS_PCT,
+            DEFAULT_SWEEP_LOOKBACK_DAYS,
+            GRADE_S,
             enrich_trade_grade,
         )
 
+        _attach_prior_sweeps_for_items(
+            db,
+            items,
+            market_type=market_type,
+            period=period,
+            lookback_days=DEFAULT_SWEEP_LOOKBACK_DAYS,
+            is_pg=is_pg,
+        )
         min_ex = (
             float(min_abs_excess_pct)
             if min_abs_excess_pct is not None
             else DEFAULT_MIN_ABS_EXCESS_PCT
         )
+        allowed = (GRADE_S,) if only_grade_s else None
         out: List[Dict[str, Any]] = []
         for it in items:
             eg = enrich_trade_grade(
                 it,
                 min_abs_excess_pct=min_ex,
-                include_bos_continuation=include_bos_continuation,
+                allowed_grades=allowed,
+                include_bos_continuation=(False if only_grade_s else include_bos_continuation),
             )
             if eg:
+                eg.pop("recent_sweep", None)
                 out.append(eg)
         return out
     return items

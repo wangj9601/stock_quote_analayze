@@ -190,6 +190,7 @@ def evaluate_structure_exit_rules(
     channel_lower: Optional[float] = None,
     smc_stop_price: Optional[float] = None,
     min_hold_bars: int = 0,
+    base_horizon_days: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     结构出场：假突破（仅 BREAKOUT）→ 基准止损 → 派发 → 阶梯跟踪 → 到期。
@@ -208,6 +209,9 @@ def evaluate_structure_exit_rules(
     swing_w = int(dcfg.get("swing_window", 2))
     cf_buf = max(0.0, float(dcfg.get("channel_fail_buffer_pct", 0.015)))
     cf_confirm = max(1, int(dcfg.get("channel_fail_confirm_days", 3)))
+    extend_hz = int(dcfg.get("extend_horizon_days", 0) or 0)
+    extend_min_gain = float(dcfg.get("extend_min_gain", 0.03))
+    base_hz = int(base_horizon_days) if base_horizon_days is not None and int(base_horizon_days) > 0 else None
     st = str(signal_type or "").strip().upper()
     if st == CSB_PROBE:
         buffer = float(dcfg.get("probe_stop_buffer_pct", dcfg.get("stop_buffer_pct", 0.0)))
@@ -262,8 +266,11 @@ def evaluate_structure_exit_rules(
     below_floor_streak = 0
     below_stop_streak = 0
     held_bars = 0
+    trail_armed = False
+    extended = False
+    total_bars = len(bars_after_entry)
 
-    for bar in bars_after_entry:
+    for idx_bar, bar in enumerate(bars_after_entry):
         cl = _f(bar.get("close")) or entry_price
         hi = _f(bar.get("high")) or cl
         bar_date = str(bar.get("date") or "")[:10]
@@ -337,6 +344,7 @@ def evaluate_structure_exit_rules(
         peak_gain = float(running_high) / float(entry_price) - 1.0 if entry_price > 0 else 0.0
         profit_locked = lock_gain > 0 and peak_gain >= lock_gain
         if running_high >= float(entry_price) * (1.0 + arm_gain):
+            trail_armed = True
             floor = float(entry_price) * (1.0 + arm_gain)
             if profit_locked:
                 floor = max(floor, float(entry_price) * (1.0 + lock_floor_pct))
@@ -380,12 +388,26 @@ def evaluate_structure_exit_rules(
         if t1:
             tos.append(t1)
 
+        # 浮盈延展持有期：到达基础观察期时，若已武装跟踪或收盘浮盈 ≥ extend_min_gain 则延展，否则到期平仓。
+        if base_hz is not None and held_bars == base_hz and idx_bar < total_bars - 1:
+            cur_gain = (cl / float(entry_price) - 1.0) if entry_price > 0 else 0.0
+            can_extend = extend_hz > base_hz and (trail_armed or cur_gain >= extend_min_gain)
+            if not can_extend:
+                return {
+                    "exit_reason": "horizon_end",
+                    "exit_date": bar_date,
+                    "exit_price": cl,
+                    "extended": False,
+                }
+            extended = True
+
     last = bars_after_entry[-1] if bars_after_entry else {}
     exit_px = _f(last.get("close")) or entry_price
     return {
         "exit_reason": "horizon_end",
         "exit_date": str(last.get("date") or "")[:10],
         "exit_price": exit_px,
+        "extended": bool(extended),
     }
 
 

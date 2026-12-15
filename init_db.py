@@ -129,7 +129,8 @@ def setup_logging(force: bool = False) -> None:
         level=logging.INFO,
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         handlers=[
-            logging.FileHandler(resolve_log_file("init_db.log")),
+            # Windows 控制台常为 GBK；文件统一 UTF-8，避免符号/中文写崩
+            logging.FileHandler(resolve_log_file("init_db.log"), encoding="utf-8"),
             logging.StreamHandler(sys.stdout),
         ],
         force=force,
@@ -404,7 +405,7 @@ def verify_tables() -> bool:
             logger.error("表 %s 缺少列: %s", table_name, ", ".join(sorted(missing)))
             all_valid = False
         else:
-            logger.info("✓ 表 %s 结构正确", table_name)
+            logger.info("[OK] 表 %s 结构正确", table_name)
 
     return all_valid
 
@@ -437,9 +438,9 @@ def print_status() -> None:
                 BASELINE_REVISION,
             )
     elif head and state["current"] == head:
-        logger.info("判定: ✓ 已纳管且为最新。")
+        logger.info("判定: [OK] 已纳管且为最新。")
     else:
-        logger.info("判定: ⚠ 有待应用的 revision —— 运行 `python init_db.py` 即可 apply。")
+        logger.info("判定: [WARN] 有待应用的 revision —— 运行 `python init_db.py` 即可 apply。")
     logger.info("=" * 60)
 
 
@@ -491,7 +492,7 @@ def bootstrap(args: argparse.Namespace) -> int:
     # ---- 分支 1：已纳管 → 只做增量升级 -------------------------------------
     if state["managed"]:
         if head and state["current"] == head:
-            logger.info("✓ 库已是最新 revision（%s），无需操作。", head)
+            logger.info("[OK] 库已是最新 revision（%s），无需操作。", head)
             return 0
         if args.dry_run:
             logger.info("【模拟】将执行: alembic upgrade head (%s → %s)", state["current"], head)
@@ -500,7 +501,7 @@ def bootstrap(args: argparse.Namespace) -> int:
         logger.info("执行 alembic upgrade head (%s → %s) ...", state["current"], head)
         _run_alembic(_command().upgrade, "head")
         after = db_state()
-        logger.info("✓ 升级完成，当前 revision: %s", after["current"])
+        logger.info("[OK] 升级完成，当前 revision: %s", after["current"])
         return 0
 
     # ---- 分支 2：空库 → 引导 ----------------------------------------------
@@ -568,7 +569,7 @@ def bootstrap(args: argparse.Namespace) -> int:
 
         after = db_state()
         logger.info(
-            "✓ 引导完成：新建 ORM 表 %d 张，业务表总数 %d，revision=%s",
+            "[OK] 引导完成：新建 ORM 表 %d 张，业务表总数 %d，revision=%s",
             len(created),
             after["table_count"],
             after["current"],
@@ -610,7 +611,7 @@ def bootstrap(args: argparse.Namespace) -> int:
         logger.warning("关键表结构校验未通过 —— 库原本就缺这些表，请人工确认。")
 
     after = db_state()
-    logger.info("✓ 纳管完成，当前 revision: %s（业务表 %d 张）", after["current"], after["table_count"])
+    logger.info("[OK] 纳管完成，当前 revision: %s（业务表 %d 张）", after["current"], after["table_count"])
     return 0
 
 
@@ -648,7 +649,7 @@ def cmd_stamp_only(args: argparse.Namespace) -> int:
         return 0
 
     _run_alembic(_command().stamp, args.baseline)
-    logger.info("✓ 已打标，当前 revision: %s", db_state()["current"])
+    logger.info("[OK] 已打标，当前 revision: %s", db_state()["current"])
     return 0
 
 
@@ -680,7 +681,7 @@ def cmd_rollback(args: argparse.Namespace) -> int:
         return 0
 
     _run_alembic(_command().downgrade, "-1")
-    logger.info("✓ 回退完成，当前 revision: %s", db_state()["current"])
+    logger.info("[OK] 回退完成，当前 revision: %s", db_state()["current"])
     return 0
 
 
@@ -748,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verify:
             ok = verify_tables()
-            logger.info("✓ 关键表结构验证通过" if ok else "✗ 关键表结构验证失败")
+            logger.info("[OK] 关键表结构验证通过" if ok else "[FAIL] 关键表结构验证失败")
             return 0 if ok else 1
 
         if args.rollback:

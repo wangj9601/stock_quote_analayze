@@ -473,20 +473,249 @@ def test_sweep_chain_answers_imbalance_choch_retest_and_target():
 
 
 def test_structure_without_imbalance_is_not_caused_by_the_sweep():
-    """扫单后直接拉升、没有缺口时，即使收盘破了摆动高，也不算这次扫单造成的转换。"""
+    """扫单后仅靠碎步小阳线慢爬（既无 FVG 也无强位移实体 K）破位，不算这次扫单造成的转换。"""
     answers = _answers(
         [
-            (14.4, 16.2, 13.4, 14.5),
-            (14.7, 16.3, 14.6, 14.8),
-            (15.2, 17.2, 15.3, 17.0),
-            (16.4, 16.9, 16.2, 16.7),
-            (16.5, 16.8, 16.4, 16.6),
+            (14.4, 16.2, 13.4, 14.5),  # 40 扫低
+            (14.6, 15.6, 14.5, 14.9),  # 41 小阳，实体 0.3 < 0.6
+            (15.0, 16.0, 14.9, 15.3),  # 42 小阳
+            (15.4, 16.3, 15.2, 15.8),  # 43 小阳
+            (15.9, 16.6, 15.7, 16.2),  # 44 小阳
+            (16.2, 16.9, 16.1, 16.6),  # 45 慢爬收盘越过 16.4
         ]
     )
     assert answers["imbalance_after_sweep"]["value"] == "no"
     assert answers["structure_shift"]["value"] == "no"
     assert "不能算这次扫单造成的" in answers["structure_shift"]["text"]
     assert answers["retest"]["value"] == "not_ready"
+
+
+def test_strong_impulse_replaces_fvg_when_no_three_bar_gap():
+    """无三连 K 缺口但出现强势实体大阳线推动 CHOCH 时，走强位移轨道确认结构并使用 OB 回踩区。"""
+    bars, labeled = _chain_bars(
+        [
+            (14.4, 16.2, 13.4, 14.5),  # 40 扫低（上影线盖住 42 低点，不留 FVG）
+            (14.7, 15.2, 14.5, 14.6),  # 41 阴线（看涨 OB [14.5, 15.2]）
+            (15.1, 17.2, 15.1, 17.0),  # 42 强实体阳线（实体 1.9 >= 0.6，占比 90.5%）+ CHOCH
+            (16.8, 17.2, 15.2, 16.9),  # 43 低点触及 41 高点，不留 41-43 FVG
+            (16.8, 17.1, 16.5, 16.8),  # 44 离开 OB [14.5, 15.2]，且低点低于 42 高点不留 FVG
+            (16.5, 16.6, 14.9, 15.5),  # 45 回踩 OB [14.5, 15.2] 且收盘守住
+        ]
+    )
+    smc = analyze_smc(bars, labeled, confirm_right=2, atr=0.5)
+    pa = smc["price_action"]
+    answers = pa["answers"]
+    assert answers["imbalance_after_sweep"]["value"] == "impulse"
+    assert answers["imbalance_after_sweep"]["displacement_kind"] == "strong_impulse"
+    assert answers["structure_shift"]["value"] == "choch"
+    assert answers["structure_shift"]["event_key"] == "choch_bullish"
+    assert pa["active"]["fvg"] is None
+    assert pa["active"]["ob"] is not None
+    assert answers["retest"]["value"] == "held"
+    assert answers["retest"]["zone_kind"] == "ob"
+
+
+def test_retest_zone_priority_overlap_then_ob_then_fvg():
+    """回踩区优先级：OB∩FVG 重叠区 > 活跃 OB > 未补 FVG；OB 失效时回退未补 FVG。"""
+    from backend_core.analysis.smc_price_action import _pick_retest_zone
+
+    ob_active = {"direction": "bullish", "low": 10.0, "high": 10.6, "status": "active", "bar_index": 10}
+    fvg_overlap = {"direction": "bullish", "low": 10.3, "high": 11.0, "status": "open", "bar_index": 12}
+    z_ov = _pick_retest_zone(ob_active, fvg_overlap)
+    assert z_ov["kind"] == "ob_fvg_overlap"
+    assert z_ov["low"] == 10.3 and z_ov["high"] == 10.6
+
+    fvg_disjoint = {"direction": "bullish", "low": 11.0, "high": 11.5, "status": "open", "bar_index": 12}
+    z_ob = _pick_retest_zone(ob_active, fvg_disjoint)
+    assert z_ob["kind"] == "ob"
+
+    ob_mitigated = {"direction": "bullish", "low": 10.0, "high": 10.6, "status": "mitigated", "bar_index": 10}
+    z_fvg = _pick_retest_zone(ob_mitigated, fvg_disjoint)
+    assert z_fvg["kind"] == "fvg"
+
+
+def test_trade_plan_generated_for_valid_retest_and_handles_edge_cases():
+    """有效回踩输出 SL/TP1/TP2/R:R；回踩失败或风险超 15% 标 valid=False；看跌对称。"""
+    from backend_core.analysis.smc_price_action import _build_trade_plan
+
+    bars, labeled = _chain_bars(
+        [
+            (14.4, 14.8, 13.85, 14.5),  # 40 扫 14.00（正常刺破 ~1.1%）
+            (14.6, 15.3, 14.5, 15.1),   # 41
+            (15.4, 17.2, 15.7, 17.0),   # 42 缺口 + CHOCH
+            (16.4, 16.8, 16.2, 16.6),   # 43 离开
+            (16.5, 16.7, 16.3, 16.5),   # 44
+            (16.2, 16.3, 15.2, 15.9),   # 45 回踩守住
+        ]
+    )
+    smc = analyze_smc(bars, labeled, confirm_right=2, atr=0.5)
+    plan = smc["price_action"]["trade_plan"]
+    assert plan is not None
+    assert plan["valid"] is True
+    assert plan["direction"] == "bullish"
+    assert plan["stop_loss"] < plan["entry_ref"] < plan["tp1"] < plan["tp2"]
+    assert plan["tp2"] == 17.5
+    assert plan["tp2_source"] == "next_liquidity_buy_side"
+    assert plan["rr_tp2"] > plan["rr_tp1"] > 0
+    assert plan["rr_grade"] in ("excellent", "acceptable", "tight")
+
+    # 回踩失败 -> valid=False
+    failed = _build_trade_plan(
+        direction="bullish",
+        sweep={"wick": 13.4},
+        event={"bar_index": 42},
+        retest_zone={"low": 14.8, "high": 15.7},
+        retest_value="failed",
+        target={"price": 17.5},
+        ohlc=[],
+        close=14.0,
+        atr=0.5,
+    )
+    assert failed is not None and failed["valid"] is False
+    assert failed["invalid_reason"] == "retest_failed"
+
+    # 风险超 15% -> valid=False (risk_too_large)
+    too_wide = _build_trade_plan(
+        direction="bullish",
+        sweep={"wick": 10.0},
+        event={"bar_index": 42},
+        retest_zone={"low": 14.8, "high": 15.7},
+        retest_value="held",
+        target={"price": 17.5},
+        ohlc=[],
+        close=15.9,
+        atr=0.5,
+    )
+    assert too_wide is not None and too_wide["valid"] is False
+    assert too_wide["invalid_reason"] == "risk_too_large"
+
+    # 看跌对称
+    bear = _build_trade_plan(
+        direction="bearish",
+        sweep={"wick": 20.5},
+        event={"bar_index": 10},
+        retest_zone={"low": 19.8, "high": 20.2},
+        retest_value="held",
+        target={"price": 16.0},
+        ohlc=[{"index": 10, "high": 20.2, "low": 18.0}],
+        close=19.9,
+        atr=0.4,
+    )
+    assert bear is not None and bear["valid"] is True
+    assert bear["tp2"] < bear["tp1"] < bear["entry_ref"] < bear["stop_loss"]
+    assert bear["rr_tp2"] >= 2.5
+    assert bear["rr_grade"] == "excellent"
+
+
+def test_retest_confirmation_patterns_pin_bar_engulfing_and_shrink_hold():
+    """回踩成立后识别看涨长下影（Pin Bar）、看涨吞没、缩量止跌阳线。"""
+    from backend_core.analysis.smc_price_action import _detect_retest_confirmation
+
+    zone = {"low": 10.0, "high": 10.5}
+    # 1) 看涨 Pin Bar：离开后回踩触及 10.1，长下影收在 10.75
+    ohlc_pin = [
+        {"index": 0, "date": "2026-12-01", "open": 10.6, "high": 11.2, "low": 10.6, "close": 11.0},  # 离开
+        {"index": 1, "date": "2026-12-02", "open": 10.7, "high": 10.85, "low": 10.05, "close": 10.78},  # Pin Bar
+    ]
+    c_pin = _detect_retest_confirmation("bullish", zone, ohlc_pin, after_index=-1)
+    assert c_pin["confirmed"] is True
+    assert c_pin["pattern"] == "pin_bar_bull"
+
+    # 2) 看涨吞没：先阴线触及回踩区，次日阳线实体吞没
+    ohlc_eng = [
+        {"index": 0, "date": "2026-12-01", "open": 10.6, "high": 11.2, "low": 10.6, "close": 11.0},  # 离开
+        {"index": 1, "date": "2026-12-02", "open": 10.7, "high": 10.75, "low": 10.2, "close": 10.3},  # 阴线回踩
+        {"index": 2, "date": "2026-12-03", "open": 10.28, "high": 11.0, "low": 10.25, "close": 10.9},  # 吞没阳线
+    ]
+    c_eng = _detect_retest_confirmation("bullish", zone, ohlc_eng, after_index=-1)
+    assert c_eng["confirmed"] is True
+    assert c_eng["pattern"] == "engulfing_bull"
+
+    # 3) 缩量止跌阳线：前 5 根大振幅高量，触及回踩区当日缩量窄幅收阳
+    ohlc_shr = [
+        {"index": 0, "date": "2026-12-01", "open": 10.8, "high": 11.8, "low": 10.7, "close": 11.2, "volume": 2000.0},
+        {"index": 1, "date": "2026-12-02", "open": 11.2, "high": 12.1, "low": 11.0, "close": 11.5, "volume": 2200.0},
+        {"index": 2, "date": "2026-12-03", "open": 11.5, "high": 12.2, "low": 11.1, "close": 11.3, "volume": 2100.0},
+        {"index": 3, "date": "2026-12-04", "open": 11.3, "high": 11.9, "low": 10.8, "close": 11.0, "volume": 1900.0},
+        {"index": 4, "date": "2026-12-05", "open": 11.0, "high": 11.6, "low": 10.6, "close": 10.7, "volume": 1800.0},
+        {"index": 5, "date": "2026-12-06", "open": 10.25, "high": 10.55, "low": 10.2, "close": 10.5, "volume": 900.0},
+    ]
+    c_shr = _detect_retest_confirmation("bullish", zone, ohlc_shr, after_index=-1)
+    assert c_shr["confirmed"] is True
+    assert c_shr["pattern"] == "shrink_hold_bull"
+
+
+def test_idm_hint_detects_post_sweep_only_without_blocking_chain():
+    """轻量级 idm_hint 仅保留高价值 post_sweep_idm（忽略噪声 pre_sweep_idm），且绝不阻断事件链。"""
+    from backend_core.analysis.smc_price_action import (
+        _detect_idm_hint,
+        _extract_internal_pivots,
+    )
+
+    # 1) 仅有扫单前内部小低点（pre_sweep_idm 已收紧剔除）-> 不误报
+    ohlc_pre = [
+        {"index": 0, "date": "2026-12-01", "open": 11.0, "high": 11.2, "low": 10.8, "close": 10.9},
+        {"index": 1, "date": "2026-12-02", "open": 10.9, "high": 11.0, "low": 10.3, "close": 10.4},
+        {"index": 2, "date": "2026-12-03", "open": 10.4, "high": 10.6, "low": 10.0, "close": 10.5},
+        {"index": 3, "date": "2026-12-04", "open": 10.5, "high": 11.1, "low": 10.4, "close": 11.0},
+        {"index": 4, "date": "2026-12-05", "open": 11.0, "high": 11.3, "low": 10.8, "close": 10.9},
+        {"index": 5, "date": "2026-12-06", "open": 10.9, "high": 10.9, "low": 10.5, "close": 10.7},
+        {"index": 6, "date": "2026-12-07", "open": 10.7, "high": 11.2, "low": 10.65, "close": 11.1},
+        {"index": 7, "date": "2026-12-08", "open": 11.0, "high": 11.0, "low": 10.35, "close": 10.4},
+        {"index": 8, "date": "2026-12-09", "open": 10.4, "high": 10.6, "low": 9.85, "close": 10.2},
+        {"index": 9, "date": "2026-12-10", "open": 10.2, "high": 11.5, "low": 10.2, "close": 11.4},
+    ]
+    ext_labeled = [{"index": 2, "kind": "low", "price": 10.0, "date": "2026-12-03"}]
+    internal = _extract_internal_pivots(ohlc_pre, ext_labeled)
+    hint_pre = _detect_idm_hint(
+        direction="bullish",
+        sweep={"bar_index": 8, "pool_index": 2, "pool_price": 10.0, "wick": 9.85},
+        event={"bar_index": 9},
+        ohlc=ohlc_pre,
+        internal_pivots=internal,
+        atr=0.3,
+    )
+    assert hint_pre["detected"] is False
+    assert hint_pre["mode"] is None
+
+    # 2) post_sweep_idm：扫单后 index=5 内部反弹小高点，index=6 二次回探至扫单极值附近，index=7 CHOCH
+    ohlc_post = [
+        {"index": 0, "date": "2026-12-01", "open": 11.0, "high": 11.2, "low": 10.8, "close": 10.9},
+        {"index": 1, "date": "2026-12-02", "open": 10.8, "high": 10.9, "low": 10.0, "close": 10.5},
+        {"index": 2, "date": "2026-12-03", "open": 10.5, "high": 10.8, "low": 10.4, "close": 10.7},
+        {"index": 3, "date": "2026-12-04", "open": 10.6, "high": 10.7, "low": 9.85, "close": 10.2},
+        {"index": 4, "date": "2026-12-05", "open": 10.2, "high": 10.6, "low": 10.1, "close": 10.5},
+        {"index": 5, "date": "2026-12-06", "open": 10.5, "high": 10.95, "low": 10.4, "close": 10.8},
+        {"index": 6, "date": "2026-12-07", "open": 10.7, "high": 10.75, "low": 9.92, "close": 10.3},
+        {"index": 7, "date": "2026-12-08", "open": 10.3, "high": 11.6, "low": 10.3, "close": 11.5},
+    ]
+    internal_post = _extract_internal_pivots(ohlc_post, [{"index": 1, "kind": "low", "price": 10.0}])
+    hint_post = _detect_idm_hint(
+        direction="bullish",
+        sweep={"bar_index": 3, "pool_index": 1, "pool_price": 10.0, "wick": 9.85},
+        event={"bar_index": 7},
+        ohlc=ohlc_post,
+        internal_pivots=internal_post,
+        atr=0.3,
+    )
+    assert hint_post["detected"] is True
+    assert hint_post["mode"] == "post_sweep_idm"
+
+    # 3) 端到端验证：标准扫单链在无 IDM 时照常输出 choch + held（不阻断）
+    bars, labeled = _chain_bars(
+        [
+            (14.4, 14.8, 13.85, 14.5),
+            (14.6, 15.3, 14.5, 15.1),
+            (15.4, 17.2, 15.7, 17.0),
+            (16.4, 16.8, 16.2, 16.6),
+            (16.5, 16.7, 16.3, 16.5),
+            (16.2, 16.3, 15.2, 15.9),
+        ]
+    )
+    smc = analyze_smc(bars, labeled, confirm_right=2, atr=0.5)
+    assert "idm_hint" in smc["price_action"]
+    assert smc["price_action"]["answers"]["structure_shift"]["value"] == "choch"
+    assert smc["price_action"]["answers"]["retest"]["value"] == "held"
 
 
 def test_retest_fails_when_close_breaks_the_gap():

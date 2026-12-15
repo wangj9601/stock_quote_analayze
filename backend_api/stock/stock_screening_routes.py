@@ -5007,6 +5007,10 @@ async def get_csb_strategy(
     trace_only: bool = Query(False, description="仅读 csb_signal_trace（建议 scope=market）"),
     signal_type: Optional[str] = Query(None, description="CSB_PROBE|CSB_BREAKOUT 等"),
     entry_only: bool = Query(True, description="仅返回入场信号"),
+    strict_quality: bool = Query(
+        False,
+        description="跨年验证严选过滤：分≥80、通道宽≥2%、回踩4–5次、单行业≤3只",
+    ),
     cn_board_segment: Optional[List[str]] = Query(
         None,
         description="可选 A 股板型（可多选）: ALL/MAIN/CYB/SZ_SME/KCB/BJ；不传=不限",
@@ -5201,6 +5205,57 @@ async def get_csb_strategy(
     if scope_raw == "market" and seg_list:
         data_rows = _filter_rows_by_seg(data_rows)
 
+    asof_eff = str(result.get("search_date") or trade_date or "")[:10]
+    market_index_above_ma20: Optional[bool] = None
+    market_filter_warning: Optional[str] = None
+    try:
+        from backend_core.strategies.csb.backtest_runner import (
+            _index_above_ma20_map,
+            apply_csb_market_board_filters,
+            filter_backtest_signals,
+        )
+
+        if asof_eff:
+            idx_map = _index_above_ma20_map(db, [asof_eff])
+            if isinstance(idx_map, dict):
+                market_index_above_ma20 = idx_map.get(asof_eff)
+        if market_index_above_ma20 is False:
+            market_filter_warning = "当前基准日上证指数收盘低于 MA20（弱市环境），建议谨慎开仓或以观察为主。"
+
+        if strict_quality and data_rows:
+            cfg_eff = cm.get_config(db, cid) if cid is not None else cm.get_default_config()
+            min_sc = float(cfg_eff.get("min_score") or 80.0)
+            data_rows = [r for r in data_rows if float(r.get("score") or 0) >= min_sc]
+            data_rows = filter_backtest_signals(data_rows, cfg_eff)
+            board_cap = int((cfg_eff.get("backtest") or {}).get("max_signals_per_board") or 3)
+            data_rows = apply_csb_market_board_filters(
+                data_rows,
+                index_above_ma20=market_index_above_ma20,
+                max_signals_per_board=board_cap,
+                drop_on_weak_market=False,
+            )
+        elif data_rows:
+            data_rows = apply_csb_market_board_filters(
+                data_rows,
+                index_above_ma20=market_index_above_ma20,
+                max_signals_per_board=0,
+                drop_on_weak_market=False,
+            )
+    except Exception:
+        pass
+
+    # 补齐通道宽度(%)字段供前端直接展示
+    for r in data_rows:
+        if r.get("channel_width_pct") is None:
+            try:
+                hi = float(r.get("channel_upper"))
+                lo = float(r.get("channel_lower"))
+                cl = float(r.get("close"))
+                if hi > 0 and lo > 0 and cl > 0:
+                    r["channel_width_pct"] = round((hi - lo) / cl, 6)
+            except (TypeError, ValueError):
+                pass
+
     return JSONResponse(
         {
             "success": bool(result.get("success", True)),
@@ -5214,6 +5269,9 @@ async def get_csb_strategy(
             "message": result.get("message"),
             "need_precompute": result.get("need_precompute"),
             "trace_only": bool(trace_only and scope_raw == "market"),
+            "strict_quality": bool(strict_quality),
+            "market_index_above_ma20": market_index_above_ma20,
+            "market_filter_warning": market_filter_warning,
             **extra_meta,
         }
     )

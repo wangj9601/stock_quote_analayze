@@ -15,8 +15,12 @@ from sqlalchemy.orm import Session
 
 from .backtest_factor_report import (
     assign_score_buckets,
+    build_backtest_analysis_report,
+    build_exit_reason_breakdown,
     build_factor_buckets,
     build_hit_rate_compare,
+    build_period_breakdown,
+    build_signal_type_breakdown,
     enrich_detail_with_factors,
 )
 from .config import BUY_SIGNAL_TYPES, CSB_PROBE, CSBConfigManager
@@ -31,6 +35,38 @@ from .trace_store import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def apply_csb_market_board_filters(
+    signals: Sequence[Dict[str, Any]],
+    *,
+    index_above_ma20: Optional[bool],
+    max_signals_per_board: int = 0,
+    drop_on_weak_market: bool = True,
+) -> List[Dict[str, Any]]:
+    """公共大盘滤波 + 单行业拥挤度上限（回测与实时选股共用）。
+
+    - drop_on_weak_market=True（回测）：大盘跌破 MA20 时直接清空当日信号。
+    - drop_on_weak_market=False（实时/预计算展示）：保留列表但打标 market_filter_blocked=True。
+    """
+    rows = [dict(s) for s in (signals or [])]
+    if not rows:
+        return []
+    if index_above_ma20 is False:
+        if drop_on_weak_market:
+            return []
+        for s in rows:
+            s["market_filter_blocked"] = True
+            s["market_filter_note"] = "沪深300收盘低于MA20，弱市提示谨慎"
+    elif index_above_ma20 is True:
+        for s in rows:
+            s.setdefault("market_filter_blocked", False)
+    board_cap = int(max_signals_per_board or 0)
+    if board_cap > 0 and rows:
+        from backend_core.strategies.execution import cap_signals_by_board
+
+        rows = cap_signals_by_board(rows, board_cap)
+    return rows
 
 
 def _signal_ref_price(sig: Dict[str, Any], *, upper: float, lower: float) -> Optional[float]:
@@ -511,23 +547,38 @@ def _index_above_ma20_map(db: Session, dates: Sequence[str]) -> Optional[Dict[st
     if not dates:
         return {}
     try:
+        from datetime import date as _date, timedelta as _timedelta
         from sqlalchemy import text
 
-        end = str(dates[-1])[:10]
+        sorted_dates = sorted(str(x)[:10] for x in dates if str(x or "").strip())
+        if not sorted_dates:
+            return {}
+        start_s = sorted_dates[0]
+        end = sorted_dates[-1]
+        try:
+            start_buf = (_date.fromisoformat(start_s) - _timedelta(days=60)).isoformat()
+        except ValueError:
+            start_buf = start_s
         rows = db.execute(
             text(
                 """
-                SELECT CAST(date AS TEXT) AS d, close
+                SELECT CAST(trade_date AS TEXT) AS d, close
                 FROM index_historical_quotes
-                WHERE ts_code = '000001.SH' AND CAST(date AS TEXT) <= :end
-                ORDER BY CAST(date AS TEXT) DESC
-                LIMIT 400
+                WHERE ts_code = '000001.SH'
+                  AND CAST(trade_date AS TEXT) >= :start_buf
+                  AND CAST(trade_date AS TEXT) <= :end
+                  AND close IS NOT NULL
+                ORDER BY CAST(trade_date AS TEXT) DESC
                 """
             ),
-            {"end": end},
+            {"start_buf": start_buf, "end": end},
         ).fetchall()
     except Exception:
         logger.debug("CSB 指数均线过滤不可用", exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            pass
         return None
     closes = []
     for row in reversed(rows or []):
@@ -750,14 +801,17 @@ def run_csb_backtest(
         loaded_before_filter += len(signals)
 
         signals = filter_backtest_signals(signals, cfg)
-        if index_ok is not None and index_ok.get(d) is False:
-            signals = []
         board_cap = int((cfg.get("backtest") or {}).get("max_signals_per_board") or 0)
-        if board_cap > 0 and signals:
-            from backend_core.strategies.execution import cap_signals_by_board
-
-            signals = cap_signals_by_board(signals, board_cap)
+        signals = apply_csb_market_board_filters(
+            signals,
+            index_above_ma20=(None if index_ok is None else index_ok.get(d)),
+            max_signals_per_board=board_cap,
+            drop_on_weak_market=True,
+        )
         kept_after_filter += len(signals)
+
+        extend_hz = int((cfg.get("defense") or {}).get("extend_horizon_days") or 0)
+        fetch_hz = max(hz, extend_hz) if mode == "structure_exit" and extend_hz > hz else hz
 
         for sig in signals:
             code = str(sig.get("code") or "")
@@ -768,15 +822,16 @@ def run_csb_backtest(
                 if cd and (d <= cd if mode == "hit_rate" else d < cd):
                     continue
 
-            future = _future_bars(db, code, d, hz)
+            future = _future_bars(db, code, d, fetch_hz)
             if not future or not future[0].get("open") or float(future[0]["open"]) <= 0:
                 continue
-            entry_date = future[0]["date"]
-            entry_price = float(future[0]["open"])
+            eval_future = future[:hz]
+            entry_date = eval_future[0]["date"]
+            entry_price = float(eval_future[0]["open"])
             from backend_core.strategies.execution import unfillable_limit_up
 
             sig_close = sig.get("close")
-            if unfillable_limit_up(code, sig_close, future[0]):
+            if unfillable_limit_up(code, sig_close, eval_future[0]):
                 continue
             row_target_lo = float(target_lo)
             if "PROBE" in str(sig.get("signal_type") or "").upper():
@@ -791,7 +846,7 @@ def run_csb_backtest(
 
             max_high = entry_price
             hit_date = None
-            for bar in future:
+            for bar in eval_future:
                 hi = float(bar.get("high") or bar.get("close") or entry_price)
                 max_high = max(max_high, hi)
                 if hit_date is None and hi >= target_lo_px:
@@ -803,7 +858,7 @@ def run_csb_backtest(
             )
 
             if mode == "hit_rate":
-                last = future[-1]
+                last = eval_future[-1]
                 exit_price = float(last.get("close") or entry_price)
                 exit_date = last.get("date") or entry_date
                 pnl_pct = (exit_price - entry_price) / entry_price * 100.0
@@ -823,12 +878,12 @@ def run_csb_backtest(
                     "exit_price": round(exit_price, 4),
                     "exit_reason": "horizon_end",
                     "pnl_pct": round(pnl_pct, 2),
-                    "bars_held": len(future),
-                    "horizon_days": len(future),
+                    "bars_held": len(eval_future),
+                    "horizon_days": len(eval_future),
                 }
-                enrich_detail_with_factors(row_out, sig, future, entry_price)
+                enrich_detail_with_factors(row_out, sig, eval_future, entry_price)
                 details.append(row_out)
-                cooldown[code] = str(future[-1].get("date") or entry_date)
+                cooldown[code] = str(eval_future[-1].get("date") or entry_date)
                 continue
 
             entry_low = sig.get("entry_low")
@@ -856,12 +911,13 @@ def run_csb_backtest(
                     channel_lower=channel_lower,
                     smc_stop_price=smc_stop,
                     min_hold_bars=1,
+                    base_horizon_days=hz,
                 )
             else:
                 exit_info = evaluate_risk_exit_rules(
                     entry_price=entry_price,
                     entry_low=entry_low,
-                    bars_after_entry=future,
+                    bars_after_entry=eval_future,
                     config=cfg,
                     signal_date=d,
                 )
@@ -945,11 +1001,26 @@ def run_csb_backtest(
         min_score=cfg.get("min_score"),
     )
 
+    periods = build_period_breakdown(details)
+    exit_breakdown = build_exit_reason_breakdown(details)
+    sig_type_breakdown = build_signal_type_breakdown(details)
+    monthly_returns = [
+        {"month": m_row["month"], "return_pct": m_row["avg_pnl_pct"], "total": m_row["total"]}
+        for m_row in periods["by_month"]
+    ]
+    holding_hist: Dict[str, int] = {}
+    for r in details:
+        bh = str(int(r.get("bars_held") or 0))
+        holding_hist[bh] = holding_hist.get(bh, 0) + 1
+
     summary_base = {
         "total_signals": total,
         "total_samples": total,
         "hit_count": hits,
         "hit_rate": round(hits / total, 4) if total else 0.0,
+        "win_count": wins,
+        "win_rate": round(wins / total, 4) if total else 0.0,
+        "avg_pnl_pct": round(avg_pnl, 2),
         "target_pct": target_lo,
         "target_pct_max": target_hi,
         "horizon_days": hz,
@@ -961,6 +1032,12 @@ def run_csb_backtest(
         "min_score": cfg.get("min_score"),
         "by_score_bucket": assign_score_buckets(details),
         "by_factor_bucket": build_factor_buckets(details),
+        "by_quarter": periods["by_quarter"],
+        "by_month": periods["by_month"],
+        "monthly_returns": monthly_returns,
+        "holding_days_histogram": holding_hist,
+        "by_exit_reason": exit_breakdown,
+        "by_signal_type": sig_type_breakdown,
         "risk_params": trade_meta["risk_params"],
         "trade_logic": trade_meta["trade_logic"],
         "precompute": precompute_meta or None,
@@ -975,6 +1052,8 @@ def run_csb_backtest(
         },
         "zero_signal_hint": zero_hint,
     }
+    summary_base["analysis_report"] = build_backtest_analysis_report(summary_base, details)
+    summary_base["bad_rate"] = summary_base["analysis_report"]["metrics_snapshot"]["bad_rate"]
 
     if mode == "hit_rate":
         summary = {**summary_base, "avg_bars_held": round(avg_bars, 2)}

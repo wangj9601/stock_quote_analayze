@@ -98,6 +98,9 @@ async def list_smc_events(
     include_bos_continuation: bool = Query(
         False, description="交易级是否纳入 BOS+同向OB（等级 C，默认关）"
     ),
+    only_grade_s: bool = Query(
+        False, description="仅交易级 S 级（扫单反转共振：前置同向 Sweep + CHOCH + OB）"
+    ),
     market_type: str = Query("CN"),
     period: str = Query("daily"),
     sort_by: str = Query("trade_date", description="trade_date|excess_pct|excess_pct_raw|code|active_ob_count|open_fvg_count"),
@@ -122,6 +125,7 @@ async def list_smc_events(
         trade_grade=trade_grade,
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
+        only_grade_s=only_grade_s,
         market_type=market_type,
         period=period,
         sort_by=sort_by,
@@ -183,6 +187,7 @@ async def export_smc_events_csv(
     trade_grade: bool = Query(False, description="仅导出交易级事件"),
     min_abs_excess_pct: Optional[float] = Query(None),
     include_bos_continuation: bool = Query(False),
+    only_grade_s: bool = Query(False, description="仅导出交易级 S 级（扫单反转共振）"),
     market_type: str = Query("CN"),
     period: str = Query("daily"),
     db: Session = Depends(get_db),
@@ -203,6 +208,7 @@ async def export_smc_events_csv(
         trade_grade=trade_grade,
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
+        only_grade_s=only_grade_s,
         market_type=market_type,
         period=period,
         limit=10000,
@@ -239,6 +245,9 @@ async def export_smc_events_csv(
         headers.extend(
             [
                 "交易等级",
+                "扫单共振",
+                "前置扫单日",
+                "前置扫单价",
                 "交易方向",
                 "价区类型",
                 "价区下沿",
@@ -286,6 +295,9 @@ async def export_smc_events_csv(
             row_out.extend(
                 [
                     r.get("trade_grade") or "",
+                    "是" if r.get("sweep_resonance") else "否",
+                    r.get("prior_sweep_date") or "",
+                    r.get("prior_sweep_pool_price") if r.get("prior_sweep_pool_price") is not None else "",
                     r.get("trade_side_label") or r.get("trade_side") or "",
                     r.get("trade_zone_kind") or "",
                     r.get("trade_zone_low") if r.get("trade_zone_low") is not None else "",

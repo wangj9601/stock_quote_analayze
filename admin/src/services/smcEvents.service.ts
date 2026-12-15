@@ -43,6 +43,11 @@ export interface SmcEventItem {
   trade_zone_low?: number | null
   trade_zone_high?: number | null
   trade_zone_label?: string | null
+  sweep_resonance?: boolean
+  prior_sweep_date?: string | null
+  prior_sweep_pool_kind?: string | null
+  prior_sweep_pool_price?: number | null
+  prior_sweep_penetration_pct?: number | null
   trade_hint?: string | null
   detail?: {
     last_event?: Record<string, any>
@@ -54,6 +59,24 @@ export interface SmcEventItem {
     structure_bias_note?: string
     price_action?: {
       answers?: Record<string, { asked?: string; value?: string; text?: string }>
+      trade_plan?: {
+        valid?: boolean
+        invalid_reason?: string | null
+        direction?: string
+        entry_ref?: number | null
+        entry_source?: string | null
+        stop_loss?: number | null
+        risk_pct?: number | null
+        tp1?: number | null
+        tp1_source?: string | null
+        tp2?: number | null
+        tp2_source?: string | null
+        rr_tp1?: number | null
+        rr_tp2?: number | null
+        rr_grade?: string | null
+        rr_grade_label?: string | null
+        note?: string | null
+      } | null
     }
   }
 }
@@ -100,6 +123,8 @@ export interface SmcEventQueryParams {
   min_abs_excess_pct?: number
   /** 交易级是否纳入 BOS+同向OB（等级 C，默认关） */
   include_bos_continuation?: boolean
+  /** 仅交易级 S 级（扫单反转共振） */
+  only_grade_s?: boolean
   market_type?: string
   period?: string
   sort_by?: string

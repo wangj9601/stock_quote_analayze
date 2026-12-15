@@ -37,6 +37,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_market_news,
     exec_rpe_cn,
     exec_csb_cn,
+    exec_csb_backtest_cn,
     exec_cupb_cn,
     exec_sepa_cn,
     exec_smc_events_cn,
@@ -223,6 +224,76 @@ _CSB_SIGNAL_SCHEMA: Dict[str, Any] = {
 }
 
 
+_CSB_BACKTEST_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "period_mode": {
+            "type": "string",
+            "title": "回测周期模式",
+            "enum": ["year", "range"],
+            "default": "year",
+            "description": "year=按年回测（填 year 或 recent_years）；range=按时间段回测（填 start_date/end_date）",
+        },
+        "year": {
+            "type": "integer",
+            "title": "自然年(按年可选)",
+            "description": "例如 2025 表示回测 2025-01-01 ~ 2025-12-31；留空则按 recent_years 或 start_date/end_date",
+        },
+        "recent_years": {
+            "type": "integer",
+            "title": "近N年(可选)",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 10,
+            "description": "未指定 start_date 与 year 时，默认回测近 1 年",
+        },
+        "start_date": {
+            "type": "string",
+            "title": "开始日期(时间段可选)",
+            "format": "date",
+            "description": "按时间段回测起始日（YYYY-MM-DD）",
+        },
+        "end_date": {
+            "type": "string",
+            "title": "结束日期(时间段可选)",
+            "format": "date",
+            "description": "按时间段回测结束日（留空默认截至今日）",
+        },
+        "exit_mode": {
+            "type": "string",
+            "title": "出场模式",
+            "enum": ["structure_exit", "hit_rate", "risk_exit"],
+            "default": "structure_exit",
+        },
+        "preset_id": {
+            "type": "string",
+            "title": "回测预设ID(可选)",
+            "description": "可选：structure_v7 / optimized_probe / breakout_lps_only 等",
+        },
+        "min_score": {
+            "type": "number",
+            "title": "最低分门槛(可选)",
+            "description": "留空使用默认版本或预设门槛",
+        },
+        "horizon_days": {
+            "type": "integer",
+            "title": "基础观察日数(可选)",
+            "default": 10,
+        },
+        "use_trace": {
+            "type": "boolean",
+            "title": "优先读预计算缓存",
+            "default": True,
+        },
+        "task_name": {
+            "type": "string",
+            "title": "报告名称(可选)",
+            "description": "留空自动命名为 CSB工作流回测_<周期>",
+        },
+    },
+}
+
+
 def _n(
     key: str,
     name: str,
@@ -360,6 +431,23 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "全市场 CSB 买入层+观察层双写；支持单日 trade_date 或 start_date/end_date 区间补算；"
             "填日期时自动绕过休市跳过"
+        ),
+    ),
+    _n(
+        "csb_backtest_cn",
+        "CSB策略回测(A股)",
+        "strategy",
+        exec_csb_backtest_cn,
+        param_schema=_CSB_BACKTEST_SCHEMA,
+        default_params={
+            "period_mode": "year",
+            "recent_years": 1,
+            "exit_mode": "structure_exit",
+            "use_trace": True,
+        },
+        description=(
+            "按时间段（start_date/end_date）或按年（year/recent_years）执行 CSB 策略回测，"
+            "生成含总结、季月稳定性与优化建议的报告并入库，可在管理端「CSB 管理 → 报告与分析」查询"
         ),
     ),
     _n(

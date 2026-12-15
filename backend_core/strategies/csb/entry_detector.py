@@ -210,9 +210,12 @@ def confirm_lps(
     to_today = _f(today.get("turnover_rate"))
     to_bo = _f(breakout_bar.get("turnover_rate"))
     shrink_ok = False
+    lps_vol_ratio: Optional[float] = None
     if vol_today is not None and vol_bo and vol_bo > 0:
+        lps_vol_ratio = vol_today / vol_bo
         shrink_ok = vol_today <= vol_bo * vol_max
     elif to_today is not None and to_bo and to_bo > 0:
+        lps_vol_ratio = to_today / to_bo
         shrink_ok = to_today <= to_bo * vol_max
 
     pullback_upper = low <= upper * (1.0 + tol)
@@ -226,6 +229,7 @@ def confirm_lps(
         "entry_signal": entry,
         "reason": "ok" if entry else "lps_rules_not_met",
         "shrink_ok": shrink_ok,
+        "lps_vol_ratio": round(lps_vol_ratio, 4) if lps_vol_ratio is not None else None,
         "pullback_ok": pullback_ok,
         "hold_ok": hold_ok,
         "turn_ok": turn_ok,

@@ -199,6 +199,15 @@
               <span>{{ row.text }}</span>
             </li>
           </ol>
+          <p v-if="board.trade_plan?.valid" class="liq-sum">
+            交易计划参考：入场 {{ fmt(board.trade_plan.entry_ref) }}
+            · 止损 SL {{ fmt(board.trade_plan.stop_loss) }}（风险 {{ board.trade_plan.risk_pct }}%）
+            · TP1 {{ fmt(board.trade_plan.tp1) }}（{{ board.trade_plan.rr_tp1 }}R）
+            · TP2 {{ fmt(board.trade_plan.tp2) }}（{{ board.trade_plan.rr_tp2 }}R · {{ board.trade_plan.rr_grade_label || '' }}）
+          </p>
+          <p v-else-if="board.trade_plan?.note" class="liq-sum">
+            交易计划参考：{{ board.trade_plan.note }}
+          </p>
           <el-table :data="board.pools" size="small" border>
             <el-table-column prop="side_label" label="一侧" width="80" />
             <el-table-column prop="kind_label" label="类型" width="110" />

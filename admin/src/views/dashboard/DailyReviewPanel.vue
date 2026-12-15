@@ -610,14 +610,14 @@ const smcTradeGradeBear = ref(0)
 const smcIncludeBos = ref(false)
 const smcTradeGradeSummary = computed(() => {
   if (smcTradeGradeLoading.value) return '加载交易级 SMC…'
-  if (!smcTradeGradeTotal.value) return '当日无交易级事件（默认 A/B）。'
+  if (!smcTradeGradeTotal.value) return '当日无交易级事件（默认 S/A/B）。'
   return `共 ${smcTradeGradeTotal.value} 条 · 多 ${smcTradeGradeBull.value} / 空 ${smcTradeGradeBear.value}${
-    smcIncludeBos.value ? '（含 BOS C）' : '（仅 CHOCH A/B）'
+    smcIncludeBos.value ? '（含 BOS C）' : '（仅 CHOCH S/A/B）'
   }`
 })
 function smcGradeTag(grade: any): 'danger' | 'warning' | 'info' | 'success' {
   const g = String(grade || '').toUpperCase()
-  if (g === 'A') return 'danger'
+  if (g === 'S' || g === 'A') return 'danger'
   if (g === 'B') return 'warning'
   if (g === 'C') return 'info'
   return 'success'

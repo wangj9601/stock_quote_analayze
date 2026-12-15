@@ -83,6 +83,73 @@ def _listen_host(env: dict) -> str:
     return host or "0.0.0.0"
 
 
+def _windows_excluded_tcp_ranges() -> list[tuple[int, int]]:
+    """读取 Windows TCP excludedportrange（Hyper-V/WinNAT 常占用一段，导致 WinError 10013）。"""
+    if sys.platform != "win32":
+        return []
+    try:
+        out = subprocess.check_output(
+            ["netsh", "interface", "ipv4", "show", "excludedportrange", "protocol=tcp"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        return []
+    ranges: list[tuple[int, int]] = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            ranges.append((int(parts[0]), int(parts[1])))
+    return ranges
+
+
+def _port_in_excluded_ranges(port: int, ranges: list[tuple[int, int]]) -> tuple[int, int] | None:
+    for start, end in ranges:
+        if start <= port <= end:
+            return start, end
+    return None
+
+
+def _can_bind_port(host: str, port: int) -> tuple[bool, str | None]:
+    import socket
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host if host != "0.0.0.0" else "0.0.0.0", port))
+        return True, None
+    except OSError as exc:
+        return False, str(exc)
+    finally:
+        sock.close()
+
+
+def _preflight_listen(host: str, port: int) -> bool:
+    """启动前探测端口；Windows 排除端口给出可操作提示。"""
+    ok, err = _can_bind_port(host, port)
+    if ok:
+        return True
+
+    print(f"[ERROR] 无法绑定 {host}:{port} — {err}")
+    if sys.platform == "win32":
+        hit = _port_in_excluded_ranges(port, _windows_excluded_tcp_ranges())
+        if hit:
+            start, end = hit
+            print(
+                f"[HINT] 端口 {port} 落在 Windows 保留区间 {start}-{end} "
+                f"（常见于 Hyper-V / WinNAT），会触发 WinError 10013。"
+            )
+            print("[HINT] 方案 A（推荐，保留 5000）: 以管理员打开 PowerShell 后执行:")
+            print(f"         powershell -ExecutionPolicy Bypass -File \"{os.path.join(root_dir, 'scripts', 'reclaim_backend_port.ps1')}\" -Port {port}")
+            print("[HINT] 方案 B: 在 .env 将 BACKEND_PORT 改为未保留端口（如 5050/5200），并同步前端/admin 代理。")
+            return False
+        if "10013" in (err or ""):
+            print("[HINT] WinError 10013：权限或系统保留端口。可换 BACKEND_PORT，或以管理员排查防火墙/Hyper-V。")
+    return False
+
+
 # Ensure PYTHONPATH includes root and backend_api
 env = os.environ.copy()
 _load_dotenv_into_env(env, os.path.join(root_dir, ".env"))
@@ -107,6 +174,9 @@ if __name__ == "__main__":
     listen_host = _listen_host(env)
     print(f"[ENV] 运行环境: {'production(多worker)' if is_prod else 'development(--reload)'}")
     print(f"[ENV] 监听: {listen_host}:{port}")
+
+    if not _preflight_listen(listen_host, int(port)):
+        raise SystemExit(1)
 
     if _should_auto_db_migrate(env):
         print("[DB] 启动前自动执行 Alembic（init_db.py --yes）...")

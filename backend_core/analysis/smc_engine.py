@@ -113,8 +113,8 @@ def _round_px(v: Any) -> Optional[float]:
 
 
 def parse_ohlc_bars(bars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """解析为带 index 的 OHLC 列表；无 open 时用前收近似。"""
-    raw: List[Tuple[date, Optional[float], float, float, float]] = []
+    """解析为带 index 的 OHLC 列表；无 open 时用前收近似，可选保留 volume。"""
+    raw: List[Tuple[date, Optional[float], float, float, float, Optional[float]]] = []
     for b in bars or []:
         if not isinstance(b, dict):
             continue
@@ -123,26 +123,28 @@ def parse_ohlc_bars(bars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         lo = _f(b.get("low"))
         c = _f(b.get("close"))
         o = _f(b.get("open"))
+        v = _f(b.get("volume"))
         if d is None or h is None or lo is None or c is None:
             continue
         if h < lo:
             h, lo = lo, h
-        raw.append((d, o, h, lo, c))
+        raw.append((d, o, h, lo, c, v))
     raw.sort(key=lambda x: x[0])
     out: List[Dict[str, Any]] = []
     prev_c: Optional[float] = None
-    for i, (d, o, h, lo, c) in enumerate(raw):
+    for i, (d, o, h, lo, c, v) in enumerate(raw):
         open_px = o if o is not None else (prev_c if prev_c is not None else c)
-        out.append(
-            {
-                "index": i,
-                "date": d.isoformat(),
-                "open": float(open_px),
-                "high": float(h),
-                "low": float(lo),
-                "close": float(c),
-            }
-        )
+        item: Dict[str, Any] = {
+            "index": i,
+            "date": d.isoformat(),
+            "open": float(open_px),
+            "high": float(h),
+            "low": float(lo),
+            "close": float(c),
+        }
+        if v is not None:
+            item["volume"] = float(v)
+        out.append(item)
         prev_c = float(c)
     return out
 

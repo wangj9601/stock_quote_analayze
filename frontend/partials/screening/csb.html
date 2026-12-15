@@ -38,6 +38,9 @@
                 <div class="param-group param-group-check">
                     <label><input type="checkbox" id="csbEntryOnly" checked> 仅入场信号</label>
                 </div>
+                <div class="param-group param-group-check">
+                    <label title="按 2 年跨年回测验证基线过滤：得分≥80、通道宽≥2%、回踩4–5次、单行业≤3只；取消勾选可查看全部宽池信号"><input type="checkbox" id="csbStrictQuality" checked> 严选过滤</label>
+                </div>
                 <div class="param-group param-group-check" id="csbTraceOnlyWrap">
                     <label title="全市场：仅读 csb_signal_trace 预计算；无覆盖时不自动全市场现算（避免网关超时）。请先管理端预计算，或改用自选/板块/个股。"><input type="checkbox" id="csbTraceOnly" checked> 优先读预计算</label>
                 </div>
@@ -78,6 +81,7 @@
             </div>
             <div id="csbLoading" class="loading-indicator" style="display:none;"><div class="spinner"></div><span class="loading-text">筛选中...</span></div>
             <div id="csbError" class="error-message" style="display:none;"></div>
+            <div id="csbMarketWarn" class="error-message" style="display:none;background:#fdf6ec;border-color:#e6a23c;color:#b88230;"></div>
             <div class="results-container csb-results-container">
                 <div class="results-header"><span id="csbResultsCount">共 0 只</span></div>
                 <div class="results-table-wrapper">
@@ -86,11 +90,12 @@
                             <tr>
                                 <th>代码</th><th>名称</th><th>信号类型</th><th>得分</th><th>收盘</th>
                                 <th class="gms-col-price">通道下轨</th><th class="gms-col-price">通道上轨</th>
-                                <th>粘合天数</th><th title="近 60 日内独立回踩下轨的次数">回踩次数</th><th class="gms-col-actions">操作</th>
+                                <th title="(上轨 - 下轨) / 收盘价；严选要求 ≥ 2%">通道宽度</th>
+                                <th>粘合天数</th><th title="近 60 日内独立回踩下轨的次数；严选要求 4–5 次">回踩次数</th><th class="gms-col-actions">操作</th>
                             </tr>
                         </thead>
                         <tbody id="csbResultsBody">
-                            <tr><td colspan="10" class="empty-state">点击「刷新筛选」开始</td></tr>
+                            <tr><td colspan="11" class="empty-state">点击「刷新筛选」开始</td></tr>
                         </tbody>
                     </table>
                 </div>

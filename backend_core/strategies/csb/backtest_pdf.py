@@ -66,8 +66,25 @@ def build_csb_backtest_html(task: Dict[str, Any]) -> str:
             f"background:#fdf6ec;color:#b88230;'>"
             f"<b>零信号提示：</b>{_esc(hint.get('message'))}</div>"
         )
+    analysis = summary.get("analysis_report") if isinstance(summary.get("analysis_report"), dict) else None
+    analysis_html = ""
+    if analysis:
+        hl_html = "".join(f"<li>{_esc(x)}</li>" for x in (analysis.get("highlights") or []))
+        is_html = "".join(f"<li>{_esc(x)}</li>" for x in (analysis.get("issues") or []))
+        sug_html = "".join(
+            f"<li><b>[{_esc(s.get('priority'))}] {_esc(s.get('title'))}</b>：{_esc(s.get('reason'))} 建议：{_esc(s.get('action'))}</li>"
+            for s in (analysis.get("suggestions") or [])
+            if isinstance(s, dict)
+        )
+        analysis_html = (
+            f"<h2>回测总结与优化建议（评级：{_esc(analysis.get('overall_grade'))}）</h2>"
+            f"<p>{_esc(analysis.get('conclusion'))}</p>"
+            + (f"<h3>亮点</h3><ul>{hl_html}</ul>" if hl_html else "")
+            + (f"<h3>问题诊断</h3><ul>{is_html}</ul>" if is_html else "")
+            + (f"<h3>优化建议</h3><ul>{sug_html}</ul>" if sug_html else "")
+        )
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"/><title>CSB回测报告</title></head>
-<body><h1>CSB 回测报告</h1>{hint_html}<table>{body_rows}</table>
+<body><h1>CSB 回测报告</h1>{hint_html}<table>{body_rows}</table>{analysis_html}
 <h2>交易逻辑</h2><p>{_esc(logic.get('summary'))}</p><ul>{rules_html}</ul></body></html>"""
 
 

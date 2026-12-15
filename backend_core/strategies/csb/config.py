@@ -34,9 +34,12 @@ def get_default_csb_config() -> Dict[str, Any]:
     return {
         "channel": {
             "ma_squeeze_pct": 0.04,
+            "min_squeeze_pct": None,
+            "min_channel_width_pct": None,
             "squeeze_days": 15,
             "touch_tol_pct": 0.015,
             "min_touches": 2,
+            "max_touches": 0,
             "touch_leave_pct": 0.03,
             "touch_lookback": 60,
         },
@@ -80,6 +83,8 @@ def get_default_csb_config() -> Dict[str, Any]:
             "probe_stop_confirm_days": 3,
             "trail_arm_gain": 0.055,
             "max_loss_pct": 0.06,
+            "extend_horizon_days": 20,
+            "extend_min_gain": 0.03,
             "swing_window": 2,
             # 利润保护：前高浮盈达阈值后抬升跟踪地板、改用快线，并可按相对前高回撤离场
             "profit_lock_gain": 0.10,
@@ -103,14 +108,14 @@ def get_default_csb_config() -> Dict[str, Any]:
             "target_pct": 0.10,
             "commission_bps": 5,
             "slippage_bps": 5,
-            # 0/空=不启用；优化预设会覆盖
-            "min_touch_count": 0,
-            "max_touch_count": 0,
-            "min_channel_width_pct": None,
+            # 经 2–3 年跨周期回测验证的默认硬门：通道宽≥2%、回踩4–5次、单行业≤3
+            "min_touch_count": 4,
+            "max_touch_count": 5,
+            "min_channel_width_pct": 0.02,
             "min_entry_pos_in_channel": None,
             "probe_min_score": None,
             "max_signals_per_day": 0,
-            "max_signals_per_board": 8,
+            "max_signals_per_board": 3,
             "probe_target_pct": 0.06,
             "require_index_above_ma20": True,
             "allowed_signal_types": None,
@@ -339,13 +344,18 @@ class CSBConfigManager:
         except (TypeError, ValueError):
             cfg["min_score"] = 80.0
         bt = cfg.setdefault("backtest", {})
-        bt.setdefault("min_touch_count", 0)
-        bt.setdefault("max_touch_count", 0)
-        bt.setdefault("min_channel_width_pct", None)
+        # 将旧工厂默认值（0/None/8）升级到跨年验证基线；自定义非零值保留
+        if bt.get("min_touch_count") in (None, 0):
+            bt["min_touch_count"] = 4
+        if bt.get("max_touch_count") in (None, 0):
+            bt["max_touch_count"] = 5
+        if bt.get("min_channel_width_pct") in (None, ""):
+            bt["min_channel_width_pct"] = 0.02
         bt.setdefault("min_entry_pos_in_channel", None)
         bt.setdefault("probe_min_score", None)
         bt.setdefault("max_signals_per_day", 0)
-        bt.setdefault("max_signals_per_board", 8)
+        if bt.get("max_signals_per_board") in (None, 8):
+            bt["max_signals_per_board"] = 3
         bt.setdefault("probe_target_pct", 0.06)
         bt.setdefault("require_index_above_ma20", True)
         bt.setdefault("allowed_signal_types", None)

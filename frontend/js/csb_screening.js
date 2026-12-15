@@ -237,7 +237,7 @@
     document.getElementById('csbResultsCount').textContent = `共 ${list.length} 只`;
     if (!list.length) {
       const emptyText = opts.emptyHint || '无符合条件的结果';
-      body.innerHTML = `<tr><td colspan="10" class="empty-state">${esc(emptyText)}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="11" class="empty-state">${esc(emptyText)}</td></tr>`;
       return;
     }
     body.innerHTML = list
@@ -266,12 +266,13 @@
           <td class="csb-num">${fmt(r.close)}</td>
           <td class="csb-num">${fmt(r.channel_lower)}</td>
           <td class="csb-num">${fmt(r.channel_upper)}</td>
+          <td class="csb-num">${r.channel_width_pct != null ? `${(Number(r.channel_width_pct) * 100).toFixed(2)}%` : '-'}</td>
           <td class="csb-num">${r.squeeze_days != null ? String(r.squeeze_days) : '-'}</td>
           <td class="csb-num">${r.touch_count != null ? String(r.touch_count) : '-'}</td>
           <td class="gms-col-actions"><div class="action-links csb-action-links">${ops.join('')}</div></td>
         </tr>
         <tr class="gms-score-detail-row csb-score-detail-row" data-detail-for="${index}" hidden>
-          <td colspan="10" class="gms-score-detail-cell csb-score-detail-cell">${detailHtml}</td>
+          <td colspan="11" class="gms-score-detail-cell csb-score-detail-cell">${detailHtml}</td>
         </tr>`;
       })
       .join('');
@@ -469,6 +470,7 @@
       const scope = document.getElementById('csbScope').value || 'market';
       const date = document.getElementById('csbDate').value || '';
       const entryOnly = document.getElementById('csbEntryOnly').checked;
+      const strictQuality = Boolean(document.getElementById('csbStrictQuality')?.checked);
       const traceOnly = document.getElementById('csbTraceOnly')?.checked;
       const signalType = (document.getElementById('csbSignalType')?.value || '').trim();
       const configRaw = (document.getElementById('csbConfigId')?.value || '').trim();
@@ -490,6 +492,7 @@
       const q = new URLSearchParams({
         scope,
         entry_only: String(entryOnly),
+        strict_quality: String(strictQuality),
         max_results: scope === 'single' ? '10' : '10000',
       });
       if (date) q.set('date', date);
@@ -551,6 +554,17 @@
       }
       if (data.concept_board_codes && data.concept_board_codes.length) {
         metaParts.push(`概念 ${data.concept_board_codes.join(',')}`);
+      }
+      if (data.strict_quality) metaParts.push('严选过滤(分≥80/宽≥2%/回踩4-5/行业≤3)');
+      const warnEl = document.getElementById('csbMarketWarn');
+      if (warnEl) {
+        if (data.market_filter_warning) {
+          warnEl.textContent = data.market_filter_warning;
+          warnEl.style.display = 'block';
+        } else {
+          warnEl.textContent = '';
+          warnEl.style.display = 'none';
+        }
       }
       // 现算成功后用 info 提示；仍需预计算才用错误条；非交易日用错误条固定文案
       if (isNonTrading) {

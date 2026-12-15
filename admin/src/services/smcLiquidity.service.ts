@@ -57,6 +57,25 @@ export interface LiquidityAnswer {
   text: string
 }
 
+export interface LiquidityTradePlan {
+  valid: boolean
+  invalid_reason?: string | null
+  direction: string
+  entry_ref: number | null
+  entry_source?: string | null
+  stop_loss: number | null
+  risk_pct: number | null
+  tp1: number | null
+  tp1_source?: string | null
+  tp2: number | null
+  tp2_source?: string | null
+  rr_tp1: number | null
+  rr_tp2: number | null
+  rr_grade: string | null
+  rr_grade_label: string | null
+  note?: string | null
+}
+
 export interface LiquidityRecomputePayload {
   trade_date?: string
   start_date?: string
@@ -132,6 +151,7 @@ export const smcLiquidityService = {
         pools: LiquidityPoolItem[]
         sweeps?: LiquiditySweepRow[]
         answers: Record<string, LiquidityAnswer>
+        trade_plan?: LiquidityTradePlan | null
         page?: number
         page_size?: number
         total?: number

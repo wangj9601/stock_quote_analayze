@@ -32,7 +32,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "daily_loss_alert_pct": 0.03,
     "shares_per_lot": 100,
     # 候选二次筛选（少而准）
-    "filter_smc_grades": ["A"],
+    "filter_smc_grades": ["S", "A"],
     "filter_smc_sides": ["long"],
     "filter_smc_max": 12,
     "filter_min_abs_excess_pct": None,
@@ -439,7 +439,10 @@ def collect_candidates(
     if settings:
         cfg.update({k: v for k, v in settings.items() if v is not None})
 
-    grades = {str(g).upper() for g in (cfg.get("filter_smc_grades") or ["A"])}
+    grades = {str(g).upper() for g in (cfg.get("filter_smc_grades") or ["S", "A"])}
+    # S 级为 A 级的扫单反转共振增强版，旧配置只勾 A 时自动兼容放行 S
+    if "A" in grades:
+        grades.add("S")
     sides = {str(s).lower() for s in (cfg.get("filter_smc_sides") or ["long"])}
     smc_max = int(cfg.get("filter_smc_max") or 12)
     min_ex = cfg.get("filter_min_abs_excess_pct")
@@ -597,14 +600,16 @@ def collect_candidates(
             return 0.0
 
     def _rank(x: Dict[str, Any]) -> Tuple:
+        from backend_core.analysis.smc_events.trade_grade import grade_rank
+
         is_hold = (x.get("item_kind") == "hold_review") or ("position_hold" in (x.get("sources") or []))
-        g = str(x.get("trade_grade") or "Z")
-        # 持仓提醒最后；共振优先；等级；超额
+        g_rank = grade_rank(x.get("trade_grade"))
+        # 持仓提醒最后；共振优先；等级（S > A > B > C）；超额
         return (
             1 if is_hold else 0,
             0 if x.get("reinforced") else 1,
             0 if "smc_trade_grade" in (x.get("sources") or []) else 1,
-            g,
+            g_rank,
             -_abs_ex(x),
             x.get("code") or "",
         )

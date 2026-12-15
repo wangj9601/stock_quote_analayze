@@ -8,6 +8,7 @@
 
 等级
 ----
+- S：CHOCH + 同向活跃 OB + 近期同向流动性扫单（扫单反转共振，最高优先）
 - A：CHOCH + 同向活跃 OB（优先）
 - B：CHOCH + 同向未补 FVG（无合格 OB）
 - C：BOS 延续 + 同向活跃 OB
@@ -16,6 +17,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # 交易级允许的事件键
@@ -27,15 +29,109 @@ TRADE_EVENT_KEYS = TRADE_CHOCH_KEYS | TRADE_BOS_KEYS
 DEFAULT_MIN_ABS_EXCESS_PCT = 0.8
 # 同向 OB/FVG 距事件收盘价的默认最大距离（百分点）；超过该距离的远端历史价区不评交易级
 DEFAULT_MAX_ZONE_DISTANCE_PCT = 10.0
+# S 级扫单回溯自然日上限（约覆盖 8~10 个交易日，与 STRUCTURE_LINK_BARS=8 对齐）
+DEFAULT_SWEEP_LOOKBACK_DAYS = 14
 
+GRADE_S = "S"
 GRADE_A = "A"
 GRADE_B = "B"
 GRADE_C = "C"
-# 默认只收 CHOCH（A/B）；BOS 延续（C）需显式打开，否则仍偏密、不适合交易观察
-DEFAULT_ALLOWED_GRADES = frozenset({GRADE_A, GRADE_B})
+# 默认只收 CHOCH（S/A/B）；BOS 延续（C）需显式打开，否则仍偏密、不适合交易观察
+DEFAULT_ALLOWED_GRADES = frozenset({GRADE_S, GRADE_A, GRADE_B})
 DEFAULT_INCLUDE_BOS_CONTINUATION = False
 
-_GRADE_RANK = {GRADE_A: 0, GRADE_B: 1, GRADE_C: 2}
+_GRADE_RANK = {GRADE_S: 0, GRADE_A: 1, GRADE_B: 2, GRADE_C: 3}
+
+
+def grade_rank(grade: Any) -> int:
+    """交易等级排序权重：S(0) < A(1) < B(2) < C(3) < 其他(9)。"""
+    return _GRADE_RANK.get(str(grade or "").strip().upper(), 9)
+
+
+def _as_date(v: Any) -> Optional[date]:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    s = str(v).strip()[:10]
+    if not s:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _normalize_sweep_candidate(
+    raw: Dict[str, Any],
+    *,
+    direction: str,
+    event_date: Optional[date],
+    lookback_days: int,
+) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    s_dir = str(raw.get("direction") or "").strip().lower()
+    if s_dir != direction:
+        return None
+    s_date = _as_date(raw.get("trade_date") or raw.get("bar_date"))
+    if s_date is None:
+        return None
+    if event_date is not None:
+        delta = (event_date - s_date).days
+        if delta < 0 or delta > max(0, int(lookback_days)):
+            return None
+    return {
+        "trade_date": s_date.isoformat(),
+        "direction": s_dir,
+        "pool_side": raw.get("pool_side"),
+        "pool_kind": raw.get("pool_kind"),
+        "pool_price": _f(raw.get("pool_price") if raw.get("pool_price") is not None else raw.get("level")),
+        "pool_date": (_as_date(raw.get("pool_date")).isoformat() if _as_date(raw.get("pool_date")) else None),
+        "penetration_pct": _f(raw.get("penetration_pct")),
+    }
+
+
+def _extract_prior_sweep(
+    row: Dict[str, Any],
+    *,
+    direction: str,
+    lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
+) -> Optional[Dict[str, Any]]:
+    """提取事件日前 lookback_days 自然日内的同向有效扫单（优先 recent_sweep，回退 detail.price_action）。"""
+    event_date = _as_date(row.get("trade_date") or row.get("bar_date"))
+    direct = row.get("recent_sweep")
+    if isinstance(direct, dict):
+        hit = _normalize_sweep_candidate(
+            direct,
+            direction=direction,
+            event_date=event_date,
+            lookback_days=lookback_days,
+        )
+        if hit is not None:
+            return hit
+
+    detail = row.get("detail")
+    if isinstance(detail, dict):
+        pa = detail.get("price_action")
+        if isinstance(pa, dict):
+            sweeps = pa.get("sweeps")
+            if isinstance(sweeps, list):
+                matches: List[Dict[str, Any]] = []
+                for sw in sweeps:
+                    hit = _normalize_sweep_candidate(
+                        sw,
+                        direction=direction,
+                        event_date=event_date,
+                        lookback_days=lookback_days,
+                    )
+                    if hit is not None:
+                        matches.append(hit)
+                if matches:
+                    return max(matches, key=lambda m: str(m.get("trade_date") or ""))
+    return None
 
 
 def _f(v: Any) -> Optional[float]:
@@ -145,13 +241,14 @@ def classify_trade_grade(
     allowed_grades: Optional[Sequence[str]] = None,
     include_bos_continuation: bool = DEFAULT_INCLUDE_BOS_CONTINUATION,
     max_zone_distance_pct: Optional[float] = DEFAULT_MAX_ZONE_DISTANCE_PCT,
+    sweep_lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """判定是否交易级。
 
     Returns
     -------
     (payload, reject_reason)
-        通过时 payload 含 trade_grade / trade_side / zone 等；失败时 reason 非空。
+        通过时 payload 含 trade_grade / trade_side / zone / sweep_resonance 等；失败时 reason 非空。
     """
     key = str(row.get("event_key") or "").strip().lower()
     if key not in TRADE_EVENT_KEYS:
@@ -187,10 +284,14 @@ def classify_trade_grade(
         else (False, None)
     )
 
+    prior_sweep: Optional[Dict[str, Any]] = None
     zone: Optional[Dict[str, Any]] = None
     if key in TRADE_CHOCH_KEYS:
         if ob_ok:
-            grade = GRADE_A
+            prior_sweep = _extract_prior_sweep(
+                row, direction=direction, lookback_days=sweep_lookback_days
+            )
+            grade = GRADE_S if prior_sweep is not None else GRADE_A
             zone = {
                 "kind": "ob",
                 "direction": direction,
@@ -241,6 +342,26 @@ def classify_trade_grade(
 
     side = "long" if direction == "bullish" else "short"
     side_zh = "做多观察" if side == "long" else "做空/回避观察"
+    sweep_resonance = grade == GRADE_S and prior_sweep is not None
+    if sweep_resonance and prior_sweep is not None:
+        sweep_verb = "扫低" if direction == "bullish" else "扫高"
+        px_txt = (
+            f" {prior_sweep['pool_price']}"
+            if prior_sweep.get("pool_price") is not None
+            else ""
+        )
+        hint = (
+            f"{side_zh} · 等级S（扫单反转共振） · {zone['label']} "
+            f"[{zone['low']}–{zone['high']}]；"
+            f"前置{sweep_verb}{px_txt}（{prior_sweep['trade_date']}）；"
+            "不自动下单，需人工确认风控。"
+        )
+    else:
+        hint = (
+            f"{side_zh} · 等级{grade} · {zone['label']} "
+            f"[{zone['low']}–{zone['high']}]；"
+            "不自动下单，需人工确认风控。"
+        )
     return (
         {
             "trade_grade": grade,
@@ -251,11 +372,12 @@ def classify_trade_grade(
             "trade_zone_high": zone["high"],
             "trade_zone_distance_pct": zone.get("distance_pct"),
             "trade_zone_label": zone["label"],
-            "trade_hint": (
-                f"{side_zh} · 等级{grade} · {zone['label']} "
-                f"[{zone['low']}–{zone['high']}]；"
-                "不自动下单，需人工确认风控。"
-            ),
+            "sweep_resonance": sweep_resonance,
+            "prior_sweep_date": prior_sweep["trade_date"] if prior_sweep else None,
+            "prior_sweep_pool_kind": prior_sweep.get("pool_kind") if prior_sweep else None,
+            "prior_sweep_pool_price": prior_sweep.get("pool_price") if prior_sweep else None,
+            "prior_sweep_penetration_pct": prior_sweep.get("penetration_pct") if prior_sweep else None,
+            "trade_hint": hint,
         },
         None,
     )
@@ -268,6 +390,7 @@ def is_trade_grade(
     allowed_grades: Optional[Sequence[str]] = None,
     include_bos_continuation: bool = DEFAULT_INCLUDE_BOS_CONTINUATION,
     max_zone_distance_pct: Optional[float] = DEFAULT_MAX_ZONE_DISTANCE_PCT,
+    sweep_lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
 ) -> bool:
     payload, _ = classify_trade_grade(
         row,
@@ -275,6 +398,7 @@ def is_trade_grade(
         allowed_grades=allowed_grades,
         include_bos_continuation=include_bos_continuation,
         max_zone_distance_pct=max_zone_distance_pct,
+        sweep_lookback_days=sweep_lookback_days,
     )
     return payload is not None
 
@@ -286,6 +410,7 @@ def enrich_trade_grade(
     allowed_grades: Optional[Sequence[str]] = None,
     include_bos_continuation: bool = DEFAULT_INCLUDE_BOS_CONTINUATION,
     max_zone_distance_pct: Optional[float] = DEFAULT_MAX_ZONE_DISTANCE_PCT,
+    sweep_lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
 ) -> Optional[Dict[str, Any]]:
     """通过则返回浅拷贝并附加交易级字段；否则 None。"""
     payload, _ = classify_trade_grade(
@@ -294,6 +419,7 @@ def enrich_trade_grade(
         allowed_grades=allowed_grades,
         include_bos_continuation=include_bos_continuation,
         max_zone_distance_pct=max_zone_distance_pct,
+        sweep_lookback_days=sweep_lookback_days,
     )
     if not payload:
         return None
@@ -309,6 +435,7 @@ def filter_trade_grade_rows(
     allowed_grades: Optional[Sequence[str]] = None,
     include_bos_continuation: bool = DEFAULT_INCLUDE_BOS_CONTINUATION,
     max_zone_distance_pct: Optional[float] = DEFAULT_MAX_ZONE_DISTANCE_PCT,
+    sweep_lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
 ) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for row in rows or []:
@@ -318,10 +445,11 @@ def filter_trade_grade_rows(
             allowed_grades=allowed_grades,
             include_bos_continuation=include_bos_continuation,
             max_zone_distance_pct=max_zone_distance_pct,
+            sweep_lookback_days=sweep_lookback_days,
         )
         if enriched:
             out.append(enriched)
-    # 按日期倒序，同日内按等级 A>B>C、破位超幅从大到小、代码升序排列
+    # 按日期倒序，同日内按等级 S>A>B>C、破位超幅从大到小、代码升序排列
     out.sort(
         key=lambda r: (
             _GRADE_RANK.get(str(r.get("trade_grade") or ""), 9),
@@ -338,6 +466,9 @@ def trade_grade_sql_predicates(
     min_abs_excess_pct: float = DEFAULT_MIN_ABS_EXCESS_PCT,
     include_bos_continuation: bool = DEFAULT_INCLUDE_BOS_CONTINUATION,
     max_zone_distance_pct: Optional[float] = DEFAULT_MAX_ZONE_DISTANCE_PCT,
+    only_grade_s: bool = False,
+    sweep_lookback_days: int = DEFAULT_SWEEP_LOOKBACK_DAYS,
+    is_pg: bool = True,
     param_prefix: str = "tg_",
 ) -> Tuple[str, Dict[str, Any]]:
     """供列表查询追加 WHERE 片段（PostgreSQL / SQLite 通用表达式）。"""
@@ -365,20 +496,52 @@ def trade_grade_sql_predicates(
 
     ob_dist = _dist_clause("nearest_ob_low", "nearest_ob_high")
     fvg_dist = _dist_clause("nearest_fvg_low", "nearest_fvg_high")
-    choch_zone = f"""
-        event_key IN ('choch_bullish','choch_bearish')
-        AND (
-          (COALESCE(active_ob_count, 0) >= 1 AND nearest_ob_direction = direction AND {ob_dist})
-          OR (COALESCE(open_fvg_count, 0) >= 1 AND nearest_fvg_direction = direction AND {fvg_dist})
-        )
-    """
-    bos_zone = f"""
-        event_key IN ('bos_bullish','bos_bearish')
-        AND COALESCE(active_ob_count, 0) >= 1
-        AND nearest_ob_direction = direction
-        AND {ob_dist}
-    """
-    key_zone = f"({choch_zone}) OR ({bos_zone})" if include_bos_continuation else f"({choch_zone})"
+
+    if only_grade_s:
+        lookback = max(0, int(sweep_lookback_days))
+        if is_pg:
+            p_days = f"{param_prefix}sweep_days"
+            params[p_days] = lookback
+            date_lower_expr = f"(smc_structure_events.trade_date - CAST(:{p_days} AS integer))"
+        else:
+            p_days = f"{param_prefix}sweep_days_sqlite"
+            params[p_days] = f"-{lookback} days"
+            date_lower_expr = f"date(smc_structure_events.trade_date, :{p_days})"
+        sweep_exists = f"""
+            EXISTS (
+                SELECT 1
+                FROM smc_liquidity_sweeps s
+                WHERE s.code = smc_structure_events.code
+                  AND s.market_type = smc_structure_events.market_type
+                  AND s.period = smc_structure_events.period
+                  AND s.direction = smc_structure_events.direction
+                  AND s.trade_date <= smc_structure_events.trade_date
+                  AND s.trade_date >= {date_lower_expr}
+            )
+        """
+        key_zone = f"""(
+            event_key IN ('choch_bullish','choch_bearish')
+            AND COALESCE(active_ob_count, 0) >= 1
+            AND nearest_ob_direction = direction
+            AND {ob_dist}
+            AND {sweep_exists}
+        )"""
+    else:
+        choch_zone = f"""
+            event_key IN ('choch_bullish','choch_bearish')
+            AND (
+              (COALESCE(active_ob_count, 0) >= 1 AND nearest_ob_direction = direction AND {ob_dist})
+              OR (COALESCE(open_fvg_count, 0) >= 1 AND nearest_fvg_direction = direction AND {fvg_dist})
+            )
+        """
+        bos_zone = f"""
+            event_key IN ('bos_bullish','bos_bearish')
+            AND COALESCE(active_ob_count, 0) >= 1
+            AND nearest_ob_direction = direction
+            AND {ob_dist}
+        """
+        key_zone = f"({choch_zone}) OR ({bos_zone})" if include_bos_continuation else f"({choch_zone})"
+
     sql = f"""
     ABS(COALESCE(excess_pct, 0)) >= :{p_excess}
     AND ({key_zone})

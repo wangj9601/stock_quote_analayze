@@ -213,10 +213,15 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
     if signal_type == CSB_PROBE:
         entry_bonus = 12.0
         probe_vr = result.get("vol_ratio_5_20")
+        probe_max = float(entry_cfg.get("vol_ratio_probe_max") or 0.8)
+        if probe_max <= 0:
+            probe_max = 0.8
+        # PROBE 要求缩量：5/20 量比越小（越缩量）得分越高，避免越放量越加分的反向奖励。
         if probe_vr is not None:
             try:
-                if float(probe_vr) > 0:
-                    vol_bonus = min(10.0, 10.0 * float(probe_vr) / vol_ref)
+                pvr = float(probe_vr)
+                if pvr > 0:
+                    vol_bonus = max(0.0, min(10.0, 10.0 * (1.0 - pvr / probe_max)))
             except (TypeError, ValueError):
                 vol_bonus = 0.0
     elif signal_type == CSB_BREAKOUT:
@@ -226,6 +231,18 @@ def compute_score_detail(result: Dict[str, Any], config: Optional[Dict[str, Any]
             vol_bonus = min(10.0, 10.0 * float(vm) / vol_ref)
     elif signal_type == CSB_LPS:
         entry_bonus = 16.0
+        lps_vr = result.get("lps_vol_ratio")
+        lps_max = float(entry_cfg.get("lps_vol_ratio_max") or 0.8)
+        if lps_max <= 0:
+            lps_max = 0.8
+        # LPS 为突破后缩量回踩：相对突破日缩量越充分得分越高。
+        if lps_vr is not None:
+            try:
+                lvr = float(lps_vr)
+                if lvr > 0:
+                    vol_bonus = max(0.0, min(10.0, 10.0 * (1.0 - lvr / lps_max)))
+            except (TypeError, ValueError):
+                vol_bonus = 0.0
 
     raw = (
         squeeze_days_score

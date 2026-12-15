@@ -194,6 +194,7 @@ def _board_from_bars(
         "sweep_bullish": sum(1 for s in sweeps if s.get("direction") == "bullish"),
         "sweep_bearish": sum(1 for s in sweeps if s.get("direction") == "bearish"),
         "answers": pa.get("answers") or {},
+        "trade_plan": pa.get("trade_plan"),
         "error": None if ms.get("ok") else (ms.get("summary") or "样本不足"),
     }
 
@@ -347,6 +348,7 @@ def list_liquidity_boards(
                 "broken_count": 0,
             }
         board.pop("answers", None)
+        board.pop("trade_plan", None)
         board.pop("sweeps", None)
         board["mode"] = "list"
         items.append(board)

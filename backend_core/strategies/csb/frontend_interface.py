@@ -454,6 +454,21 @@ class CSBFrontendInterface:
             max_results=limit,
         )
         data_source = "realtime"
+        market_index_ok: Optional[bool] = None
+        if data and effective:
+            try:
+                from .backtest_runner import _index_above_ma20_map, apply_csb_market_board_filters
+
+                idx_map = _index_above_ma20_map(db, [effective])
+                market_index_ok = idx_map.get(effective)
+                data = apply_csb_market_board_filters(
+                    data,
+                    index_above_ma20=market_index_ok,
+                    max_signals_per_board=0,
+                    drop_on_weak_market=False,
+                )
+            except Exception as e:
+                logger.debug("CSB 选股大盘状态标注跳过: %s", e)
 
         # 全市场现算结果回写 trace，便于下次「优先读预计算」命中（含 0 买点日）
         if (

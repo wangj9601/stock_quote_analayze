@@ -643,6 +643,195 @@ def exec_csb_cn(ctx: WorkflowContext) -> NodeResult:
         return NodeResult.fail(str(e), message="CSB信号预计算失败")
 
 
+def _resolve_csb_backtest_window(
+    *,
+    period_mode: Optional[str] = None,
+    year: Any = None,
+    recent_years: Any = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    today: Optional[date] = None,
+) -> Tuple[str, str, str]:
+    """解析 CSB 回测工作流节点的起止日期与标签。
+
+    优先级：
+    1) 显式 start_date / end_date（或 period_mode='range'）
+    2) 指定自然年 year（如 2025 -> 2025-01-01 ~ 2025-12-31；当年截止 today）
+    3) recent_years（默认 1 年 -> today-365天 ~ today）
+    """
+    from datetime import date as _date, timedelta as _timedelta
+
+    ref_today = today or _date.today()
+    mode = str(period_mode or "").strip().lower()
+    sd = str(start_date or "").strip()[:10]
+    ed = str(end_date or "").strip()[:10]
+
+    if mode != "year" and (sd or ed):
+        if sd and not ed:
+            ed = ref_today.isoformat()
+        elif ed and not sd:
+            end_d = _date.fromisoformat(ed)
+            sd = (end_d - _timedelta(days=365)).isoformat()
+        if sd > ed:
+            sd, ed = ed, sd
+        return sd, ed, f"{sd}~{ed}"
+
+    if year not in (None, ""):
+        y = int(year)
+        if y < 2000 or y > ref_today.year + 1:
+            raise ValueError(f"无效回测年份: {year}")
+        sd_y = f"{y:04d}-01-01"
+        ed_d = min(_date(y, 12, 31), ref_today)
+        ed_y = ed_d.isoformat()
+        if sd_y > ed_y:
+            sd_y = ed_y
+        return sd_y, ed_y, f"{y}年"
+
+    yrs = 1
+    if recent_years not in (None, ""):
+        yrs = max(1, min(10, int(recent_years)))
+    ed_r = ref_today.isoformat()
+    sd_r = (ref_today - _timedelta(days=365 * yrs)).isoformat()
+    return sd_r, ed_r, f"近{yrs}年"
+
+
+def exec_csb_backtest_cn(ctx: WorkflowContext) -> NodeResult:
+    """CSB 策略回测工作流节点：支持按时间段或按年回测，报告入库供管理端查询。"""
+    from backend_api.database import SessionLocal
+    from backend_core.strategies.csb import backtest_storage
+    from backend_core.strategies.csb.backtest_presets import apply_backtest_preset
+    from backend_core.strategies.csb.backtest_runner import run_csb_backtest
+
+    merged: Dict[str, Any] = {}
+    for src in (ctx.params or {}, ctx.node_params or {}):
+        if isinstance(src, dict):
+            merged.update({k: v for k, v in src.items() if v is not None and v != ""})
+
+    try:
+        sd, ed, period_label = _resolve_csb_backtest_window(
+            period_mode=merged.get("period_mode"),
+            year=merged.get("year"),
+            recent_years=merged.get("recent_years"),
+            start_date=merged.get("start_date"),
+            end_date=merged.get("end_date"),
+        )
+    except Exception as e:
+        return NodeResult.fail(str(e), message=f"CSB策略回测参数错误: {e}")
+
+    preset_id = str(merged.get("preset_id") or "").strip()
+    task_cfg: Dict[str, Any] = {
+        "start_date": sd,
+        "end_date": ed,
+        "exit_mode": str(merged.get("exit_mode") or "structure_exit"),
+        "use_trace": _truthy_param(merged.get("use_trace")) if "use_trace" in merged else True,
+        "source": "workflow",
+        "period_mode": str(merged.get("period_mode") or ("year" if merged.get("year") else "range")),
+        "year": int(merged["year"]) if merged.get("year") not in (None, "") else None,
+        "compare_hit_rate": False,
+    }
+    for key in (
+        "strategy_config_id",
+        "min_score",
+        "horizon_days",
+        "target_pct",
+        "target_pct_max",
+        "min_channel_width_pct",
+        "min_touch_count",
+        "max_touch_count",
+        "max_signals_per_board",
+    ):
+        if key in merged:
+            task_cfg[key] = merged[key]
+    if preset_id:
+        try:
+            task_cfg = apply_backtest_preset(preset_id, task_cfg)
+        except KeyError:
+            return NodeResult.fail(f"未知预设: {preset_id}", message=f"CSB回测预设不存在: {preset_id}")
+
+    task_name = str(merged.get("task_name") or "").strip() or f"CSB工作流回测_{period_label}"
+    task_id: Optional[str] = None
+    db = SessionLocal()
+    try:
+        task_id = backtest_storage.create_task(task_cfg, name=task_name)
+
+        def _progress(pct: int, msg: str) -> None:
+            try:
+                backtest_storage.update_task_progress(task_id, pct, msg, log_line=msg)
+            except Exception:
+                pass
+
+        bt_filters = {
+            k: task_cfg.get(k)
+            for k in (
+                "min_touch_count",
+                "max_touch_count",
+                "min_channel_width_pct",
+                "min_entry_pos_in_channel",
+                "probe_min_score",
+                "max_signals_per_day",
+                "max_signals_per_board",
+                "allowed_signal_types",
+            )
+            if task_cfg.get(k) is not None
+        }
+        result = run_csb_backtest(
+            db,
+            start_date=sd,
+            end_date=ed,
+            strategy_config_id=task_cfg.get("strategy_config_id"),
+            target_pct=task_cfg.get("target_pct"),
+            target_pct_max=task_cfg.get("target_pct_max"),
+            horizon_days=task_cfg.get("horizon_days"),
+            min_score=task_cfg.get("min_score"),
+            use_trace=bool(task_cfg.get("use_trace", True)),
+            exit_mode=str(task_cfg.get("exit_mode") or "structure_exit"),
+            progress_cb=_progress,
+            backtest_filters=bt_filters or None,
+            defense_overrides=task_cfg.get("defense_overrides") if isinstance(task_cfg.get("defense_overrides"), dict) else None,
+        )
+        summary = result.get("summary") or {}
+        details = result.get("details") or []
+        backtest_storage.complete_task(task_id, summary=summary, details_rows=details)
+
+        analysis = summary.get("analysis_report") if isinstance(summary.get("analysis_report"), dict) else {}
+        conclusion = str(analysis.get("conclusion") or "")
+        suggestions = analysis.get("suggestions") if isinstance(analysis.get("suggestions"), list) else []
+        msg = (
+            f"CSB策略回测完成（{period_label}）：{summary.get('total_signals', 0)} 笔，"
+            f"均盈亏 {summary.get('avg_pnl_pct', 0)}%，命中率 {round(float(summary.get('hit_rate') or 0) * 100, 2)}%，"
+            f"评级「{analysis.get('overall_grade') or '-'}」，报告ID {task_id[:8]}"
+        )
+        return NodeResult.ok(
+            msg,
+            data={
+                "task_id": task_id,
+                "report_id": task_id,
+                "task_name": task_name,
+                "start_date": sd,
+                "end_date": ed,
+                "period_label": period_label,
+                "total_signals": summary.get("total_signals", 0),
+                "hit_rate": summary.get("hit_rate", 0.0),
+                "win_rate": summary.get("win_rate", 0.0),
+                "avg_pnl_pct": summary.get("avg_pnl_pct", 0.0),
+                "bad_rate": summary.get("bad_rate", 0.0),
+                "overall_grade": analysis.get("overall_grade"),
+                "conclusion": conclusion,
+                "suggestions_count": len(suggestions),
+            },
+        )
+    except Exception as e:
+        logger.exception("CSB策略回测工作流节点异常")
+        if task_id:
+            try:
+                backtest_storage.fail_task(task_id, str(e))
+            except Exception:
+                pass
+        return NodeResult.fail(str(e), message="CSB策略回测失败", data={"task_id": task_id})
+    finally:
+        db.close()
+
+
 def _cupb_cn() -> Any:
     from backend_core.strategies.cup_bottom.scheduled_precompute import scheduled_cupb_signals_cn
 

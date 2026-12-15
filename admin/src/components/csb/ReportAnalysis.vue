@@ -9,9 +9,17 @@
           <template #default="{ row }">{{ (row.report_id || '').slice(0, 8) }}</template>
         </el-table-column>
         <el-table-column prop="name" label="名称" min-width="160" />
-        <el-table-column label="结果摘要" min-width="280">
+        <el-table-column label="结果摘要" min-width="320">
           <template #default="{ row }">
             <span v-if="row.summary">
+              <el-tag
+                v-if="row.summary.analysis_report?.overall_grade"
+                size="small"
+                :type="gradeTagType(row.summary.analysis_report.overall_grade)"
+                style="margin-right: 6px"
+              >
+                {{ row.summary.analysis_report.overall_grade }}
+              </el-tag>
               {{ row.summary.total_signals ?? row.summary.total_samples ?? 0 }} 信号 ·
               命中率 {{ formatPct(row.summary.hit_rate) }} ·
               胜率 {{ formatPct(row.summary.win_rate) }} ·
@@ -53,6 +61,91 @@
                 </el-descriptions-item>
               </template>
             </el-descriptions>
+
+            <div v-if="analysisReport" class="mt-4 mb-4">
+              <h4 class="mb-2">
+                回测总结与优化建议
+                <el-tag
+                  size="small"
+                  :type="gradeTagType(analysisReport.overall_grade)"
+                  style="margin-left: 8px"
+                >
+                  评级：{{ analysisReport.overall_grade }}
+                </el-tag>
+              </h4>
+              <el-alert
+                :title="analysisReport.conclusion"
+                :type="analysisReport.overall_grade === '良好' ? 'success' : analysisReport.overall_grade === '待优化' ? 'warning' : 'info'"
+                :closable="false"
+                show-icon
+                class="mb-2"
+              />
+              <div v-if="analysisReport.highlights?.length" class="mb-2">
+                <strong>主要亮点：</strong>
+                <ul class="analysis-list">
+                  <li v-for="(item, idx) in analysisReport.highlights" :key="'hl-' + idx">{{ item }}</li>
+                </ul>
+              </div>
+              <div v-if="analysisReport.issues?.length" class="mb-2">
+                <strong>问题诊断：</strong>
+                <ul class="analysis-list">
+                  <li v-for="(item, idx) in analysisReport.issues" :key="'is-' + idx">{{ item }}</li>
+                </ul>
+              </div>
+              <el-table
+                v-if="analysisReport.suggestions?.length"
+                :data="analysisReport.suggestions"
+                size="small"
+                border
+              >
+                <el-table-column prop="priority" label="优先级" width="76">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="row.priority === 'P0' ? 'danger' : row.priority === 'P1' ? 'warning' : 'info'">
+                      {{ row.priority }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="title" label="优化方向" min-width="150" />
+                <el-table-column prop="reason" label="依据" min-width="180" />
+                <el-table-column prop="action" label="落地建议" min-width="220" />
+              </el-table>
+            </div>
+
+            <h4 v-if="quarterRows.length" class="mt-4 mb-2">分季度稳定性（Walk-Forward）</h4>
+            <el-table v-if="quarterRows.length" :data="quarterRows" size="small" border>
+              <el-table-column prop="quarter" label="季度" width="100" />
+              <el-table-column prop="total" label="样本" width="70" />
+              <el-table-column label="命中率" width="90">
+                <template #default="{ row }">{{ formatPct(row.hit_rate) }}</template>
+              </el-table-column>
+              <el-table-column label="胜率" width="90">
+                <template #default="{ row }">{{ formatPct(row.win_rate) }}</template>
+              </el-table-column>
+              <el-table-column label="均盈亏" width="90">
+                <template #default="{ row }">{{ row.avg_pnl_pct ?? '-' }}%</template>
+              </el-table-column>
+              <el-table-column label="结构失效占比" width="110">
+                <template #default="{ row }">{{ formatPct(row.bad_rate) }}</template>
+              </el-table-column>
+            </el-table>
+
+            <h4 v-if="exitReasonRows.length" class="mt-4 mb-2">出场归因</h4>
+            <el-table v-if="exitReasonRows.length" :data="exitReasonRows" size="small" border>
+              <el-table-column prop="exit_reason_label" label="出场方式" width="130" />
+              <el-table-column prop="total" label="笔数" width="70" />
+              <el-table-column label="占比" width="85">
+                <template #default="{ row }">{{ formatPct(row.ratio) }}</template>
+              </el-table-column>
+              <el-table-column label="胜率" width="85">
+                <template #default="{ row }">{{ formatPct(row.win_rate) }}</template>
+              </el-table-column>
+              <el-table-column label="均盈亏" width="90">
+                <template #default="{ row }">{{ row.avg_pnl_pct ?? '-' }}%</template>
+              </el-table-column>
+              <el-table-column label="均最大涨幅" width="100">
+                <template #default="{ row }">{{ row.avg_max_gain_pct ?? '-' }}%</template>
+              </el-table-column>
+            </el-table>
 
             <h4 v-if="scoreBucketRows.length" class="mt-4 mb-2">按分数分桶</h4>
             <el-table v-if="scoreBucketRows.length" :data="scoreBucketRows" size="small" border>
@@ -111,6 +204,17 @@ const holdingChartRef = ref<HTMLElement | null>(null)
 const monthlyChartRef = ref<HTMLElement | null>(null)
 let holdingChart: echarts.ECharts | null = null
 let monthlyChart: echarts.ECharts | null = null
+
+const analysisReport = computed(() => currentReport.value?.summary?.analysis_report || null)
+const quarterRows = computed(() => currentReport.value?.summary?.by_quarter || [])
+const exitReasonRows = computed(() => currentReport.value?.summary?.by_exit_reason || [])
+
+function gradeTagType(grade: string) {
+  if (grade === '良好') return 'success'
+  if (grade === '待优化') return 'danger'
+  if (grade === '一般') return 'warning'
+  return 'info'
+}
 
 const scoreBucketRows = computed(() => {
   const buckets = currentReport.value?.summary?.by_score_bucket || {}

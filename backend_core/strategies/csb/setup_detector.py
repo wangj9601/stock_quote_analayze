@@ -248,6 +248,11 @@ def detect_setup(
     ccfg = (config or {}).get("channel") or {}
     min_to = float(tcfg.get("min_avg_20", 1.0))
     min_touches = int(ccfg.get("min_touches", 2))
+    max_touches = int(ccfg.get("max_touches") or 0)
+    min_squeeze_raw = ccfg.get("min_squeeze_pct")
+    min_squeeze_pct = float(min_squeeze_raw) if min_squeeze_raw not in (None, "") else None
+    min_width_raw = ccfg.get("min_channel_width_pct")
+    min_channel_width_pct = float(min_width_raw) if min_width_raw not in (None, "") else None
     touch_tol = float(ccfg.get("touch_tol_pct", 0.015))
     leave_pct = float(ccfg.get("touch_leave_pct", 0.03))
     lookback = int(ccfg.get("touch_lookback", 60))
@@ -266,6 +271,25 @@ def detect_setup(
 
     ma250 = check_ma250_defense(bars, config)
     lower = _f(channel.get("lower"))
+    upper = _f(channel.get("upper"))
+    last_close = _f(bars[-1].get("close")) if bars else None
+    channel_width_pct = (
+        round((upper - lower) / last_close, 6)
+        if upper is not None and lower is not None and last_close and last_close > 0
+        else None
+    )
+    sq_pct = _f(channel.get("squeeze_pct"))
+    squeeze_min_ok = (
+        True
+        if min_squeeze_pct is None or min_squeeze_pct <= 0
+        else (sq_pct is not None and sq_pct >= min_squeeze_pct)
+    )
+    width_ok = (
+        True
+        if min_channel_width_pct is None or min_channel_width_pct <= 0
+        else (channel_width_pct is not None and channel_width_pct >= min_channel_width_pct)
+    )
+
     touch_episodes = (
         list_support_tests(
             bars,
@@ -279,7 +303,7 @@ def detect_setup(
         else []
     )
     touches = len(touch_episodes)
-    touch_ok = touches >= min_touches
+    touch_ok = touches >= min_touches and (max_touches <= 0 or touches <= max_touches)
     springs = find_springs(bars, lower=lower or 0.0, lookback=lookback, config=config) if lower else []
     spring_low = None
     if springs:
@@ -291,6 +315,8 @@ def detect_setup(
 
     setup_ok = bool(
         channel.get("squeeze_ok")
+        and squeeze_min_ok
+        and width_ok
         and turnover_ok
         and ma250.get("ma250_ok")
         and touch_ok
@@ -302,6 +328,9 @@ def detect_setup(
         "setup_ok": setup_ok,
         "reason": "ok" if setup_ok else "rules_not_met",
         "channel": channel,
+        "channel_width_pct": channel_width_pct,
+        "squeeze_min_ok": squeeze_min_ok,
+        "width_ok": width_ok,
         "turnover_avg_20": avg_to,
         "turnover_ok": turnover_ok,
         "touch_count": touches,
