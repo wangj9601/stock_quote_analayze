@@ -11,6 +11,7 @@ from backend_core.strategies.sbbr.bottom_detector import (
     detect_range_bottom,
 )
 from backend_core.strategies.sbbr.backtest_runner import (
+    _hit_rate,
     _is_limit_down_one_word,
     _is_limit_up_one_word,
     _net_return,
@@ -446,5 +447,32 @@ def test_p3_simulate_trades_skips_one_word_limit_up_and_deducts_cost():
     assert tr["code"] == "000001"
     assert tr["exit_reason"] == "target"
     assert tr["pnl_pct"] < tr["gross_pnl_pct"]
+
+
+def test_p3_long_horizon_signals_not_truncated_and_multi_year_preserved():
+    """P3: 长周期回测复用 bars_cache，早期历史信号不被倒序 LIMIT 截断，且同股跨年多次独立信号均被评估。"""
+    dates = _date_seq(300, start="2024-01-01")
+    bars = [_bar(dates[i], 10.0, 10.2, 9.8, 10.0, 100) for i in range(300)]
+    # 两次相隔 150 天的独立信号，各自次日买入后第 3 天触及目标 +15%
+    bars[22] = _bar(dates[22], 10.2, 11.6, 10.1, 11.5, 120)
+    bars[172] = _bar(dates[172], 10.2, 11.6, 10.1, 11.5, 120)
+    bars_cache = {"000001": bars}
+    samples = [
+        {"code": "000001", "name": "跨年股", "date": dates[20], "close": 10.0, "entry_low": 9.8, "sbbr_score": 80.0},
+        {"code": "000001", "name": "跨年股", "date": dates[170], "close": 10.0, "entry_low": 9.8, "sbbr_score": 82.0},
+    ]
+
+    class _NoQueryLoader:
+        def load_bars(self, *args, **kwargs):
+            raise AssertionError("复用 bars_cache 时不应回库查询")
+
+    hr = _hit_rate(_NoQueryLoader(), samples, horizon=60, target_pct=0.12, cfg=get_default_sbbr_config(), bars_cache=bars_cache)
+    assert hr["total_samples"] == 2
+    assert hr["hit_count"] == 2
+
+    sim = _simulate_trades(_NoQueryLoader(), samples, horizon=60, target_pct=0.12, cfg=get_default_sbbr_config(), bars_cache=bars_cache)
+    assert sim["total_trades"] == 2
+    assert sim["win_rate"] == 1.0
+
 
 

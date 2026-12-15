@@ -192,9 +192,13 @@ def run_sbbr_backtest(task_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
         }
 
         if bt_type == "trade_simulation":
-            summary = _simulate_trades(loader, samples, horizon, target_pct, strategy_cfg)
+            summary = _simulate_trades(
+                loader, samples, horizon, target_pct, strategy_cfg, bars_cache=bars_cache
+            )
         else:
-            summary = _hit_rate(loader, samples, horizon, target_pct, strategy_cfg)
+            summary = _hit_rate(
+                loader, samples, horizon, target_pct, strategy_cfg, bars_cache=bars_cache
+            )
 
         summary["entry_count"] = entry_count
         summary["scope_meta"] = scope_meta
@@ -222,9 +226,22 @@ def run_sbbr_backtest(task_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
         raise
 
 
-def _bars_through_horizon(loader, code: str, signal_date: str, horizon: int):
-    """取到信号日之后约一个观察期，而不是该股最近若干根。"""
+def _bars_through_horizon(
+    loader,
+    code: str,
+    signal_date: str,
+    horizon: int,
+    bars_cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+):
+    """取包含信号日及其后至少一个观察期的 K 线。
+
+    优先复用内存 bars_cache（零截断且免重复查库）；无缓存时将 limit 放宽至 horizon*3+40，
+    避免倒序 LIMIT 过小把较早的历史信号日截断丢失。
+    """
     from datetime import datetime, timedelta
+
+    if bars_cache and str(code) in bars_cache and bars_cache[str(code)]:
+        return bars_cache[str(code)]
 
     try:
         end = (datetime.strptime(str(signal_date)[:10], "%Y-%m-%d") + timedelta(days=int(horizon) * 3)).strftime(
@@ -232,30 +249,41 @@ def _bars_through_horizon(loader, code: str, signal_date: str, horizon: int):
         )
     except ValueError:
         end = None
-    return loader.load_bars(code, end_date=end, limit=max(int(horizon) + 40, 80))
+    return loader.load_bars(code, end_date=end, limit=max(int(horizon) * 3 + 40, 220))
 
 
-def _hit_rate(loader, samples, horizon, target_pct, cfg) -> Dict[str, Any]:
+def _hit_rate(
+    loader,
+    samples,
+    horizon,
+    target_pct,
+    cfg,
+    *,
+    bars_cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
     hit = 0
     details = []
     pnl_sum = 0.0
+    # 按 (code, date) 去重，保留同一只股票在长周期内间隔超过观察期的多次独立信号
     seen = set()
     for s in samples:
         code = str(s["code"])
-        if code in seen:
+        sig_date = str(s["date"])[:10]
+        key = (code, sig_date)
+        if key in seen:
             continue
-        bars = _bars_through_horizon(loader, code, s["date"], horizon)
+        bars = _bars_through_horizon(loader, code, sig_date, horizon, bars_cache=bars_cache)
         dates = [b["date"] for b in bars]
-        if s["date"] not in dates:
+        if sig_date not in dates:
             continue
-        i = dates.index(s["date"])
+        i = dates.index(sig_date)
         if i + 1 >= len(bars):
             continue
         future = bars[i + 1 : i + 1 + horizon]
         entry = float(future[0].get("open") or future[0].get("close") or 0)
         if entry <= 0 or len(future) < 2:
             continue
-        seen.add(code)
+        seen.add(key)
         target = entry * (1 + target_pct)
         defense_low = s.get("defense_low") or (entry * 0.97)
         exit_price = float(future[-1].get("close") or entry)
@@ -317,7 +345,15 @@ def _hit_rate(loader, samples, horizon, target_pct, cfg) -> Dict[str, Any]:
     return summary
 
 
-def _simulate_trades(loader, samples, horizon, target_pct, cfg) -> Dict[str, Any]:
+def _simulate_trades(
+    loader,
+    samples,
+    horizon,
+    target_pct,
+    cfg,
+    *,
+    bars_cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
     trades = []
     held_until: Dict[str, str] = {}
     pos_cfg = (cfg or {}).get("position") or {}
@@ -334,7 +370,7 @@ def _simulate_trades(loader, samples, horizon, target_pct, cfg) -> Dict[str, Any
         code = str(s["code"])
         if code in held_until and str(s["date"]) <= held_until[code]:
             continue
-        bars = _bars_through_horizon(loader, code, s["date"], horizon)
+        bars = _bars_through_horizon(loader, code, s["date"], horizon, bars_cache=bars_cache)
         dates = [b["date"] for b in bars]
         if s["date"] not in dates:
             continue
