@@ -487,3 +487,46 @@ class URTDataLoader:
             end = datetime.now().date()
         start = end - timedelta(days=max(30, int(calendar_days)))
         return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+
+    def fetch_market_regime_map(
+        self,
+        *,
+        index_code: str = "000300",
+        ma_period: int = 20,
+        end_date: Optional[str] = None,
+    ) -> Dict[str, bool]:
+        """加载大盘指数 MA 趋势映射：{trade_date: close >= MA(ma_period)}。"""
+        period = max(2, int(ma_period or 20))
+        code = str(index_code or "000300").strip()
+        if not code:
+            return {}
+        try:
+            params: Dict[str, Any] = {"code": code}
+            where = "code = :code AND close IS NOT NULL"
+            if end_date:
+                where += " AND CAST(trade_date AS TEXT) <= :end_date"
+                params["end_date"] = str(end_date)[:10]
+            rows = self.db.execute(
+                text(
+                    f"SELECT trade_date, close FROM index_historical_quotes "
+                    f"WHERE {where} ORDER BY trade_date ASC"
+                ),
+                params,
+            ).fetchall()
+        except Exception as e:
+            logger.debug("URT 加载大盘趋势滤网失败(%s): %s", code, e)
+            return {}
+        out: Dict[str, bool] = {}
+        closes: List[float] = []
+        for d, cl in rows:
+            try:
+                c_f = float(cl)
+            except (TypeError, ValueError):
+                continue
+            if c_f <= 0:
+                continue
+            closes.append(c_f)
+            if len(closes) >= period:
+                ma_val = sum(closes[-period:]) / float(period)
+                out[str(d)[:10]] = c_f >= ma_val
+        return out

@@ -62,6 +62,8 @@ class URTConfigManager:
             "yang_quality_score_max": 10.0,
             "yang_quality_window": 5,
             "yang_medium_score_max": 5.0,
+            # P2 可选：ratio（原口径）| excess（超额阳线梯度，消除硬筛后常数项）
+            "yang_medium_score_mode": "ratio",
             "ma20_score_mode": "slope_bias",
             "ma20_score_max": 10.0,
             "ma20_slope_days": 5,
@@ -73,12 +75,21 @@ class URTConfigManager:
             "structure_rr_score_mid": 2.0,
             "structure_rr_score_low": 1.5,
             "structure_rr_score_missing": 2.0,
+            # P2 默认固化：RR 甜区封顶衰减（避免 RR>=4 反向毒瘤得满分）
+            "structure_rr_score_cap_enabled": True,
+            "structure_rr_score_decay_start": 3.0,
+            "structure_rr_score_decay_zero": 4.0,
             "overheat_penalty_max": 12.0,
             "min_score": 70,
             # 买点硬闸：均线多头分弱项区间 [4,7)（A/B 验证均盈亏显著更优）
             "exclude_ma_bull_score_mid_enabled": True,
             "exclude_ma_bull_score_lo": 4.0,
             "exclude_ma_bull_score_hi": 7.0,
+            # P2 默认固化：排除超高 RR（>=4.0）与大盘趋势 Regime 滤网（沪深300 >= MA20）
+            "exclude_structure_rr_ge": 4.0,
+            "market_regime_filter_enabled": True,
+            "market_regime_index_code": "000300",
+            "market_regime_ma_period": 20,
             # 回测/选股「精选模式」附加后滤（trace 读缓存时生效）
             "premium_signal_near_support_max_pct": 2.0,
             "premium_signal_exclude_score_ge": 90.0,
@@ -148,6 +159,26 @@ class URTConfigManager:
             "structure_pct_target_trail_enabled": True,
             # P3：回退止损百分比（可小于 risk.stop_loss_pct_max）
             "structure_fallback_stop_loss_pct": 8.0,
+            # 结构止损距入场价最小安全距离，过窄时回退百分比止损；设为 <= 0 关闭
+            "min_stop_distance_pct": 0.03,
+            # 回测次日开盘跳空高开放弃追高阈值
+            "max_entry_gap_pct": 0.03,
+            # 回测双边交易成本（小数，如 0.002 表示双边 0.2%），默认 0.0 兼容旧行为
+            "backtest_round_trip_cost_pct": 0.0,
+            # P3：组合槽位并发持仓上限（用于计算资金曲线与最大回撤）
+            "backtest_max_concurrent_positions": 5,
+            # P1 可选：ATR 动态止损下限（默认关闭）
+            "structure_atr_stop_enabled": False,
+            "structure_atr_stop_k": 1.5,
+            "structure_stop_max_loss_pct": 8.0,
+            # P1 可选：移动止盈武装模式（intraday | next_day | close）与分档阶梯回撤
+            "structure_protect_arm_mode": "intraday",
+            "structure_protect_tiered_trail_enabled": False,
+            "structure_protect_trail_tiers": [
+                {"min_gain": 0.20, "trail_pct": 0.025},
+                {"min_gain": 0.12, "trail_pct": 0.035},
+                {"min_gain": 0.065, "trail_pct": 0.045},
+            ],
             # 近期涨幅过大：近窗相对最低价涨幅 + MA20 乖离
             "overheat_warn_enabled": True,
             "overheat_hard_gate_enabled": True,
@@ -291,6 +322,7 @@ class URTConfigManager:
             "yang_quality_score_max",
             "yang_quality_window",
             "yang_medium_score_max",
+            "yang_medium_score_mode",
             "ma20_score_mode",
             "ma20_score_max",
             "ma20_slope_days",
@@ -302,6 +334,13 @@ class URTConfigManager:
             "structure_rr_score_mid",
             "structure_rr_score_low",
             "structure_rr_score_missing",
+            "structure_rr_score_cap_enabled",
+            "structure_rr_score_decay_start",
+            "structure_rr_score_decay_zero",
+            "exclude_structure_rr_ge",
+            "market_regime_filter_enabled",
+            "market_regime_index_code",
+            "market_regime_ma_period",
             "overheat_penalty_max",
             "turnover_hard_filter",            "turnover_score_enabled",
             "turnover_score_max",
@@ -342,6 +381,17 @@ class URTConfigManager:
             "structure_partial_exit_frac",
             "structure_pct_target_trail_enabled",
             "structure_fallback_stop_loss_pct",
+            "min_stop_distance_pct",
+            "max_entry_gap_pct",
+            "backtest_round_trip_cost_pct",
+            "backtest_max_concurrent_positions",
+            "structure_atr_stop_enabled",
+            "structure_atr_stop_k",
+            "structure_stop_max_loss_pct",
+            "structure_protect_arm_mode",
+            "structure_protect_tiered_trail_enabled",
+            "structure_protect_trail_tiers",
+            "structure_use_zone_band_exit",
             "overheat_warn_enabled",
             "overheat_hard_gate_enabled",
             "overheat_lookback_days",

@@ -8,10 +8,13 @@ URT 回测执行器（A 股）：
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from copy import deepcopy
+from datetime import datetime, timedelta
 import logging
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import cast, String
+from sqlalchemy import bindparam, cast, String, text
 from sqlalchemy.orm import Session
 
 from .config import URTConfigManager
@@ -289,6 +292,12 @@ def build_urt_trade_meta(
     partial_frac = _sc_float("structure_partial_exit_frac", 0.5)
     if partial_frac <= 0 or partial_frac > 1:
         partial_frac = 0.5
+    min_stop_dist = _sc_float("min_stop_distance_pct", 0.03)
+    if min_stop_dist < 0:
+        min_stop_dist = 0.0
+    max_entry_gap = _sc_float("max_entry_gap_pct", 0.03)
+    if max_entry_gap < 0:
+        max_entry_gap = 0.0
 
     risk_params = {
         "stop_loss_pct_min": stop_min,
@@ -303,6 +312,8 @@ def build_urt_trade_meta(
         "structure_rr_min_upside_pct": min_up,
         "structure_exit_min_upside_pct": exit_min_up,
         "structure_fallback_stop_loss_pct": fb_stop,
+        "min_stop_distance_pct": min_stop_dist,
+        "max_entry_gap_pct": max_entry_gap,
         "structure_protect_enabled": _sc_bool("structure_protect_enabled", True),
         "structure_protect_arm_pct": arm_pct,
         "structure_protect_trail_drawdown_pct": fb_trail,
@@ -339,8 +350,8 @@ def build_urt_trade_meta(
                 (
                     f"结构止损：信号日 nearest_support × (1−{stop_buf * 100:.0f}%)；"
                     "持仓第 2 日起若收盘跌破止损价→structure_stop；"
-                    f"无支撑或止损不低于入场则回退浮亏 {fb_stop:.0f}%（price_stop）；"
-                    "回退原因拆分为 no_support / stop_above_entry。"
+                    f"无支撑、止损不低于入场或止损距离过窄（<{min_stop_dist * 100:.1f}%）则回退浮亏 {fb_stop:.0f}%（price_stop）；"
+                    "回退原因拆分为 no_support / stop_above_entry / stop_too_tight。"
                 ),
                 (
                     "P0：缓存缺结构位时按个股同口径重算（结构锚窗 KDE + confluence）；"
@@ -475,6 +486,494 @@ def build_urt_trade_meta(
             ],
         }
     return {"risk_params": risk_params, "trade_logic": trade_logic}
+
+
+def _load_market_regime_map(
+    db: Session,
+    *,
+    index_code: str = "000300",
+    ma_period: int = 20,
+    end_date: Optional[str] = None,
+) -> Dict[str, bool]:
+    """加载大盘指数 MA 趋势开关：返回 {trade_date: close >= MA(ma_period)}。"""
+    period = max(2, int(ma_period or 20))
+    code = str(index_code or "000300").strip()
+    if not code:
+        return {}
+    try:
+        params: Dict[str, Any] = {"code": code}
+        where = "code = :code AND close IS NOT NULL"
+        if end_date:
+            where += " AND CAST(trade_date AS TEXT) <= :end_date"
+            params["end_date"] = str(end_date)[:10]
+        rows = db.execute(
+            text(
+                f"SELECT trade_date, close FROM index_historical_quotes "
+                f"WHERE {where} ORDER BY trade_date ASC"
+            ),
+            params,
+        ).fetchall()
+    except Exception as e:
+        logger.debug("URT 加载大盘趋势滤网失败(%s): %s", code, e)
+        return {}
+    out: Dict[str, bool] = {}
+    closes: List[float] = []
+    for d, cl in rows:
+        try:
+            c_f = float(cl)
+        except (TypeError, ValueError):
+            continue
+        if c_f <= 0:
+            continue
+        closes.append(c_f)
+        if len(closes) >= period:
+            ma_val = sum(closes[-period:]) / float(period)
+            out[str(d)[:10]] = c_f >= ma_val
+    return out
+
+
+def _prefetch_future_bars_map(
+    db: Session,
+    codes: Sequence[str],
+    *,
+    start_date: str,
+    end_date: str,
+    horizon_days: int = 10,
+    chunk_size: int = 200,
+) -> Optional[Dict[str, Tuple[List[str], List[Dict[str, Any]]]]]:
+    """批量预取未来 K 线，消除回测主循环中的 N+1 _future_bars 查询。"""
+    uniq = sorted({str(c).strip() for c in (codes or []) if str(c or "").strip()})
+    if not uniq:
+        return None
+    start_s = str(start_date)[:10]
+    try:
+        end_dt = datetime.strptime(str(end_date)[:10], "%Y-%m-%d").date()
+        buf_days = max(25, int(horizon_days or 10) * 2 + 15)
+        end_buf_s = (end_dt + timedelta(days=buf_days)).strftime("%Y-%m-%d")
+    except ValueError:
+        end_buf_s = str(end_date)[:10]
+
+    by_code: Dict[str, List[Dict[str, Any]]] = {c: [] for c in uniq}
+    total_rows = 0
+    try:
+        sql = text(
+            """
+            SELECT code, date, open, high, low, close
+            FROM historical_quotes
+            WHERE code IN :codes
+              AND CAST(date AS TEXT) > :start_s
+              AND CAST(date AS TEXT) <= :end_s
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        for i in range(0, len(uniq), max(1, int(chunk_size))):
+            chunk = uniq[i : i + int(chunk_size)]
+            rows = db.execute(sql, {"codes": chunk, "start_s": start_s, "end_s": end_buf_s}).fetchall()
+            if not isinstance(rows, (list, tuple)):
+                return None
+            for r in rows:
+                c = str(r[0])
+                if c not in by_code:
+                    continue
+                total_rows += 1
+                by_code[c].append(
+                    {
+                        "date": str(r[1])[:10],
+                        "open": float(r[2]) if r[2] is not None else None,
+                        "high": float(r[3]) if r[3] is not None else None,
+                        "low": float(r[4]) if r[4] is not None else None,
+                        "close": float(r[5]) if r[5] is not None else None,
+                    }
+                )
+    except Exception as e:
+        logger.debug("URT 回测批量预取未来K线失败，回退逐笔查询: %s", e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return None
+    if total_rows == 0:
+        return None
+
+    out: Dict[str, Tuple[List[str], List[Dict[str, Any]]]] = {}
+    for c, bars in by_code.items():
+        bars.sort(key=lambda b: b["date"])
+        out[c] = ([b["date"] for b in bars], bars)
+    return out
+
+
+def _slice_future_bars(
+    prefetched: Optional[Dict[str, Tuple[List[str], List[Dict[str, Any]]]]],
+    code: str,
+    after_date: str,
+    limit: int,
+) -> Optional[List[Dict[str, Any]]]:
+    if not prefetched or code not in prefetched:
+        return None
+    dates_asc, bars_asc = prefetched[code]
+    idx = bisect_right(dates_asc, str(after_date)[:10])
+    return bars_asc[idx : idx + int(limit)]
+
+
+def _prefetch_smc_invalidation_map(
+    db: Session,
+    codes: Sequence[str],
+    *,
+    start_date: str,
+    end_date: str,
+    chunk_size: int = 200,
+) -> Optional[Dict[str, Tuple[List[str], List[Dict[str, Any]]]]]:
+    """批量预取 SMC 看涨结构事件，消除回测主循环中的 N+1 lookup_breakout_invalidation 查询。"""
+    uniq = sorted({str(c).strip() for c in (codes or []) if str(c or "").strip()})
+    if not uniq:
+        return None
+    try:
+        st_dt = datetime.strptime(str(start_date)[:10], "%Y-%m-%d").date()
+        start_buf_s = (st_dt - timedelta(days=15)).strftime("%Y-%m-%d")
+    except ValueError:
+        start_buf_s = str(start_date)[:10]
+    end_s = str(end_date)[:10]
+
+    by_code: Dict[str, List[Dict[str, Any]]] = {c: [] for c in uniq}
+    try:
+        sql = text(
+            """
+            SELECT code, trade_date, event_key, level, nearest_ob_direction, nearest_ob_low
+            FROM smc_structure_events
+            WHERE code IN :codes
+              AND market_type = 'CN'
+              AND period = 'daily'
+              AND trade_date >= CAST(:start_s AS date)
+              AND trade_date <= CAST(:end_s AS date)
+              AND event_key IN ('choch_bullish', 'bos_bullish')
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        for i in range(0, len(uniq), max(1, int(chunk_size))):
+            chunk = uniq[i : i + int(chunk_size)]
+            rows = db.execute(sql, {"codes": chunk, "start_s": start_buf_s, "end_s": end_s}).fetchall()
+            if not isinstance(rows, (list, tuple)):
+                return None
+            for r in rows:
+                c = str(r[0])
+                if c not in by_code:
+                    continue
+                by_code[c].append(
+                    {
+                        "date": str(r[1])[:10],
+                        "event_key": r[2],
+                        "level": r[3],
+                        "ob_dir": r[4],
+                        "ob_low": r[5],
+                    }
+                )
+    except Exception as e:
+        logger.debug("URT 回测批量预取SMC失效价失败，回退逐笔查询: %s", e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return None
+
+    out: Dict[str, Tuple[List[str], List[Dict[str, Any]]]] = {}
+    for c, evs in by_code.items():
+        evs.sort(key=lambda e: e["date"])
+        out[c] = ([e["date"] for e in evs], evs)
+    return out
+
+
+def _lookup_prefetched_smc_invalidation(
+    smc_map: Optional[Dict[str, Tuple[List[str], List[Dict[str, Any]]]]],
+    code: str,
+    asof: str,
+) -> Tuple[bool, Optional[float]]:
+    """返回 (是否命中预取缓存, 失效价)。"""
+    if not smc_map or code not in smc_map:
+        return False, None
+    dates_asc, evs_asc = smc_map[code]
+    day = str(asof)[:10]
+    idx = bisect_right(dates_asc, day) - 1
+    if idx < 0:
+        return True, None
+    ev = evs_asc[idx]
+    try:
+        ev_dt = datetime.strptime(ev["date"], "%Y-%m-%d").date()
+        asof_dt = datetime.strptime(day, "%Y-%m-%d").date()
+        if (asof_dt - ev_dt).days > 12:
+            return True, None
+    except ValueError:
+        pass
+    from backend_core.analysis.smc_price import invalidation_from_event
+
+    return True, invalidation_from_event(ev)
+
+
+def _compute_portfolio_metrics(
+    details: Sequence[Dict[str, Any]],
+    *,
+    max_concurrent_positions: int = 5,
+) -> Dict[str, Any]:
+    """按等权槽位账本计算组合累计收益、最大回撤、收益回撤比与资金曲线（同日多笔平仓合并结算，避免虚假回撤）。"""
+    max_n = max(1, min(50, int(max_concurrent_positions or 5)))
+    frac = 1.0 / float(max_n)
+    ranked = sorted(
+        details or [],
+        key=lambda r: (str(r.get("entry_date") or ""), -float(r.get("score") or 0.0)),
+    )
+
+    cash = 1.0
+    open_pos: List[Dict[str, Any]] = []
+    taken = 0
+    skipped = 0
+    peak = 1.0
+    max_dd = 0.0
+    in_recovery = False
+    cur_recovery = 0
+    recovery_steps = 0
+    curve: List[Dict[str, Any]] = []
+
+    def _equity() -> float:
+        return cash + sum(float(p["notional"]) for p in open_pos)
+
+    def _mark(dt: str) -> None:
+        nonlocal peak, max_dd, in_recovery, cur_recovery, recovery_steps
+        eq = _equity()
+        if eq > peak:
+            peak = eq
+            if in_recovery:
+                recovery_steps = max(recovery_steps, cur_recovery)
+                in_recovery = False
+                cur_recovery = 0
+        dd = (eq / peak - 1.0) if peak > 0 else 0.0
+        if dd < max_dd:
+            max_dd = dd
+        if dd < 0:
+            in_recovery = True
+            cur_recovery += 1
+        curve.append(
+            {
+                "date": dt,
+                "equity": round(eq, 6),
+                "drawdown_pct": round(abs(dd) * 100.0, 2),
+            }
+        )
+
+    def _release(asof: str) -> None:
+        nonlocal cash
+        by_exit: Dict[str, List[Dict[str, Any]]] = {}
+        still: List[Dict[str, Any]] = []
+        for pos in open_pos:
+            ed = str(pos["exit"])
+            if ed <= asof:
+                by_exit.setdefault(ed, []).append(pos)
+            else:
+                still.append(pos)
+        if not by_exit:
+            return
+        # 按出场日依次结算：同一出场日先全部兑现回现金，再记录当日组合净值
+        remaining = list(still)
+        for ed in sorted(by_exit.keys()):
+            batch = by_exit[ed]
+            for pos in batch:
+                cash += float(pos["notional"]) * (1.0 + float(pos["pnl"]))
+            # 此时 open_pos 应仅包含尚未到期的仓位 + 晚于 ed 的仓位
+            later = [p for d2, ps in by_exit.items() if d2 > ed for p in ps]
+            open_pos[:] = remaining + later
+            _mark(ed)
+        open_pos[:] = remaining
+
+    for r in ranked:
+        entry = str(r.get("entry_date") or "")[:10]
+        exit_d = str(r.get("exit_date") or entry)[:10]
+        pnl = float(r.get("pnl_pct") or 0.0) / 100.0
+        _release(entry)
+        eq = _equity()
+        reserve = frac * eq
+        if len(open_pos) >= max_n or eq <= 0 or cash + 1e-9 < reserve:
+            skipped += 1
+            continue
+        cash -= reserve
+        open_pos.append({"exit": exit_d, "notional": reserve, "pnl": pnl})
+        taken += 1
+
+    _release("9999-12-31")
+    if in_recovery:
+        recovery_steps = max(recovery_steps, cur_recovery)
+    final_eq = _equity()
+    cum_ret_pct = round((final_eq - 1.0) * 100.0, 2)
+    max_dd_pct = round(abs(max_dd) * 100.0, 2)
+    calmar = round(cum_ret_pct / max_dd_pct, 4) if max_dd_pct > 1e-6 else None
+    return {
+        "max_concurrent_positions": max_n,
+        "position_fraction": round(frac, 4),
+        "taken_trades": taken,
+        "skipped_trades": skipped,
+        "final_equity": round(final_eq, 6),
+        "cumulative_return_pct": cum_ret_pct,
+        "max_drawdown_pct": max_dd_pct,
+        "calmar_ratio": calmar,
+        "max_drawdown_recovery_steps": int(recovery_steps),
+        "equity_curve": curve,
+    }
+
+
+def _build_optimization_advice(
+    summary: Dict[str, Any],
+    details: Sequence[Dict[str, Any]],
+    cfg: Dict[str, Any],
+) -> List[Dict[str, str]]:
+    """基于回测实证指标自动生成结构化诊断与优化建议（供管理端与 PDF 报告展示）。"""
+    advice: List[Dict[str, str]] = []
+    total = int(summary.get("total_signals") or len(details) or 0)
+    if total <= 0:
+        return [
+            {
+                "level": "warning",
+                "category": "样本量",
+                "title": "区间内无成交信号",
+                "detail": "当前区间和参数口径下未产生有效成交记录。",
+                "suggestion": "建议检查行情数据覆盖、大盘趋势滤网或适当放宽 min_score（如 65）重新验证。",
+            }
+        ]
+
+    avg_pnl = float(summary.get("avg_pnl_pct") or 0.0)
+    win_rate = float(summary.get("win_rate") or 0.0)
+    pf = summary.get("profit_factor")
+    pm = summary.get("portfolio_metrics") if isinstance(summary.get("portfolio_metrics"), dict) else {}
+    ses = summary.get("structure_exit_stats") if isinstance(summary.get("structure_exit_stats"), dict) else {}
+    cmpd = summary.get("hit_rate_compare") if isinstance(summary.get("hit_rate_compare"), dict) else {}
+    regime = summary.get("market_regime_filter") if isinstance(summary.get("market_regime_filter"), dict) else {}
+
+    # 1. 整体表现评级
+    pf_txt = f"{float(pf):.2f}" if pf is not None else "—"
+    cum_txt = f"{pm.get('cumulative_return_pct'):+.2f}%" if pm.get("cumulative_return_pct") is not None else "—"
+    dd_txt = f"{pm.get('max_drawdown_pct'):.2f}%" if pm.get("max_drawdown_pct") is not None else "—"
+    if avg_pnl >= 2.0 and (pf is None or float(pf) >= 1.8):
+        advice.append(
+            {
+                "level": "success",
+                "category": "整体表现",
+                "title": "策略净期望与盈亏比表现优秀",
+                "detail": f"样本 {total} 笔，胜率 {win_rate * 100:.1f}%，净均盈 {avg_pnl:+.2f}%，PF={pf_txt}，组合累计 {cum_txt} / 最大回撤 {dd_txt}。",
+                "suggestion": "当前口径质量较高，可作为核心实盘/观察基线持续跟踪样本外稳定性。",
+            }
+        )
+    elif avg_pnl > 0:
+        advice.append(
+            {
+                "level": "info",
+                "category": "整体表现",
+                "title": "策略保持正期望，仍有提效空间",
+                "detail": f"样本 {total} 笔，胜率 {win_rate * 100:.1f}%，净均盈 {avg_pnl:+.2f}%，PF={pf_txt}，组合累计 {cum_txt} / 最大回撤 {dd_txt}。",
+                "suggestion": "建议结合下方因子分桶与大盘滤网状态进一步收敛弱势样本。",
+            }
+        )
+    else:
+        advice.append(
+            {
+                "level": "danger",
+                "category": "整体表现",
+                "title": "策略净收益为负，需收紧选股或滤网",
+                "detail": f"样本 {total} 笔，胜率 {win_rate * 100:.1f}%，净均盈 {avg_pnl:+.2f}%，PF={pf_txt}。",
+                "suggestion": "建议优先确认是否已开启大盘趋势滤网（000300≥MA20）及排除 RR≥4.0，且避免将 min_score 降至 65 以下。",
+            }
+        )
+
+    # 2. 样本量与信号密度诊断
+    if total < 30:
+        advice.append(
+            {
+                "level": "warning",
+                "category": "信号密度",
+                "title": f"年度/区间成交样本偏少（仅 {total} 笔）",
+                "detail": "现行 3 倍放量硬筛与换手相对倍数罚分、过热扣分叠加，导致部分高质买点得分被压至 65～70 区间。",
+                "suggestion": "若希望提升交易频次与组合资金利用率，可在保持大盘滤网与 RR<4.0 的前提下，对照评估 min_score=65 或启用 yang_medium_score_mode='excess'。",
+            }
+        )
+
+    # 3. 利润回吐缺口诊断
+    gap = cmpd.get("max_gain_vs_actual_pnl_gap")
+    if gap is not None and float(gap) >= 8.0:
+        advice.append(
+            {
+                "level": "info",
+                "category": "出场留存",
+                "title": f"观察期最大涨幅与实得盈亏回吐偏大（缺口 {float(gap):.2f}%）",
+                "detail": f"平均最大涨幅 {summary.get('avg_max_gain_pct')}% vs 实际净均盈 {avg_pnl:+.2f}%，移动止盈为主要离场通道。",
+                "suggestion": "实证表明延迟武装或 ATR 缩窄止损均会降低净收益，建议维持当前 intraday 保护与 P0 限价分批止盈口径，重点从选股端提升趋势延续性。",
+            }
+        )
+
+    # 4. 结构止损与过窄回退归因
+    stop_rate = float(ses.get("structure_stop_rate") or 0.0)
+    tight_rate = float(ses.get("fallback_stop_too_tight_rate") or 0.0)
+    if stop_rate >= 0.25:
+        advice.append(
+            {
+                "level": "warning",
+                "category": "止损结构",
+                "title": f"结构止损占比较高（{stop_rate * 100:.1f}%）",
+                "detail": "过多交易在短期正常波动中触发结构止损，可能与入场位置偏离支撑或止损距离过窄有关。",
+                "suggestion": "建议维持 min_stop_distance_pct=0.03 安全回退保护（-8%），避免在结构止损上叠加过紧的 ATR 收窄。",
+            }
+        )
+    elif tight_rate >= 0.25:
+        advice.append(
+            {
+                "level": "info",
+                "category": "止损保护",
+                "title": f"近支撑止损过窄回退占比 {tight_rate * 100:.1f}%",
+                "detail": f"共 {ses.get('fallback_stop_too_tight') or 0} 笔近支撑买点触发 P0 安全回退（-8%），避免了极近支撑被洗盘扫损或静默丢单。",
+                "suggestion": "该保护机制运行正常，后续可结合不同波动率板块继续微调 structure_fallback_stop_loss_pct。",
+            }
+        )
+
+    # 5. 大盘趋势 Regime 滤网状态
+    if regime.get("enabled"):
+        blocked = int(regime.get("blocked_days") or 0)
+        advice.append(
+            {
+                "level": "success",
+                "category": "大盘滤网",
+                "title": f"大盘趋势滤网已生效（{regime.get('index_code')} ≥ MA{regime.get('ma_period')}）",
+                "detail": f"区间内共自动屏蔽 {blocked} 个大盘弱势交易日，有效回避熊市/震荡下跌期的连阳假突破。",
+                "suggestion": "建议实盘选股与回测保持同步开启；如偏重小盘题材，可后续对照中证1000/创业板指 MA20。",
+            }
+        )
+    else:
+        advice.append(
+            {
+                "level": "warning",
+                "category": "大盘滤网",
+                "title": "未启用大盘趋势 Regime 滤网",
+                "detail": "历史全市场实证显示，沪深300 跌破 MA20 期间 URT 胜率显著下降且易出现系统性回撤。",
+                "suggestion": "建议开启 market_regime_filter_enabled=true（基准 000300 MA20）。",
+            }
+        )
+
+    # 6. 超高 RR 过滤与组合并发提示
+    ex_rr = cfg.get("exclude_structure_rr_ge")
+    if ex_rr is None or float(ex_rr or 0) <= 0:
+        advice.append(
+            {
+                "level": "warning",
+                "category": "因子风控",
+                "title": "未开启超高盈亏比（RR≥4.0）排除闸",
+                "detail": "实证发现 RR≥4.0 往往对应上方缺乏近期有效阻力参照或分母失真，样本胜率与 PF 显著偏低。",
+                "suggestion": "建议开启 exclude_structure_rr_ge=4.0 与 structure_rr_score_cap_enabled=true。",
+            }
+        )
+    skipped = int(pm.get("skipped_trades") or 0)
+    if skipped > 0 and total > 0 and skipped / total >= 0.35:
+        advice.append(
+            {
+                "level": "info",
+                "category": "仓位并发",
+                "title": f"信号扎堆导致 {skipped}/{total} 笔因并发槽位上限跳过",
+                "detail": f"当前按 {pm.get('max_concurrent_positions')} 槽等权模拟，强势行情日可能同日出现多条买点。",
+                "suggestion": "实盘建议按综合得分降序叠加同板块上限（cap_signals_by_board）择优开仓，分散行业集中度。",
+            }
+        )
+
+    return advice
 
 
 def _trading_dates(db: Session, start: str, end: str) -> List[str]:
@@ -665,8 +1164,10 @@ def run_urt_backtest(
     config_overrides: Optional[Dict[str, Any]] = None,
     signal_filter: Optional[Dict[str, Any]] = None,
     signal_quality_mode: Optional[str] = None,
+    preloaded_signals_by_date: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     from .signal_detector import (
+        _atr_from_bars_desc,
         _compute_structure_levels,
         compute_weak_structure_levels,
         evaluate_exit_rules,
@@ -724,8 +1225,9 @@ def run_urt_backtest(
         pool = [str(c).strip().zfill(6) if str(c).strip().isdigit() else str(c).strip() for c in stock_pool]
 
     # 全市场/大池：无预计算时先按时间范围补齐一次，再读 trace 做交易回测
+    use_preloaded = preloaded_signals_by_date is not None
     precompute_meta: Dict[str, Any] = {}
-    if use_trace and resolved_id is not None:
+    if (not use_preloaded) and use_trace and resolved_id is not None:
         try:
             precompute_meta = _ensure_trace_for_backtest_range(
                 db,
@@ -746,10 +1248,10 @@ def run_urt_backtest(
 
     details: List[Dict[str, Any]] = []
     cooldown: Dict[str, str] = {}  # code -> next allowed signal date
-    use_trace_ok = bool(use_trace and resolved_id is not None)
-    trade_progress_start = 45 if use_trace_ok else 85
+    use_trace_ok = bool((not use_preloaded) and use_trace and resolved_id is not None)
+    trade_progress_start = 45 if (use_trace_ok or use_preloaded) else 85
     realtime_hits_by_date: Dict[str, List[Dict[str, Any]]] = {}
-    if not use_trace_ok:
+    if (not use_preloaded) and (not use_trace_ok):
         stocks = loader.list_a_share_candidates(stock_codes=pool)
         if pool:
             allow = set(pool)
@@ -772,6 +1274,98 @@ def run_urt_backtest(
         if progress_cb:
             progress_cb(trade_progress_start, "区间扫描完成，开始模拟交易")
 
+    try:
+        round_trip_cost = max(0.0, float(cfg.get("backtest_round_trip_cost_pct") or 0.0))
+    except (TypeError, ValueError):
+        round_trip_cost = 0.0
+    cost_pp = round_trip_cost * 100.0
+    arm_mode_cfg = str(cfg.get("structure_protect_arm_mode") or "intraday").strip().lower()
+    if arm_mode_cfg not in ("intraday", "next_day", "close"):
+        arm_mode_cfg = "intraday"
+
+    regime_enabled = bool(cfg.get("market_regime_filter_enabled"))
+    regime_index_code = str(cfg.get("market_regime_index_code") or "000300").strip() or "000300"
+    try:
+        regime_ma_period = max(2, int(cfg.get("market_regime_ma_period") or 20))
+    except (TypeError, ValueError):
+        regime_ma_period = 20
+    regime_map: Dict[str, bool] = (
+        _load_market_regime_map(
+            db,
+            index_code=regime_index_code,
+            ma_period=regime_ma_period,
+            end_date=end_date,
+        )
+        if regime_enabled
+        else {}
+    )
+    regime_blocked_days = 0
+
+    # P3 批量预取：消除主循环中 N+1 的 _future_bars 与 lookup_breakout_invalidation 查询
+    prefetch_codes: List[str] = []
+    if use_preloaded:
+        prefetch_codes = sorted(
+            {
+                str(s.get("code") or "").strip()
+                for rows in (preloaded_signals_by_date or {}).values()
+                for s in (rows or [])
+                if isinstance(s, dict) and s.get("code")
+            }
+        )
+    elif use_trace_ok and resolved_id is not None:
+        try:
+            c_rows = db.execute(
+                text(
+                    """
+                    SELECT DISTINCT code
+                    FROM urt_signal_trace
+                    WHERE config_id = :cid
+                      AND buy_signal = true
+                      AND code <> '__URT_SCANNED__'
+                      AND CAST(date AS TEXT) >= :s
+                      AND CAST(date AS TEXT) <= :e
+                    """
+                ),
+                {"cid": int(resolved_id), "s": str(start_date)[:10], "e": str(end_date)[:10]},
+            ).fetchall()
+            prefetch_codes = [str(r[0]).strip() for r in c_rows if r and r[0]]
+        except Exception:
+            prefetch_codes = []
+    elif realtime_hits_by_date:
+        prefetch_codes = sorted(
+            {
+                str(s.get("code") or "").strip()
+                for rows in realtime_hits_by_date.values()
+                for s in (rows or [])
+                if isinstance(s, dict) and s.get("code")
+            }
+        )
+    if pool and prefetch_codes:
+        allow_p = set(pool)
+        prefetch_codes = [c for c in prefetch_codes if c in allow_p]
+
+    prefetched_future_bars = (
+        _prefetch_future_bars_map(
+            db,
+            prefetch_codes,
+            start_date=dates[0],
+            end_date=dates[-1],
+            horizon_days=int(horizon_days),
+        )
+        if prefetch_codes
+        else None
+    )
+    prefetched_smc_map = (
+        _prefetch_smc_invalidation_map(
+            db,
+            prefetch_codes,
+            start_date=dates[0],
+            end_date=dates[-1],
+        )
+        if (prefetch_codes and mode == "structure_exit")
+        else None
+    )
+
     for i, d in enumerate(dates):
         if cancel_check and cancel_check():
             break
@@ -781,8 +1375,19 @@ def run_urt_backtest(
             )
             progress_cb(min(99, pct), f"扫描交易日 {d}")
 
+        if regime_enabled and regime_map and regime_map.get(d) is False:
+            regime_blocked_days += 1
+            continue
+
         signals: List[Dict[str, Any]] = []
-        if use_trace_ok:
+        if use_preloaded:
+            ms_need = float(cfg.get("min_score") or 0)
+            signals = [
+                deepcopy(s)
+                for s in (preloaded_signals_by_date.get(d) or [])
+                if isinstance(s, dict) and float(s.get("score") or 0) >= ms_need
+            ]
+        elif use_trace_ok:
             try:
                 signals = query_buy_signals_for_date(
                     db,
@@ -794,7 +1399,7 @@ def run_urt_backtest(
                 signals = []
 
         need_realtime = False
-        if not signals:
+        if (not use_preloaded) and (not signals):
             if use_trace_ok:
                 # 仅「全市场/池级」未覆盖时回退实时；零星个股 trace 不算覆盖
                 covered = dates_ready_for_universe_backtest(
@@ -860,7 +1465,9 @@ def run_urt_backtest(
                 if cd and (d <= cd if mode == "hit_rate" else d < cd):
                     continue
             # 信号日之后 horizon_days 根 K 线为观察窗（首根为入场日）
-            future = _future_bars(db, code, d, horizon_days)
+            future = _slice_future_bars(prefetched_future_bars, code, d, horizon_days)
+            if future is None:
+                future = _future_bars(db, code, d, horizon_days)
             if not future or future[0].get("open") is None or float(future[0]["open"]) <= 0:
                 continue
             entry_date = future[0]["date"]
@@ -923,6 +1530,8 @@ def run_urt_backtest(
                 pnl_pct = (
                     (exit_price - entry_price) / entry_price * 100.0 if entry_price else 0.0
                 )
+                gross_pnl_pct = round(pnl_pct, 2)
+                net_pnl_pct = round(pnl_pct - cost_pp, 2) if cost_pp > 0 else gross_pnl_pct
                 row_out: Dict[str, Any] = {
                     "code": code,
                     "name": sig.get("name") or "",
@@ -943,7 +1552,8 @@ def run_urt_backtest(
                     "exit_date": exit_date,
                     "exit_price": round(exit_price, 4),
                     "exit_reason": "horizon_end",
-                    "pnl_pct": round(pnl_pct, 2),
+                    "gross_pnl_pct": gross_pnl_pct,
+                    "pnl_pct": net_pnl_pct,
                     "bars_held": len(future),
                 }
                 enrich_detail_with_factors(row_out, sig, future, entry_price)
@@ -1031,14 +1641,23 @@ def run_urt_backtest(
                         }
                         structure_source = weak.get("structure_source") or "weak_swing"
 
-                smc_stop = None
-                try:
-                    from backend_core.analysis.smc_price import lookup_breakout_invalidation
+                sig_atr = sig_st.get("atr")
+                if sig_atr is None and bool(cfg.get("structure_atr_stop_enabled")):
+                    if not hist_bars:
+                        hist_bars = _history_bars_until(db, code, d, 30)
+                    sig_atr = _atr_from_bars_desc(hist_bars)
 
-                    smc_stop = lookup_breakout_invalidation(db, code, d)
-                except Exception:
-                    logger.exception("URT回测读取SMC失效价失败 %s %s", code, d)
-                    smc_stop = None
+                smc_hit, smc_stop = _lookup_prefetched_smc_invalidation(
+                    prefetched_smc_map, code, d
+                )
+                if not smc_hit:
+                    try:
+                        from backend_core.analysis.smc_price import lookup_breakout_invalidation
+
+                        smc_stop = lookup_breakout_invalidation(db, code, d)
+                    except Exception:
+                        logger.exception("URT回测读取SMC失效价失败 %s %s", code, d)
+                        smc_stop = None
                 struct_levels = resolve_structure_exit_levels(
                     entry_price=entry_price,
                     nearest_support=sig_st.get("nearest_support"),
@@ -1049,6 +1668,7 @@ def run_urt_backtest(
                     target_pct=float(target_lo),
                     structure_source=structure_source,
                     smc_invalidation=smc_stop,
+                    atr=sig_atr,
                 )
                 struct_levels["kde_ok"] = sig_st.get("kde_ok")
                 struct_levels["structure_rr"] = sig_st.get("structure_rr")
@@ -1056,15 +1676,6 @@ def run_urt_backtest(
                 struct_levels["confluence_ok"] = sig_st.get("confluence_ok")
                 if not struct_levels.get("structure_source"):
                     struct_levels["structure_source"] = structure_source
-                stop_px = struct_levels.get("stop_price")
-                stop_basis = str(struct_levels.get("stop_basis") or "")
-                if stop_px is not None and "fallback" not in stop_basis:
-                    try:
-                        dist = (float(entry_price) - float(stop_px)) / float(entry_price)
-                    except (TypeError, ValueError, ZeroDivisionError):
-                        dist = None
-                    if dist is not None and dist < float(cfg.get("min_stop_distance_pct") or 0.03):
-                        continue
                 exit_date = future[-1].get("date") or entry_date
                 exit_price = float(future[-1].get("close") or entry_price)
                 exit_reason = "horizon_end"
@@ -1105,6 +1716,8 @@ def run_urt_backtest(
                     if cl is None:
                         cl = bar.get("open") if bar.get("open") is not None else entry_price
                     cl_f = float(cl)
+                    op_raw = bar.get("open")
+                    op_f = float(op_raw) if op_raw is not None else None
                     hi = bar.get("high")
                     if hi is None:
                         hi = cl_f
@@ -1138,6 +1751,7 @@ def run_urt_backtest(
                         entry_price=entry_price,
                         last_close=cl_f,
                         last_high=hi_f,
+                        last_open=op_f,
                         stop_price=cur_stop,
                         target_price=cur_target,
                         target_basis=cur_target_basis,
@@ -1154,6 +1768,7 @@ def run_urt_backtest(
                         and bool(pct_trail_en)
                         and remaining_frac > 1e-9
                     ):
+                        prev_armed = protect_armed
                         protect_armed = True
                         cur_target = None
                         cur_target_basis = "pct_target_trail"
@@ -1162,7 +1777,7 @@ def run_urt_backtest(
                             peak_high=peak_hold,
                             last_close=cl_f,
                             stop_price=cur_stop,
-                            armed=True,
+                            armed=True if arm_mode_cfg == "intraday" else prev_armed,
                             cfg=cfg,
                         )
                         cur_stop = prot2.get("stop_price")
@@ -1183,19 +1798,25 @@ def run_urt_backtest(
                         and not partial_taken
                         and remaining_frac >= 0.999
                     ):
+                        fill_px = float(
+                            hit_exit.get("exit_price")
+                            if hit_exit.get("exit_price") is not None
+                            else (cur_target if cur_target is not None else cl_f)
+                        )
                         partial_taken = True
                         remaining_frac = max(0.0, 1.0 - partial_frac)
-                        partial_exit_price = cl_f
+                        partial_exit_price = fill_px
                         partial_exit_date = bar.get("date")
                         cur_target = None
                         cur_target_basis = "structure_partial_remain"
+                        prev_armed = protect_armed
                         protect_armed = True
                         prot2 = step_structure_fallback_protection(
                             entry_price=entry_price,
                             peak_high=peak_hold,
                             last_close=cl_f,
                             stop_price=cur_stop,
-                            armed=True,
+                            armed=True if arm_mode_cfg == "intraday" else prev_armed,
                             cfg=cfg,
                         )
                         cur_stop = prot2.get("stop_price")
@@ -1203,7 +1824,7 @@ def run_urt_backtest(
                             cur_stop_basis = str(prot2.get("protect_basis"))
                         if remaining_frac <= 1e-9:
                             exit_date = bar.get("date") or exit_date
-                            exit_price = cl_f
+                            exit_price = fill_px
                             exit_reason = "structure_target"
                             bars_held = bi + 1
                             break
@@ -1216,7 +1837,11 @@ def run_urt_backtest(
                         continue
 
                     exit_date = bar.get("date") or exit_date
-                    exit_price = cl_f
+                    exit_price = float(
+                        hit_exit.get("exit_price")
+                        if hit_exit.get("exit_price") is not None
+                        else cl_f
+                    )
                     exit_reason = reason
                     bars_held = bi + 1
                     break
@@ -1234,16 +1859,8 @@ def run_urt_backtest(
                     struct_levels["_partial_exit_date"] = partial_exit_date
                     struct_levels["_remaining_frac"] = remaining_frac
                     struct_levels["_weighted_pnl_pct"] = round(weighted_pnl, 2)
-                    if exit_reason == "horizon_end" and remaining_frac < 0.999:
-                        # 余仓到期：总原因仍记为 horizon，但已有分批
-                        pass
-                    elif exit_reason == "structure_target" and remaining_frac < 1e-9:
-                        pass
-                    elif partial_taken and exit_reason not in (
-                        "structure_target",
-                        "pct_target",
-                    ):
-                        # 首腿阻力分批 + 余仓其它原因
+                    if exit_reason not in ("structure_target", "pct_target"):
+                        # 首腿阻力分批 + 余仓其它原因（含到期平仓 horizon_end）
                         struct_levels["_exit_reason_combo"] = f"structure_target+{exit_reason}"
             elif mode == "risk_exit":
                 closes: List[float] = []
@@ -1288,6 +1905,8 @@ def run_urt_backtest(
             pnl_pct = (exit_price - entry_price) / entry_price * 100.0
             if mode == "structure_exit" and struct_levels.get("_weighted_pnl_pct") is not None:
                 pnl_pct = float(struct_levels["_weighted_pnl_pct"])
+            gross_pnl_pct = round(pnl_pct, 2)
+            net_pnl_pct = round(pnl_pct - cost_pp, 2) if cost_pp > 0 else gross_pnl_pct
             # 结构止损后冷却到原观察期末，避免同一窗口内再次开仓。
             obs_end_cd = str((future[-1].get("date") if future else "") or exit_date or "")
             if str(exit_reason or "") == "structure_stop" and obs_end_cd:
@@ -1312,7 +1931,8 @@ def run_urt_backtest(
                 "hit_in_band": hit_in_band,
                 "max_high": round(max_high, 4),
                 "max_gain_pct": round(max_gain * 100.0, 2),
-                "pnl_pct": round(pnl_pct, 2),
+                "gross_pnl_pct": gross_pnl_pct,
+                "pnl_pct": net_pnl_pct,
                 "bars_held": bars_held,
             }
             enrich_detail_with_factors(row_out, sig, future, entry_price)
@@ -1332,6 +1952,7 @@ def run_urt_backtest(
                         "kde_reason": struct_levels.get("kde_reason"),
                         "structure_rr": struct_levels.get("structure_rr"),
                         "fallback_stop_loss_pct": struct_levels.get("fallback_stop_loss_pct"),
+                        "atr_stop_applied": bool(struct_levels.get("atr_stop_applied")),
                         "partial_exit": bool(struct_levels.get("_partial_taken")),
                         "partial_frac": struct_levels.get("_partial_frac"),
                         "partial_exit_price": struct_levels.get("_partial_exit_price"),
@@ -1349,6 +1970,14 @@ def run_urt_backtest(
     in_band_n = sum(1 for r in details if r.get("hit_in_band"))
     wins = sum(1 for r in details if float(r.get("pnl_pct") or 0) > 0)
     avg_pnl = sum(float(r.get("pnl_pct") or 0) for r in details) / total if total else 0.0
+    avg_gross_pnl = (
+        sum(float(r.get("gross_pnl_pct") if r.get("gross_pnl_pct") is not None else (r.get("pnl_pct") or 0)) for r in details) / total
+        if total
+        else 0.0
+    )
+    gross_win = sum(float(r.get("pnl_pct") or 0) for r in details if float(r.get("pnl_pct") or 0) > 0)
+    gross_loss = abs(sum(float(r.get("pnl_pct") or 0) for r in details if float(r.get("pnl_pct") or 0) < 0))
+    profit_factor = round(gross_win / gross_loss, 4) if gross_loss > 1e-9 else None
     avg_max_gain = (
         sum(float(r.get("max_gain_pct") or 0) for r in details) / total if total else 0.0
     )
@@ -1390,6 +2019,7 @@ def run_urt_backtest(
     if mode == "structure_exit" and total:
         fb_no = sum(1 for r in details if r.get("fallback_reason") == "no_support")
         fb_above = sum(1 for r in details if r.get("fallback_reason") == "stop_above_entry")
+        fb_tight = sum(1 for r in details if r.get("fallback_reason") == "stop_too_tight")
         weak_n = sum(
             1
             for r in details
@@ -1397,9 +2027,18 @@ def run_urt_backtest(
         )
         kde_re_n = sum(1 for r in details if r.get("structure_source") == "kde_recomputed")
         partial_n = sum(1 for r in details if r.get("partial_exit"))
+        st_full = exit_reason_dist.get("structure_target", 0)
+        st_partial = sum(
+            1
+            for r in details
+            if r.get("partial_exit") and str(r.get("exit_reason") or "") != "structure_target"
+        )
+        st_total = st_full + st_partial
         structure_exit_stats = {
             "structure_stop": exit_reason_dist.get("structure_stop", 0),
-            "structure_target": exit_reason_dist.get("structure_target", 0),
+            "structure_target": st_total,
+            "structure_target_full": st_full,
+            "structure_target_partial": st_partial,
             "pct_target": exit_reason_dist.get("pct_target", 0),
             "price_stop": exit_reason_dist.get("price_stop", 0),
             "breakeven_stop": exit_reason_dist.get("breakeven_stop", 0),
@@ -1413,13 +2052,16 @@ def run_urt_backtest(
             ),
             "fallback_no_support": fb_no,
             "fallback_stop_above_entry": fb_above,
+            "fallback_stop_too_tight": fb_tight,
             "fallback_no_support_rate": round(fb_no / total, 4),
             "fallback_stop_above_entry_rate": round(fb_above / total, 4),
+            "fallback_stop_too_tight_rate": round(fb_tight / total, 4),
             "weak_structure_count": weak_n,
             "weak_structure_rate": round(weak_n / total, 4),
             "kde_recomputed_count": kde_re_n,
+            "atr_stop_count": sum(1 for r in details if r.get("atr_stop_applied")),
             "structure_stop_rate": round(exit_reason_dist.get("structure_stop", 0) / total, 4),
-            "structure_target_rate": round(exit_reason_dist.get("structure_target", 0) / total, 4),
+            "structure_target_rate": round(st_total / total, 4),
             "pct_target_rate": round(exit_reason_dist.get("pct_target", 0) / total, 4),
         }
 
@@ -1492,6 +2134,13 @@ def run_urt_backtest(
         "stock_pool_size": len(pool) if pool else None,
         "risk_params": trade_meta["risk_params"],
         "trade_logic": trade_meta["trade_logic"],
+        "round_trip_cost_pct": round(round_trip_cost, 6),
+        "market_regime_filter": {
+            "enabled": regime_enabled,
+            "index_code": regime_index_code,
+            "ma_period": regime_ma_period,
+            "blocked_days": regime_blocked_days,
+        },
         "precompute": precompute_meta or None,
     }
     if mode == "hit_rate":
@@ -1505,12 +2154,19 @@ def run_urt_backtest(
             "win_count": wins,
             "win_rate": round(wins / total, 4) if total else 0.0,
             "avg_pnl_pct": round(avg_pnl, 2),
+            "avg_gross_pnl_pct": round(avg_gross_pnl, 2),
+            "profit_factor": profit_factor,
             "avg_bars_held": round(avg_bars, 2),
+            "portfolio_metrics": _compute_portfolio_metrics(
+                details,
+                max_concurrent_positions=int(cfg.get("backtest_max_concurrent_positions") or 5),
+            ),
             "hit_rate_compare": hit_rate_compare,
             "exit_reason_dist": exit_reason_dist,
             "structure_exit_stats": structure_exit_stats,
             "monthly_returns": monthly_returns,
         }
+        summary["optimization_advice"] = _build_optimization_advice(summary, details, cfg)
     if progress_cb:
         progress_cb(100, "回测完成")
     return {"summary": summary, "details": details}

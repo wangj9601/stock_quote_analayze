@@ -17,13 +17,178 @@ from backend_core.strategies.precompute_progress import maybe_log_precompute_pro
 from .bottom_detector import detect_bottom
 from .config import SBBRConfigManager
 from .data_loader import SBBRDataLoader, _norm_code
-from .defense_exit import calc_defense_band, check_defense_breach, evaluate_exit_factors
+from .defense_exit import (
+    calc_defense_band,
+    calc_effective_defense_band,
+    check_defense_breach,
+    evaluate_exit_factors,
+)
 from .entry_detector import detect_entry
 from .position_advisor import advise_position
 from .size_filter import evaluate_size
 from .support_confirm import evaluate_support_confirm
 
 logger = logging.getLogger(__name__)
+
+
+def _calc_avg_amount_20d_wan(bars: List[Dict[str, Any]], days: int = 20) -> Optional[float]:
+    """计算近 N 日日均成交额（万元）。全缺失或全为 0 时返回 None（不误杀）。"""
+    if not bars:
+        return None
+    tail = bars[-days:]
+    amts: List[float] = []
+    for b in tail:
+        raw = b.get("amount")
+        if raw is None:
+            continue
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            amts.append(v)
+    if not amts:
+        return None
+    return (sum(amts) / float(len(amts))) / 1e4
+
+
+def compute_sbbr_score(
+    *,
+    close: float,
+    size: Dict[str, Any],
+    bottom: Dict[str, Any],
+    entry: Dict[str, Any],
+    defense: Optional[Dict[str, Any]],
+    structure: Dict[str, Any],
+) -> Dict[str, Any]:
+    """计算 SBBR 连续质量评分（0~100），用于候选中优中选优。"""
+    # 1. 筑底质量（0~35）
+    bottom_score = 0.0
+    if bottom.get("matched"):
+        bottom_score += 12.0
+        b_det = bottom.get("detail") or {}
+        rng = bottom.get("range_pct")
+        if rng is not None:
+            # 振幅越紧致（如 0.15~0.25）得分越高
+            tightness = max(0.0, min(1.0, (0.38 - float(rng)) / 0.25))
+            bottom_score += 10.0 * tightness
+        elif bottom.get("mode") == "panic_accumulation":
+            bottom_score += 6.0
+        up_v = float(b_det.get("up_vol_avg") or 0.0)
+        dn_v = float(b_det.get("down_vol_avg") or 0.0)
+        if up_v > 0 and dn_v > 0:
+            vr = up_v / dn_v
+            bottom_score += 8.0 * max(0.0, min(1.0, (vr - 1.0) / 0.6))
+        touches = int(bottom.get("touches") or 0)
+        if 2 <= touches <= 4:
+            bottom_score += 5.0
+        elif touches > 4:
+            bottom_score += 3.0
+
+    # 2. 入场质量（0~35）
+    entry_score = 0.0
+    if entry.get("entry_signal"):
+        entry_score += 18.0
+    if entry.get("cross_up"):
+        entry_score += 4.0
+    if entry.get("shrink_ok"):
+        entry_score += 5.0
+    if entry.get("expand_ok"):
+        vr = float(entry.get("volume_ratio") or 0.0)
+        # 1.2~2.0 倍温和放量得分最高
+        if 1.15 <= vr <= 2.1:
+            entry_score += 5.0
+        else:
+            entry_score += 3.0
+    if entry.get("candle_ok"):
+        entry_score += 3.0
+
+    # 3. 盈亏比/上方空间（0~20）
+    rr_score = 0.0
+    res_candidates = [
+        x
+        for x in (bottom.get("resistance"), structure.get("nearest_resistance"))
+        if x is not None and float(x) > close
+    ]
+    resist = min(float(x) for x in res_candidates) if res_candidates else None
+    def_low = (defense or {}).get("defense_low") or bottom.get("support")
+    if close > 0 and def_low and float(def_low) > 0 and float(def_low) < close:
+        risk = max((close - float(def_low)) / close, 0.02)
+        if resist is not None:
+            reward = (resist - close) / close
+            rr = reward / risk
+            rr_score = 20.0 * max(0.0, min(1.0, rr / 3.0))
+        else:
+            # 无明确上方压制（已突破或上方空间开阔）给中等偏上分
+            rr_score = 14.0
+    elif bottom.get("matched"):
+        rr_score = 8.0
+
+    # 4. 市值契合度（0~10）：做小黄金区间 30~150 亿得分最高
+    mv_score = 0.0
+    tmv = size.get("total_mv")
+    if size.get("size_ok") and tmv is not None:
+        mv = float(tmv)
+        if 30.0 <= mv <= 150.0:
+            mv_score = 10.0
+        elif 20.0 <= mv < 30.0 or 150.0 < mv <= 220.0:
+            mv_score = 7.0
+        else:
+            mv_score = 4.0
+
+    total = round(min(100.0, bottom_score + entry_score + rr_score + mv_score), 1)
+    return {
+        "total": total,
+        "bottom": round(bottom_score, 1),
+        "entry": round(entry_score, 1),
+        "risk_reward": round(rr_score, 1),
+        "size_fit": round(mv_score, 1),
+    }
+
+
+def _resolve_share_info_asof(
+    base_info: Dict[str, Any],
+    share_history: List[Dict[str, Any]],
+    asof_date: str,
+) -> Dict[str, Any]:
+    """按历史日期 d 匹配 <= d 的最新市值记录，避免把期末未来 total_mv_yi 复用到历史日。"""
+    d = str(asof_date)[:10]
+    info = dict(base_info or {})
+    matched: Optional[Dict[str, Any]] = None
+    for rec in share_history or []:
+        qd = str(rec.get("quote_date") or "")[:10]
+        if qd and qd <= d:
+            matched = rec
+        elif qd > d:
+            break
+    if matched is not None:
+        info["total_mv_yi"] = matched.get("total_mv_yi")
+        info["circ_mv_yi"] = matched.get("circ_mv_yi")
+        if matched.get("total_shares"):
+            info["total_shares"] = matched["total_shares"]
+        if matched.get("free_float_shares"):
+            info["free_float_shares"] = matched["free_float_shares"]
+        info["mv_trade_date"] = matched.get("quote_date")
+        info["shares_source"] = "realtime_asof"
+        return info
+
+    # 没有 <= d 的实时市值快照：若 base_info 带有晚于 d 的期末市值，剥离未来市值，
+    # 改由 evaluate_size 用股本 * 当日收盘价计算（或因缺市值判定）
+    mv_d = str(info.get("mv_trade_date") or "")[:10]
+    if mv_d and mv_d > d:
+        info["total_mv_yi"] = None
+        info["circ_mv_yi"] = None
+        info["mv_trade_date"] = None
+        info["shares_source"] = "fallback_shares_x_close"
+    return info
+
+
+def _load_market_returns_any(loader: Any, *, end_date: Optional[str]) -> Any:
+    """优先拉取按日映射的大盘收益，兼容仅实现 load_market_returns 的 mock loader。"""
+    map_fn = getattr(loader, "load_market_returns_map", None)
+    if callable(map_fn):
+        return map_fn(end_date=end_date)
+    return loader.load_market_returns(end_date=end_date)
 
 
 def _find_entry_idx(bars: List[Dict[str, Any]], entry_date: Optional[str]) -> Optional[int]:
@@ -112,6 +277,7 @@ def build_sbbr_insufficient_row(
         "defense_buffer_pct": None,
         "ma20": None,
         "volume_ratio": None,
+        "sbbr_score": None,
         "box_support": None,
         "box_resistance": None,
         "window_high": None,
@@ -146,6 +312,7 @@ class SBBRStrategyEngine:
         share_info: Optional[Dict] = None,
         market_returns: Optional[List[float]] = None,
         bars: Optional[List[Dict[str, Any]]] = None,
+        skip_kde_if_no_entry: bool = False,
     ) -> Optional[Dict[str, Any]]:
         cfg = config or self.config
         scan_cfg = cfg.get("scan") or {}
@@ -165,6 +332,7 @@ class SBBRStrategyEngine:
 
         close = bars_win[-1]["close"]
         info = share_info or self.loader.load_share_map([code_n], as_of_date=asof).get(code_n) or {}
+        avg_amt_20d_wan = _calc_avg_amount_20d_wan(bars_win, days=20)
         size = evaluate_size(
             total_shares=info.get("total_shares"),
             free_float_shares=info.get("free_float_shares"),
@@ -172,11 +340,13 @@ class SBBRStrategyEngine:
             config=cfg,
             total_mv_yi=info.get("total_mv_yi"),
             circ_mv_yi=info.get("circ_mv_yi"),
+            name=info.get("name"),
+            avg_amount_20d_wan=avg_amt_20d_wan,
         )
 
         mrets = market_returns
         if mrets is None:
-            mrets = self.loader.load_market_returns(end_date=asof or bars_win[-1]["date"])
+            mrets = _load_market_returns_any(self.loader, end_date=asof or bars_win[-1]["date"])
 
         bottom = detect_bottom(bars_win, mrets, cfg)
         entry = detect_entry(
@@ -189,7 +359,7 @@ class SBBRStrategyEngine:
 
         defense = None
         if entry.get("entry_signal") and entry.get("entry_low"):
-            defense = calc_defense_band(float(entry["entry_low"]), cfg)
+            defense = calc_defense_band(float(entry["entry_low"]), cfg, bars=bars_win)
 
         # 选股日仅试探建议，不因筑底命中误触发加仓
         pos = advise_position(
@@ -201,8 +371,26 @@ class SBBRStrategyEngine:
             config=cfg,
         )
 
-        bars_desc = list(reversed(bars_full))
-        structure = compute_structure_levels(bars_desc, cfg, price=close) or empty_structure()
+        if skip_kde_if_no_entry and not entry.get("entry_signal"):
+            structure = empty_structure()
+        else:
+            bars_desc = list(reversed(bars_full))
+            structure = compute_structure_levels(bars_desc, cfg, price=close) or empty_structure()
+        score_info = compute_sbbr_score(
+            close=float(close),
+            size=size,
+            bottom=bottom,
+            entry=entry,
+            defense=defense,
+            structure=structure,
+        )
+        # 可选质量分门槛：开启 min_entry_score > 0 时拦截低分入场信号
+        min_score = float(((cfg.get("entry") or {}).get("min_entry_score") or 0.0))
+        if min_score > 0 and entry.get("entry_signal") and float(score_info["total"]) < min_score:
+            entry = dict(entry)
+            entry["entry_signal"] = False
+            entry["reason"] = "score_below_min"
+            defense = None
         box_support = bottom.get("support")
         box_resistance = bottom.get("resistance")
         bottom_detail = dict(bottom.get("detail") or {})
@@ -220,13 +408,20 @@ class SBBRStrategyEngine:
                     "reason",
                     "cross_up",
                     "shrink_ok",
+                    "shrink_ratio",
+                    "vol_quantile",
                     "expand_ok",
+                    "candle_ok",
+                    "day_gain_pct",
+                    "upper_shadow_ratio",
                     "market_ok",
                     "market_cum_ret",
                     "market_required",
                     "volume_ratio",
                 )
             },
+            "score_breakdown": score_info,
+            "avg_amount_20d_wan": avg_amt_20d_wan,
             "support": box_support,
             "resistance": box_resistance,
             "window_high": bottom.get("window_high") or bottom_detail.get("window_high"),
@@ -265,6 +460,7 @@ class SBBRStrategyEngine:
             "defense_buffer_pct": (defense or {}).get("buffer_pct"),
             "ma20": entry.get("ma20"),
             "volume_ratio": entry.get("volume_ratio"),
+            "sbbr_score": score_info["total"],
             "box_support": box_support,
             "box_resistance": box_resistance,
             "window_high": detail.get("window_high"),
@@ -345,16 +541,19 @@ class SBBRStrategyEngine:
             dated_mrets.append((idx_bars[i]["date"], ret))
 
         share_info = self.loader.load_share_map([code_n], as_of_date=end_eff).get(code_n) or {}
+        hist_fn = getattr(self.loader, "load_share_history_for_code", None)
+        share_history = hist_fn(code_n, end_date=end_eff) if callable(hist_fn) else []
 
         rows: List[Dict[str, Any]] = []
         for d in trade_dates:
-            mrets = [r for dd, r in dated_mrets if dd <= d][-mkt_lookback:]
+            mrets_map = {dd: r for dd, r in dated_mrets if dd <= d}
+            day_share = _resolve_share_info_asof(share_info, share_history, d)
             row = self.evaluate_code(
                 code_n,
                 date=d,
                 config=cfg,
-                share_info=share_info,
-                market_returns=mrets,
+                share_info=day_share,
+                market_returns=mrets_map,
                 bars=bars_all,
             )
             if not row:
@@ -417,20 +616,27 @@ class SBBRStrategyEngine:
         info = self.loader.load_share_map([code_n], as_of_date=asof or bars_full[-1]["date"]).get(code_n) or {}
         free_float = info.get("free_float_shares")
 
+        entry_idx = _find_entry_idx(bars_full, entry_date)
+        bars_post = bars_full[entry_idx:] if (entry_idx is not None and 0 <= entry_idx < len(bars_full)) else []
         if defense_anchor_low:
-            band = calc_defense_band(float(defense_anchor_low), cfg)
-            if defense_buffer_pct is not None:
-                buf = float(defense_buffer_pct)
-                band = {
-                    "defense_low": float(defense_anchor_low) * (1.0 - buf),
-                    "defense_high": float(defense_anchor_low),
-                    "buffer_pct": buf,
-                }
+            band = calc_effective_defense_band(
+                float(defense_anchor_low),
+                float(entry_price),
+                bars_post,
+                cfg,
+                buffer_pct_override=float(defense_buffer_pct) if defense_buffer_pct is not None else None,
+                bars_full=bars_full,
+            )
         else:
-            band = {"defense_low": 0.0, "defense_high": 0.0, "buffer_pct": 0.03}
+            band = {
+                "defense_low": 0.0,
+                "initial_defense_low": 0.0,
+                "defense_high": 0.0,
+                "buffer_pct": 0.03,
+                "defense_mode": "none",
+            }
 
         breach = check_defense_breach(bars_full, float(band["defense_low"]))
-        entry_idx = _find_entry_idx(bars_full, entry_date)
         exit_info = evaluate_exit_factors(
             bars_full,
             entry_price=float(entry_price),
@@ -439,7 +645,7 @@ class SBBRStrategyEngine:
             config=cfg,
         )
 
-        mrets = self.loader.load_market_returns(end_date=asof or bars_full[-1]["date"])
+        mrets = _load_market_returns_any(self.loader, end_date=asof or bars_full[-1]["date"])
         bottom = detect_bottom(bars, mrets, cfg)
         box_support = bottom.get("support")
         box_resistance = bottom.get("resistance")
@@ -515,7 +721,7 @@ class SBBRStrategyEngine:
         else:
             requested = (str(date)[:10] if date else None)
             trade_date = self.loader.resolve_effective_trade_date(requested)
-        market_returns = self.loader.load_market_returns(end_date=trade_date)
+        market_returns = _load_market_returns_any(self.loader, end_date=trade_date)
 
         if codes:
             universe_infos = self.loader.load_share_map(codes, as_of_date=trade_date)
@@ -623,12 +829,13 @@ class SBBRStrategyEngine:
             del bars_by
             gc.collect()
 
-        # 优先入场信号，其次筑底
+        # 优先入场信号，其次筑底，再按综合质量分与量能比降序
         results.sort(
             key=lambda r: (
                 1 if r.get("entry_signal") else 0,
                 1 if r.get("bottom_matched") else 0,
-                -(r.get("volume_ratio") or 0),
+                float(r.get("sbbr_score") or 0.0),
+                float(r.get("volume_ratio") or 0.0),
             ),
             reverse=True,
         )

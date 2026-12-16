@@ -34,6 +34,7 @@ def _hits_for_stock_dates(
     dates: List[str],
     cfg: Dict[str, Any],
     require_pass: bool,
+    regime_map: Optional[Dict[str, bool]] = None,
 ) -> List[Dict[str, Any]]:
     """对同一只股票的已拉行情，按多个交易日切片评买点（hist 为日期 DESC）。"""
     if not hist or not dates:
@@ -49,8 +50,13 @@ def _hits_for_stock_dates(
         i = date_to_i.get(d)
         if i is None:
             continue
+        mr_ok = regime_map.get(d) if isinstance(regime_map, dict) else None
+        if require_pass and mr_ok is False and bool(cfg.get("market_regime_filter_enabled")):
+            continue
         try:
-            detail = evaluate_buy_signal(hist[i:], cfg, require_pass=require_pass)
+            detail = evaluate_buy_signal(
+                hist[i:], cfg, require_pass=require_pass, market_regime_ok=mr_ok
+            )
         except Exception as e:
             logger.debug("URT range-screen skip %s %s: %s", code, d, e)
             continue
@@ -115,6 +121,17 @@ class URTStrategyEngine:
         n_chunk = URTDataLoader.resolve_hist_batch_chunk_size(
             start_date=start_s, end_date=end_s
         )
+        regime_map: Optional[Dict[str, bool]] = None
+        if bool(self.config.get("market_regime_filter_enabled")) and hasattr(self.loader, "fetch_market_regime_map"):
+            regime_map = self.loader.fetch_market_regime_map(
+                index_code=str(self.config.get("market_regime_index_code") or "000300"),
+                ma_period=int(self.config.get("market_regime_ma_period") or 20),
+                end_date=end_s,
+            )
+            anchor_d = str(as_of_end_date)[:10] if as_of_end_date else end_s
+            if require_pass and regime_map and regime_map.get(anchor_d) is False:
+                logger.info("URT 全市场扫描跳过：大盘趋势滤网(%s)在 %s 处于弱势", self.config.get("market_regime_index_code") or "000300", anchor_d)
+                return results
         total = len(stock_rows)
         logger.info(
             "URT 全市场扫描 stocks=%s window=%s~%s outer_batch_codes=%s",
@@ -144,8 +161,10 @@ class URTStrategyEngine:
                         hist = [
                             b for b in hist if str(b.get("date") or "")[:10] <= anchor
                         ]
+                    sig_d = str(hist[0].get("date") or "")[:10] if hist else ""
+                    mr_ok = regime_map.get(sig_d) if isinstance(regime_map, dict) and sig_d else None
                     detail = evaluate_buy_signal(
-                        hist, self.config, require_pass=require_pass
+                        hist, self.config, require_pass=require_pass, market_regime_ok=mr_ok
                     )
                     if not detail:
                         continue
@@ -196,6 +215,13 @@ class URTStrategyEngine:
         total = len(stock_rows)
         done_stocks = 0
         cfg = self.config
+        regime_map: Optional[Dict[str, bool]] = None
+        if bool(cfg.get("market_regime_filter_enabled")) and hasattr(self.loader, "fetch_market_regime_map"):
+            regime_map = self.loader.fetch_market_regime_map(
+                index_code=str(cfg.get("market_regime_index_code") or "000300"),
+                ma_period=int(cfg.get("market_regime_ma_period") or 20),
+                end_date=end_s,
+            )
 
         logger.info(
             "URT 区间扫描 stocks=%s days=%s window=%s~%s batch_codes=%s workers=%s",
@@ -232,7 +258,7 @@ class URTStrategyEngine:
 
             def _run_job(item: Tuple[str, str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
                 code, name, hist = item
-                return _hits_for_stock_dates(code, name, hist, date_list, cfg, require_pass)
+                return _hits_for_stock_dates(code, name, hist, date_list, cfg, require_pass, regime_map=regime_map)
 
             if workers <= 1 or len(jobs) <= 1:
                 chunk_hits = [_run_job(j) for j in jobs]

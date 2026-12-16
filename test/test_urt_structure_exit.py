@@ -219,3 +219,85 @@ def test_p2_weak_structure_from_swing_low():
     assert weak["nearest_support"] == 9.0
     assert weak["structure_source"] == "weak_swing"
     assert weak["nearest_resistance"] == 10.5
+
+
+def test_resolve_fallback_stop_too_tight_and_disable():
+    # entry=10.0, support=9.95, buf=0.02 -> 9.751 (距离 2.49% < 3%) -> 回退 stop_too_tight (-8%)
+    levels = resolve_structure_exit_levels(
+        entry_price=10.0,
+        nearest_support=9.95,
+        nearest_resistance=11.5,
+        cfg={
+            "structure_stop_buffer_pct": 0.02,
+            "structure_fallback_stop_loss_pct": 8.0,
+            "min_stop_distance_pct": 0.03,
+        },
+        target_pct=0.10,
+    )
+    assert levels["structure_fallback"] is True
+    assert levels["fallback_reason"] == "stop_too_tight"
+    assert levels["stop_basis"] == "pct_fallback_stop_too_tight"
+    assert abs(levels["stop_price"] - 9.2) < 1e-6
+    assert abs(levels["raw_structure_stop_price"] - 9.751) < 1e-6
+
+    # 显式传 min_stop_distance_pct=0 关闭限制：保留原结构止损 9.751
+    levels_off = resolve_structure_exit_levels(
+        entry_price=10.0,
+        nearest_support=9.95,
+        nearest_resistance=11.5,
+        cfg={
+            "structure_stop_buffer_pct": 0.02,
+            "structure_fallback_stop_loss_pct": 8.0,
+            "min_stop_distance_pct": 0,
+        },
+        target_pct=0.10,
+    )
+    assert levels_off["structure_fallback"] is False
+    assert levels_off["stop_basis"] == "structure_support"
+    assert abs(levels_off["stop_price"] - 9.751) < 1e-6
+
+    # smc_invalidation 收紧到 < min_stop_distance_pct 时，不应覆盖安全止损
+    levels_smc = resolve_structure_exit_levels(
+        entry_price=10.0,
+        nearest_support=9.5,  # 9.5*0.98 = 9.31 (6.9% >= 3%)
+        nearest_resistance=11.5,
+        cfg={"structure_stop_buffer_pct": 0.02, "min_stop_distance_pct": 0.03},
+        target_pct=0.10,
+        smc_invalidation=9.9,  # 仅 1% 距离 (< 3%)
+    )
+    assert levels_smc["stop_basis"] == "structure_support"
+    assert abs(levels_smc["stop_price"] - 9.31) < 1e-6
+
+
+def test_evaluate_structure_target_uses_limit_fill_price():
+    # 盘中冲高触及阻力 11.5 后回落收在 10.2：按阻力价 11.5 成交
+    hit_pullback = evaluate_structure_exit_rules(
+        entry_price=10.0,
+        last_open=10.5,
+        last_close=10.2,
+        last_high=11.8,
+        stop_price=9.2,
+        target_price=11.5,
+        target_basis="structure_resistance",
+        stop_basis="structure_support",
+    )
+    assert hit_pullback is not None
+    assert hit_pullback["exit_reason"] == "structure_target"
+    assert hit_pullback["exit_price"] == 11.5
+    assert hit_pullback["pnl_pct"] == 15.0
+
+    # 跳空高开直接越过阻力（open=11.8 > target=11.5）：按开盘价 11.8 成交
+    hit_gap = evaluate_structure_exit_rules(
+        entry_price=10.0,
+        last_open=11.8,
+        last_close=11.6,
+        last_high=12.0,
+        stop_price=9.2,
+        target_price=11.5,
+        target_basis="structure_resistance",
+        stop_basis="structure_support",
+    )
+    assert hit_gap is not None
+    assert hit_gap["exit_reason"] == "structure_target"
+    assert hit_gap["exit_price"] == 11.8
+    assert hit_gap["pnl_pct"] == 18.0

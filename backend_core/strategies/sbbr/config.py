@@ -24,14 +24,19 @@ def get_default_sbbr_config() -> Dict[str, Any]:
             "match_mode": "any",
             "require_shares": True,
             "exclude_unknown_size": True,
+            # 风险与流动性基础过滤
+            "exclude_st": True,
+            "min_avg_amount_20d_wan": 3000.0,
         },
         "bottom": {
             "lookback_days": 60,
             # 箱体振幅上限；0.60 易把下跌通道当横盘，默认收紧到 0.35
             "max_range_pct": 0.35,
             "touch_tol_pct": 0.02,
-            "min_touches": 3,
-            "max_touches": 4,
+            # 独立回踩波段计数：相邻两次触底至少间隔 touch_min_gap_bars 根 K 线
+            "touch_min_gap_bars": 5,
+            "min_touches": 2,
+            "max_touches": 6,
             "up_volume_gt_down": True,
             # 趋势过滤：近窗收盘跌幅 ≤ 该阈值则拒绝 range_accumulation
             "max_close_drop_pct": -0.12,
@@ -61,10 +66,22 @@ def get_default_sbbr_config() -> Dict[str, Any]:
         },
         "entry": {
             "ma_period": 20,
-            "shrink_volume_ratio_max": 0.7,
+            "shrink_volume_ratio_max": 0.75,
+            "shrink_base_days": 20,
+            "shrink_vol_quantile_max": 0.35,
             "expand_volume_ratio_min": 1.05,
-            "expand_volume_ratio_max": 1.8,
+            "expand_volume_ratio_max": 2.5,
+            "require_bullish_candle": True,
+            "max_upper_shadow_ratio": 0.50,
+            "max_entry_day_gain_pct": 0.095,
             "require_market_sync_down": False,  # 暂时仅计算展示，不作为入场硬筛
+            "panic_require_market_sync_down": False,
+            "panic_relax_shrink": True,
+            # 黄金坑反包质量门槛：防止暴跌后弱势缩量反抽污染信号池
+            "panic_min_body_gain_pct": 0.015,
+            "panic_min_expand_ratio": 1.25,
+            # 可选质量分硬过滤（>0 时低于该分的入场信号将被拦截）
+            "min_entry_score": 0.0,
             "market_lookback_days": 5,
             "market_drop_pct": -0.01,
         },
@@ -72,6 +89,14 @@ def get_default_sbbr_config() -> Dict[str, Any]:
             "buffer_min_pct": 0.02,
             "buffer_max_pct": 0.05,
             "default_buffer_pct": 0.03,
+            # ATR 自适应防守缓冲与盈利移动止损/保本止损
+            "use_atr_buffer": True,
+            "atr_period": 14,
+            "atr_buffer_mult": 1.0,
+            "breakeven_trigger_pct": 0.15,
+            "breakeven_lock_pct": 0.01,
+            "trailing_trigger_pct": 0.30,
+            "trailing_drawdown_pct": 0.10,
         },
         "support_confirm": {
             # 站上箱体阻力容差（阻力转支撑）
@@ -79,7 +104,7 @@ def get_default_sbbr_config() -> Dict[str, Any]:
             "ma_period": 20,
         },
         "exit": {
-            "space_pcts": [0.08, 0.15, 0.25],
+            "space_pcts": [0.20, 0.40, 0.70],
             "high_consolidate_days": 15,
             "high_consolidate_range_pct": 0.15,
             "turnover_sum_days": 5,
@@ -240,8 +265,13 @@ class SBBRConfigManager:
         return out, False
 
     def _migrate_legacy_entry_market_soft(self, params: Dict) -> Tuple[Dict, bool]:
-        """暂时：大盘共振仅计算展示，关闭入场硬筛（旧默认 require=true → false）。"""
+        """一次性迁移：旧默认 require_market_sync_down=true → false。
+        记录迁移标记后，若用户手动再次开启 true，不再强制覆写回 false。
+        """
         out = copy.deepcopy(params or {})
+        migrations = list(out.get("_migrations") or [])
+        if "entry_market_soft_v1" in migrations:
+            return out, False
         entry = dict(out.get("entry") or {})
         changed = False
         if "require_market_sync_down" not in entry:
@@ -250,10 +280,10 @@ class SBBRConfigManager:
         elif entry.get("require_market_sync_down") is True:
             entry["require_market_sync_down"] = False
             changed = True
-        if changed:
-            out["entry"] = entry
-            return out, True
-        return out, False
+        migrations.append("entry_market_soft_v1")
+        out["entry"] = entry
+        out["_migrations"] = migrations
+        return out, True
 
     def _session(self):
         from backend_api.database import SessionLocal

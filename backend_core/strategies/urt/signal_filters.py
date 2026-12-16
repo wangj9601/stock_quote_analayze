@@ -207,6 +207,10 @@ def build_signal_filter_from_cfg(
         lo, hi = ma_bull_mid_range(cfg)
         flt["exclude_ma_bull_range"] = [lo, hi]
 
+    ex_rr_ge = _f(cfg.get("exclude_structure_rr_ge"))
+    if ex_rr_ge is not None and ex_rr_ge > 0:
+        flt["exclude_structure_rr_ge"] = float(ex_rr_ge)
+
     if mode == "premium":
         dist_max = _f(cfg.get("premium_signal_near_support_max_pct"))
         flt["require_dist_to_support_max"] = float(dist_max if dist_max is not None else 2.0)

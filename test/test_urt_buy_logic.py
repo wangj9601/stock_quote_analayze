@@ -164,6 +164,7 @@ def test_build_buy_logic_structure_hard_gate_blocks():
     gate = next(s for s in logic["steps"] if s["id"] == "structure_hard_gate")
     assert gate["required"] is True and gate["pass"] is False
     assert "悬空" in gate["actual"]
+    assert gate["note"] == "KDE 无效时否决正式买点"
 
 
 def test_build_buy_logic_hydrates_from_score_detail_trace_row():

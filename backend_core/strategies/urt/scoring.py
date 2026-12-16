@@ -66,9 +66,12 @@ def _volume_score(vm: float, need: float, full_multiple: float) -> float:
 
 
 def _yang_medium_score(ind: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[float, Dict[str, Any]]:
-    """中期阳线：按各窗口相对阈值完成度等权平均 × max。"""
+    """中期阳线：ratio=相对阈值完成度；excess=硬筛阈值之上按超额阳线梯度给分（消除常数项）。"""
     rules = normalize_yang_medium_rules(cfg)
     score_max = _cfg_float(cfg, "yang_medium_score_max", 5.0)
+    mode = str(cfg.get("yang_medium_score_mode") or "ratio").strip().lower()
+    if mode not in ("ratio", "excess"):
+        mode = "ratio"
     detail = ind.get("yang_medium_detail")
     by_window: Dict[int, int] = {}
     if isinstance(detail, list):
@@ -90,15 +93,24 @@ def _yang_medium_score(ind: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[float,
                 cnt = int(ind.get(key) or 0)
             except (TypeError, ValueError):
                 cnt = 0
-        ratio = min(1.0, float(cnt) / float(need))
+        if mode == "excess":
+            if cnt < need:
+                ratio = 0.4 * max(0.0, float(cnt) / float(need))
+            else:
+                span = max(1, w - need)
+                excess = min(1.0, float(cnt - need) / float(span))
+                ratio = 0.4 + 0.6 * excess
+        else:
+            ratio = min(1.0, float(cnt) / float(need))
         ratios.append(ratio)
         items.append({"window": w, "count": cnt, "min_up_days": need, "ratio": round(ratio, 4)})
     if not ratios:
-        return 0.0, {"score": 0.0, "max": score_max, "items": []}
+        return 0.0, {"score": 0.0, "max": score_max, "mode": mode, "items": []}
     part = round(sum(ratios) / len(ratios) * score_max, 2)
     return part, {
         "score": part,
         "max": score_max,
+        "mode": mode,
         "ok": bool(ind.get("yang_medium_ok")),
         "items": items,
     }
@@ -233,6 +245,12 @@ def _structure_position_score(ind: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple
         prox = prox_max * 0.25
         prox_reason = "kde_missing_neutral"
 
+    rr_cap_enabled = bool(cfg.get("structure_rr_score_cap_enabled"))
+    rr_decay_start = _cfg_float(cfg, "structure_rr_score_decay_start", rr_full)
+    rr_decay_zero = _cfg_float(cfg, "structure_rr_score_decay_zero", 4.0)
+    if rr_decay_zero <= rr_decay_start:
+        rr_decay_zero = rr_decay_start + 1.0
+
     rr_score = neutral_rr
     rr_reason = "rr_missing"
     try:
@@ -240,7 +258,13 @@ def _structure_position_score(ind: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple
     except (TypeError, ValueError):
         rr_f = None
     if rr_f is not None:
-        if rr_f >= rr_full:
+        if rr_cap_enabled and rr_f >= rr_decay_zero:
+            rr_score = 0.0
+            rr_reason = "rr_too_high_decay"
+        elif rr_cap_enabled and rr_f > rr_decay_start:
+            rr_score = _lerp(rr_f, rr_decay_start, rr_decay_zero, rr_max, 0.0)
+            rr_reason = "rr_high_decay"
+        elif rr_f >= rr_full:
             rr_score = rr_max
             rr_reason = "rr_strong"
         elif rr_f >= rr_mid:

@@ -369,7 +369,7 @@ def build_backtest_detail_html(
         structure_html = "<h2>结构出场归因</h2>" + _kv_table(
             [
                 ("结构止损", str(ses.get("structure_stop") or 0)),
-                ("阻力止盈", str(ses.get("structure_target") or 0)),
+                ("阻力止盈(含分批)", str(ses.get("structure_target") or 0)),
                 ("百分比止盈", str(ses.get("pct_target") or 0)),
                 ("百分比止损回退", str(ses.get("price_stop") or 0)),
                 ("保本止损", str(ses.get("breakeven_stop") or 0)),
@@ -379,6 +379,7 @@ def build_backtest_detail_html(
                 ("结构缺失回退率", _pct(ses.get("structure_fallback_rate"))),
                 ("回退-无支撑", str(ses.get("fallback_no_support") or 0)),
                 ("回退-止损≥入场", str(ses.get("fallback_stop_above_entry") or 0)),
+                ("回退-止损过窄", str(ses.get("fallback_stop_too_tight") or 0)),
                 ("弱结构笔数", str(ses.get("weak_structure_count") or 0)),
                 ("KDE重算笔数", str(ses.get("kde_recomputed_count") or 0)),
             ]
@@ -440,6 +441,48 @@ def build_backtest_detail_html(
             [[name, EXIT_REASON_ZH.get(name, name), dist[name]] for name in dist],
         )
 
+    portfolio_html = ""
+    pm = summary.get("portfolio_metrics")
+    if isinstance(pm, dict) and pm:
+        p_rows: List[Tuple[str, str]] = [
+            ("并发槽位上限", str(pm.get("max_concurrent_positions") or "-")),
+            ("接受 / 跳过笔数", f"{pm.get('taken_trades', 0)} / {pm.get('skipped_trades', 0)}"),
+            ("组合累计净收益", f"{pm.get('cumulative_return_pct') if pm.get('cumulative_return_pct') is not None else '-'}%"),
+            ("组合最大回撤", f"{pm.get('max_drawdown_pct') if pm.get('max_drawdown_pct') is not None else '-'}%"),
+            ("收益回撤比(Calmar)", str(pm.get("calmar_ratio") if pm.get("calmar_ratio") is not None else "-")),
+            ("盈亏比(PF)", str(summary.get("profit_factor") if summary.get("profit_factor") is not None else "-")),
+        ]
+        mrf = summary.get("market_regime_filter")
+        if isinstance(mrf, dict):
+            p_rows.append(
+                (
+                    "大盘趋势滤网",
+                    f"{mrf.get('index_code')}≥MA{mrf.get('ma_period')}（屏蔽 {mrf.get('blocked_days', 0)} 日）"
+                    if mrf.get("enabled")
+                    else "未开启",
+                )
+            )
+        portfolio_html = "<h2>组合表现（等权槽位）</h2>" + _kv_table(p_rows)
+
+    advice_html = ""
+    adv_list = summary.get("optimization_advice")
+    if isinstance(adv_list, list) and adv_list:
+        advice_rows = [
+            [
+                str(a.get("category") or ""),
+                str(a.get("title") or ""),
+                str(a.get("detail") or ""),
+                str(a.get("suggestion") or ""),
+            ]
+            for a in adv_list
+            if isinstance(a, dict)
+        ]
+        if advice_rows:
+            advice_html = "<h2>策略诊断与优化建议</h2>" + _data_table(
+                ["维度", "结论", "实证指标", "优化建议"],
+                advice_rows,
+            )
+
     font_family = _resolve_font_family()
 
     return f"""<!DOCTYPE html>
@@ -492,6 +535,8 @@ ol {{ margin: 0 0 8px; padding-left: 18px; }}
   {buckets_html}
   {factor_html}
   {exit_html}
+  {portfolio_html}
+  {advice_html}
 </body>
 </html>
 """

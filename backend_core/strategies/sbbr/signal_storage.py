@@ -132,6 +132,9 @@ def load_traces(
                 "close": r.close_price,
                 "ma20": r.ma20,
                 "volume_ratio": r.volume_ratio,
+                "sbbr_score": (detail.get("score_breakdown") or {}).get("total")
+                if isinstance(detail.get("score_breakdown"), dict)
+                else None,
                 "box_support": detail.get("support"),
                 "box_resistance": detail.get("resistance"),
                 "nearest_support": structure.get("nearest_support"),
@@ -201,6 +204,9 @@ def query_traces_by_code(
                 "close": r.close_price,
                 "ma20": r.ma20,
                 "volume_ratio": r.volume_ratio,
+                "sbbr_score": (detail.get("score_breakdown") or {}).get("total")
+                if isinstance(detail.get("score_breakdown"), dict)
+                else None,
                 "box_support": detail.get("support"),
                 "box_resistance": detail.get("resistance"),
                 "nearest_support": structure.get("nearest_support"),
@@ -260,7 +266,10 @@ def recompute_trace_for_stock(
     from backend_core.strategies.gms.structure_levels import kde_bars_limit
     from backend_core.strategies.sbbr.config import SBBRConfigManager
     from backend_core.strategies.sbbr.data_loader import SBBRDataLoader, _norm_code
-    from backend_core.strategies.sbbr.strategy_engine import SBBRStrategyEngine
+    from backend_core.strategies.sbbr.strategy_engine import (
+        SBBRStrategyEngine,
+        _resolve_share_info_asof,
+    )
 
     code_n = _norm_code(code)
     cfg = config or SBBRConfigManager().get_config(int(config_id))
@@ -333,6 +342,8 @@ def recompute_trace_for_stock(
         dated_mrets.append((idx_bars[i]["date"], ret))
 
     share_info = engine.loader.load_share_map([code_n], as_of_date=end_eff).get(code_n) or {}
+    hist_fn = getattr(engine.loader, "load_share_history_for_code", None)
+    share_history = hist_fn(code_n, end_date=end_eff) if callable(hist_fn) else []
 
     logger.info(
         "SBBR 单股全历史重算 %s config_id=%s bars=%s evaluable=%s lookback=%s",
@@ -352,13 +363,14 @@ def recompute_trace_for_stock(
         if progress_cb:
             progress_cb(idx + 1, total, f"正在计算 {d}（{idx + 1}/{total}）")
         try:
-            mrets = [r for dd, r in dated_mrets if dd <= d][-mkt_lookback:]
+            mrets_map = {dd: r for dd, r in dated_mrets if dd <= d}
+            day_share = _resolve_share_info_asof(share_info, share_history, d)
             row = engine.evaluate_code(
                 code_n,
                 date=d,
                 config=cfg,
-                share_info=share_info,
-                market_returns=mrets,
+                share_info=day_share,
+                market_returns=mrets_map,
                 bars=bars_all,
             )
             if not row:

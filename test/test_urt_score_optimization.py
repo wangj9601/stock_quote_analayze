@@ -90,7 +90,7 @@ def test_structure_position_near_support_and_rr():
         {
             "close": 100.0,
             "nearest_support": 99.0,  # 1%
-            "structure_rr": 3.5,
+            "structure_rr": 3.0,      # P2 默认开启甜区衰减：3.0 满分，>3.0 开始衰减至 4.0 归零
             "kde_ok": True,
         },
         cfg,

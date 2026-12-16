@@ -25,14 +25,15 @@ SBBR 按以下顺序计算信号：
 
 ### 2.2 默认阈值
 
-- 总市值区间：20 ~ 300 亿（元口径的市值）
-- 流通股本：大于 5 亿股（`circ_shares_yi > 5`，无上限）
-- 组合规则：默认 `match_mode=any`，总市值与流通股本**任一达标即通过**；设为 `all` 时需两侧都达标
+- 总市值区间：20 ~ 300 亿（元口径的市值，硬性条件）
+- 流通股本：仅在 `match_mode=all` 时作为附加条件，要求大于 5 亿股（`circ_shares_yi > 5`，无上限）；默认 `match_mode=any` 时只看总市值达标
+- 基础风控与流动性过滤（默认开启，可配置）：
+  - 排除 ST / *ST / 退市整理股（`exclude_st=true`）
+  - 20 日日均成交额下限 3000 万元（`min_avg_amount_20d_wan=3000`，行情无成交额字段时跳过）
 - 缺省行为：
   - 若总市值与流通股本都缺失，默认判为不通过（`exclude_unknown_size=true` 且 `require_shares=true`）
-  - 若仅一侧缺失，则按有值那一侧判断（`total_only` 或 `circ_shares_only`）
-- 库内若仍残留错误的 `circ_mv_min/max_yi` 默认（5~10 或 20~200），读取配置时会迁移为：`total_mv` 20~300 + `circ_shares` >5 亿股（无上限）+ `match_mode=any`，并移除上述 `circ_mv_*` 默认约束
-- 旧默认 `total_mv_max_yi=200`、`circ_shares_max_yi=10` 在读取时也会迁移为 300 / 无上限
+  - 库内若仍残留错误的 `circ_mv_min/max_yi` 默认（5~10 或 20~200），读取配置时会迁移为：`total_mv` 20~300 + `circ_shares` >5 亿股（无上限）+ `match_mode=any`，并移除上述 `circ_mv_*` 默认约束
+  - 旧默认 `total_mv_max_yi=200`、`circ_shares_max_yi=10` 在读取时也会迁移为 300 / 无上限
 ## 3. 筑底识别规则（bottom_detector）
 
 SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
@@ -46,9 +47,10 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
    - 要求 `range_pct <= max_range_pct`（默认 **0.35**）
 2. 量价配合：
    - 上涨日平均成交量 > 下跌日平均成交量（默认开启）
-3. 触底次数：
+3. 触底次数（独立波段回踩计数）：
    - 收盘或最低价贴近区间下沿（容差 2%）
-   - 触及次数在 3~4 次（参数可调）
+   - 相邻两次触底至少间隔 `touch_min_gap_bars`（默认 5 个交易日）才记为新一次独立回踩，避免连续几天磨底被误算多次
+   - 独立回踩次数落在 `2~6` 次（参数可调；`detail.touch_bars` 保留原始触底 K 线数）
 
 下跌通道过滤（任一命中则拒绝 `range_accumulation`，不影响黄金坑路径）：
 
@@ -97,14 +99,17 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
 2. 均线突破：
    - 昨收 <= 昨 MA20
    - 今收 > 今 MA20
-3. 底部缩量（启动前）：
-   - 近 5 日均量 / 更早 5 日均量 <= 0.7
-4. 当日微放量（转强日）：
-   - 当日量 / 近 5 日均量在 [1.05, 1.8]
-5. 大盘共振（**暂时仅计算展示，不作为入场硬筛**）：
-   - 大盘序列来自 ``index_historical_quotes`` 上证指数（`ts_code=000001.SH`），不是个股 `historical_quotes` 的 000001
+3. 底部缩量（启动前，满足其一即可）：
+   - 近 5 日均量 / 更早 20 日均量 <= 0.75（`shrink_base_days=20`）
+   - 或近 5 日均量处于近 60 日成交量 35% 分位以下（`shrink_vol_quantile_max=0.35`，覆盖长期持续地量横盘）
+   - 黄金坑模式（`panic_accumulation`）默认放宽缩量约束（`panic_relax_shrink=true`）
+4. 当日放量与 K 线质量（转强日）：
+   - 当日量 / 近 5 日均量在 `[1.05, 2.5]`
+   - 收阳线（`close >= open`，`require_bullish_candle=true`）、上影线占比 <= 50%（`max_upper_shadow_ratio=0.50`）、当日涨幅 <= 9.5%（避免一字板买不进）
+5. 大盘共振（**默认仅计算展示，不作为入场硬筛**）：
+   - 大盘序列来自 ``index_historical_quotes`` 上证指数（`ts_code=000001.SH`），按交易日精确匹配（防停牌错位）
    - 最近 5 日大盘累计收益 <= -1% → `market_ok`
-   - 默认 `entry.require_market_sync_down=false`：入场不依赖 `market_ok`；设为 `true` 时恢复硬筛
+   - 默认 `entry.require_market_sync_down=false`、`entry.panic_require_market_sync_down=false`；设为 `true` 时恢复硬筛（一次性迁移标记保护，不再覆写用户后续修改）
    - 若无大盘序列，`market_ok` 视为放行（展示用）
 
 入场信号附带：
@@ -115,13 +120,16 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
 
 ## 5. 防守规则（defense_exit.check_defense_breach）
 
-### 5.1 弹性防守带
+### 5.1 弹性防守带（含 ATR 自适应与盈利移动止损）
 
 以入场锚点（通常是 `entry_low`）计算：
 
-- 默认缓冲：3%（约束范围 2%~5%）
+- 默认缓冲：3%，开启 `use_atr_buffer=true` 时按 `ATR14 / close` 动态调节并钳制在 `[2%, 5%]` 区间内
 - 防守上沿：`defense_high = anchor_low`
-- 防守下沿：`defense_low = anchor_low * (1 - buffer_pct)`
+- 初始防守下沿：`initial_defense_low = anchor_low * (1 - buffer_pct)`
+- 动态上移（持仓评估与回测通用）：
+  - 持仓最高涨幅 >= 15%（`breakeven_trigger_pct`）：上移至保本线 `entry_price * (1 + 1%)`（`defense_mode=breakeven`）
+  - 持仓最高涨幅 >= 30%（`trailing_trigger_pct`）：启用移动回撤止盈 `max_high * (1 - 10%)`（`defense_mode=trailing`）
 
 ### 5.2 破位判定
 
@@ -134,7 +142,7 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
 
 1. 空间充足（space）
    - 当前涨幅 `gain_pct = (last_close - entry_price) / entry_price`
-   - 达到任一阈值即命中，默认阈值：50%、70%、100%
+   - 达到任一阈值即命中，默认阈值：20%、40%、70%
 2. 高位盘整（consolidate）
    - **自入场日起**的子序列计算历史高点（无 `entry_idx`/`entry_date` 时退回全部已加载 K 线）
    - 近 15 日窗口
@@ -203,16 +211,17 @@ SBBR 先判定横盘收集；不命中再判定打压恐慌（黄金坑）。
 - `size.total_mv_min_yi=20`, `size.total_mv_max_yi=300`（总市值，亿元）
 - `size.circ_shares_min_yi=5`, `size.circ_shares_max_yi=null`（流通股本亿股，需 `> min`，无上限）
 - `size.match_mode=any`（总市值或流通股本任一达标）
-- `bottom.lookback_days=60`, `bottom.max_range_pct=0.35`, `bottom.min_touches=3`, `bottom.max_touches=4`
+- `bottom.lookback_days=60`, `bottom.max_range_pct=0.35`, `bottom.touch_min_gap_bars=5`, `bottom.min_touches=2`, `bottom.max_touches=6`
 - `bottom.max_close_drop_pct=-0.12`, `bottom.min_close_slope_norm=-0.002`
 - `bottom.reject_new_low_seq=true`, `bottom.half_low_drop_pct=0.05`
 - `bottom.reject_high_before_low=true`, `bottom.high_early_frac=0.40`, `bottom.low_late_frac=0.60`
 - `bottom.require_ma_env=true`, `bottom.ma_env_period=60`, `bottom.ma_env_max_discount_pct=-0.12`, `bottom.ma_env_min_slope_norm=-0.0015`
-- `entry.ma_period=20`, `entry.shrink_volume_ratio_max=0.7`, `entry.expand_volume_ratio_min=1.05`, `entry.expand_volume_ratio_max=1.8`
-- `entry.market_lookback_days=5`, `entry.market_drop_pct=-0.01`
-- `defense.default_buffer_pct=0.03`
+- `entry.ma_period=20`, `entry.shrink_volume_ratio_max=0.75`, `entry.shrink_base_days=20`, `entry.shrink_vol_quantile_max=0.35`, `entry.expand_volume_ratio_min=1.05`, `entry.expand_volume_ratio_max=2.5`
+- `entry.require_bullish_candle=true`, `entry.max_upper_shadow_ratio=0.50`, `entry.max_entry_day_gain_pct=0.095`
+- `entry.market_lookback_days=5`, `entry.market_drop_pct=-0.01`, `entry.panic_require_market_sync_down=false`, `entry.panic_relax_shrink=true`
+- `defense.default_buffer_pct=0.03`, `defense.use_atr_buffer=true`, `defense.breakeven_trigger_pct=0.15`, `defense.trailing_trigger_pct=0.30`, `defense.trailing_drawdown_pct=0.10`
 - `support_confirm.box_resistance_tol_pct=0.01`, `support_confirm.ma_period=20`
-- `exit.space_pcts=[0.50,0.70,1.00]`, `exit.high_consolidate_days=15`, `exit.turnover_sum_days=5`, `exit.turnover_sum_pct=100`
+- `exit.space_pcts=[0.20,0.40,0.70]`, `exit.high_consolidate_days=15`, `exit.turnover_sum_days=5`, `exit.turnover_sum_pct=100`
 - `position.probe_pct=50`, `position.add_pct=30`, `position.reserve_cash_pct=20`, `position.max_open_positions=3`
 - KDE：`kde_lookback_initial/days=60`, `kde_lookback_step=250`, `kde_lookback_max=750`
 

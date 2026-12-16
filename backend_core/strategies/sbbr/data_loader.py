@@ -213,6 +213,63 @@ class SBBRDataLoader:
             if own:
                 db.close()
 
+    def load_share_history_for_code(
+        self,
+        code: str,
+        *,
+        end_date: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """按日期升序拉取单股在 stock_realtime_quote 中的历史市值序列，用于回溯/重算消除前视偏差。"""
+        db = self._session()
+        own = self._db is None
+        try:
+            code_n = _norm_code(code)
+            params: Dict[str, Any] = {"code": code_n}
+            filters = [
+                "code = :code",
+                "(total_market_value IS NOT NULL OR circulating_market_value IS NOT NULL)",
+            ]
+            if end_date:
+                params["d"] = str(end_date)[:10]
+                filters.append("trade_date <= :d")
+            where = " AND ".join(filters)
+            sql = text(
+                f"""
+                SELECT trade_date, current_price, total_market_value, circulating_market_value
+                FROM stock_realtime_quote
+                WHERE {where}
+                ORDER BY trade_date ASC
+                """
+            )
+            from .size_filter import market_value_yi
+
+            out: List[Dict[str, Any]] = []
+            for r in db.execute(sql, params).fetchall():
+                price = float(r[1]) if r[1] is not None else None
+                tmv = float(r[2]) if r[2] is not None else None
+                cmv = float(r[3]) if r[3] is not None else None
+                total_yi = market_value_yi(tmv)
+                circ_yi = market_value_yi(cmv)
+                if total_yi is None and circ_yi is None:
+                    continue
+                px = price if price and price > 0 else None
+                out.append(
+                    {
+                        "quote_date": str(r[0])[:10] if r[0] is not None else None,
+                        "total_mv_yi": total_yi,
+                        "circ_mv_yi": circ_yi,
+                        "total_shares": (tmv / px) if px and tmv and tmv > 0 else None,
+                        "free_float_shares": (cmv / px) if px and cmv and cmv > 0 else None,
+                    }
+                )
+            return out
+        except Exception as e:
+            logger.warning("load_share_history_for_code %s failed: %s", code, e)
+            return []
+        finally:
+            if own:
+                db.close()
+
     def load_latest_closes(self, codes: List[str], trade_date: Optional[str] = None) -> Dict[str, float]:
         if not codes:
             return {}
@@ -271,10 +328,12 @@ class SBBRDataLoader:
                 config=config,
                 total_mv_yi=info.get("total_mv_yi"),
                 circ_mv_yi=info.get("circ_mv_yi"),
+                name=info.get("name"),
             )
             if size.get("size_ok"):
                 out.append({**info, **size, "close": close})
-        out.sort(key=lambda x: -(x.get("total_mv") or 0))
+        # 按总市值升序排列（小市值优先，契合“做小”初衷；缺失市值排后）
+        out.sort(key=lambda x: (x.get("total_mv") is None, float(x.get("total_mv") or 0.0)))
         if limit:
             out = out[: int(limit)]
         return out
@@ -513,6 +572,29 @@ class SBBRDataLoader:
             else:
                 rets.append(0.0)
         return rets
+
+    def load_market_returns_map(
+        self,
+        *,
+        end_date: Optional[str] = None,
+        lookback: int = 80,
+        index_code: str = "000001.SH",
+    ) -> Dict[str, float]:
+        """大盘日收益按日期映射 {YYYY-MM-DD: ret}，用于按交易日精确对齐（防停牌错位）。"""
+        bars = self.load_index_bars(
+            index_code, end_date=end_date, limit=lookback + 1
+        )
+        if len(bars) < 2:
+            return {}
+        out: Dict[str, float] = {}
+        for i in range(1, len(bars)):
+            p0 = bars[i - 1]["close"]
+            p1 = bars[i]["close"]
+            d = str(bars[i].get("date") or "")[:10]
+            if not d:
+                continue
+            out[d] = ((p1 - p0) / p0) if p0 > 0 else 0.0
+        return out
 
     def resolve_trade_date(self) -> str:
         """表内全局最新交易日（无数据时退回今天）。"""

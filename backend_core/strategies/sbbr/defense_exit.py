@@ -14,13 +14,101 @@ def _f(v) -> Optional[float]:
         return None
 
 
-def calc_defense_band(anchor_low: float, config: Dict[str, Any]) -> Dict[str, float]:
+def _calc_atr_pct(bars: Optional[List[Dict[str, Any]]], period: int = 14) -> Optional[float]:
+    """计算 ATR 占最新收盘价的比例，用于波动率自适应防守缓冲。"""
+    if not bars or len(bars) < period + 1:
+        return None
+    tail = bars[-(period + 1) :]
+    trs: List[float] = []
+    for i in range(1, len(tail)):
+        h = _f(tail[i].get("high"))
+        l = _f(tail[i].get("low"))
+        pc = _f(tail[i - 1].get("close"))
+        if h is None or l is None or pc is None or pc <= 0:
+            continue
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+    if not trs:
+        return None
+    last_c = _f(tail[-1].get("close"))
+    if not last_c or last_c <= 0:
+        return None
+    return (sum(trs) / float(len(trs))) / last_c
+
+
+def calc_defense_band(
+    anchor_low: float,
+    config: Dict[str, Any],
+    *,
+    bars: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, float]:
     dcfg = (config or {}).get("defense") or {}
+    buf_min = float(dcfg.get("buffer_min_pct", 0.02))
+    buf_max = float(dcfg.get("buffer_max_pct", 0.05))
     buf = float(dcfg.get("default_buffer_pct", 0.03))
-    buf = max(float(dcfg.get("buffer_min_pct", 0.02)), min(float(dcfg.get("buffer_max_pct", 0.05)), buf))
+    if bars and bool(dcfg.get("use_atr_buffer", True)):
+        atr_pct = _calc_atr_pct(bars, period=int(dcfg.get("atr_period", 14)))
+        if atr_pct is not None and atr_pct > 0:
+            buf = atr_pct * float(dcfg.get("atr_buffer_mult", 1.0))
+    buf = max(buf_min, min(buf_max, buf))
     low = float(anchor_low) * (1.0 - buf)
     high = float(anchor_low)
     return {"defense_low": low, "defense_high": high, "buffer_pct": buf}
+
+
+def calc_effective_defense_band(
+    anchor_low: float,
+    entry_price: float,
+    bars_post: List[Dict[str, Any]],
+    config: Dict[str, Any],
+    *,
+    buffer_pct_override: Optional[float] = None,
+    bars_full: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """计算动态有效防守带：初始防守 → 盈利达阈值自动保本 → 大幅盈利启用移动回撤止盈。"""
+    dcfg = (config or {}).get("defense") or {}
+    if buffer_pct_override is not None:
+        buf = float(buffer_pct_override)
+        base_low = float(anchor_low) * (1.0 - buf)
+        base_high = float(anchor_low)
+    else:
+        base = calc_defense_band(anchor_low, config, bars=bars_full)
+        buf = base["buffer_pct"]
+        base_low = base["defense_low"]
+        base_high = base["defense_high"]
+
+    eff_low = base_low
+    mode = "initial"
+    max_high = entry_price if entry_price > 0 else 0.0
+    if bars_post and entry_price > 0:
+        highs = [_f(b.get("high")) or _f(b.get("close")) or 0.0 for b in bars_post]
+        if highs:
+            max_high = max(max_high, max(highs))
+        max_gain = (max_high - entry_price) / entry_price
+
+        be_trigger = float(dcfg.get("breakeven_trigger_pct", 0.15))
+        be_lock = float(dcfg.get("breakeven_lock_pct", 0.01))
+        if be_trigger > 0 and max_gain >= be_trigger:
+            be_low = entry_price * (1.0 + be_lock)
+            if be_low > eff_low:
+                eff_low = be_low
+                mode = "breakeven"
+
+        tr_trigger = float(dcfg.get("trailing_trigger_pct", 0.30))
+        tr_dd = float(dcfg.get("trailing_drawdown_pct", 0.10))
+        if tr_trigger > 0 and tr_dd > 0 and max_gain >= tr_trigger:
+            tr_low = max_high * (1.0 - tr_dd)
+            if tr_low > eff_low:
+                eff_low = tr_low
+                mode = "trailing"
+
+    return {
+        "defense_low": eff_low,
+        "initial_defense_low": base_low,
+        "defense_high": base_high,
+        "buffer_pct": buf,
+        "defense_mode": mode,
+        "max_high_since_entry": max_high,
+    }
 
 
 def check_defense_breach(
@@ -103,7 +191,7 @@ def evaluate_exit_factors(
         return empty
     last = closes[-1]
     gain = (last - entry_price) / entry_price if entry_price > 0 else 0.0
-    space_pcts = list(ecfg.get("space_pcts") or [0.50, 0.70, 1.00])
+    space_pcts = list(ecfg.get("space_pcts") or [0.20, 0.40, 0.70])
     space_ok = any(gain >= float(p) for p in space_pcts)
 
     # 高位盘整：相对入场后最高点，近 N 日窄幅
