@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>自选股 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body data-channel="watchlist">
+    <!-- 吸顶分组胶囊 + 工具操作 -->
+    <div class="m-sticky-bar">
+        <div style="display:flex;align-items:center;gap:8px;">
+            <div class="m-hscroll" id="mWlGroups" style="flex:1;min-width:0;"></div>
+            <button type="button" class="m-chip active" id="mWlAddBtn" style="flex-shrink:0;">+ 加自选</button>
+        </div>
+    </div>
+
+    <!-- 券商三列表头（点击排序 / 点击右列切涨跌幅或涨跌额） -->
+    <div class="m-quote-head" id="mWlSortHead" style="top:calc(var(--m-topbar-h) + var(--m-safe-top) + 52px);">
+        <button type="button" data-sort="default" style="text-align:left;color:inherit;">名称 / 代码</button>
+        <button type="button" data-sort="price" style="text-align:right;padding-right:10px;color:inherit;">现价 / 量比</button>
+        <button type="button" data-sort="pct" style="text-align:right;color:inherit;" id="mWlPctColHead">涨跌幅 ▾</button>
+    </div>
+
+    <main class="m-main-flush">
+        <div id="mWlListContainer"></div>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/watchlist.js?v=20261216b"></script>
+</body>
+</html>

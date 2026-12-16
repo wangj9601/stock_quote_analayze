@@ -1,0 +1,365 @@
+/* 冰枫堂手机版 - 各业务页专用布局与组件样式 */
+
+/* ===== 横向滚动胶囊栏与分段控件 ===== */
+.m-hscroll {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 4px 0;
+}
+
+.m-hscroll::-webkit-scrollbar {
+    display: none;
+}
+
+.m-segment {
+    display: inline-flex;
+    align-items: center;
+    background: var(--m-surface-elevated);
+    border: 1px solid var(--m-border);
+    border-radius: var(--m-radius-pill);
+    padding: 3px;
+    gap: 2px;
+}
+
+.m-segment-btn {
+    min-height: 34px;
+    padding: 0 14px;
+    border-radius: var(--m-radius-pill);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    white-space: nowrap;
+}
+
+.m-segment-btn.active {
+    background: var(--m-blue);
+    color: #fff;
+    font-weight: 600;
+}
+
+/* ===== 2x2 指数网格 & 4 列快捷宫格 ===== */
+.m-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.m-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.m-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.m-index-card {
+    background: var(--m-surface);
+    border: 1px solid var(--m-border);
+    border-radius: var(--m-radius-md);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.m-index-card:active {
+    background: var(--m-surface-elevated);
+}
+
+.m-index-name {
+    font-size: 12px;
+    color: var(--m-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.m-index-price {
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.m-index-change {
+    font-size: 12px;
+    display: flex;
+    gap: 6px;
+}
+
+/* ===== 券商经典三列行情列表（自选/排行/成分股） ===== */
+.m-quote-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr) 86px;
+    align-items: center;
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--m-text-muted);
+    background: var(--m-bg);
+    border-bottom: 1px solid var(--m-border);
+    position: sticky;
+    top: calc(var(--m-topbar-h) + var(--m-safe-top));
+    z-index: var(--m-z-sticky);
+}
+
+.m-quote-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr) 86px;
+    align-items: center;
+    padding: 11px 12px;
+    min-height: 58px;
+    border-bottom: 1px solid var(--m-border);
+    background: var(--m-surface);
+}
+
+.m-quote-row:active {
+    background: var(--m-surface-elevated);
+}
+
+.m-quote-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--m-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.m-quote-code {
+    font-size: 11px;
+    color: var(--m-text-muted);
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.m-quote-mid {
+    text-align: right;
+    padding-right: 10px;
+}
+
+.m-quote-price {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.m-quote-sub {
+    font-size: 11px;
+    color: var(--m-text-muted);
+    margin-top: 2px;
+}
+
+.m-pct-box {
+    min-width: 76px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+}
+
+/* ===== 吸顶筛选/排序工具条 ===== */
+.m-sticky-bar {
+    position: sticky;
+    top: calc(var(--m-topbar-h) + var(--m-safe-top));
+    z-index: var(--m-z-sticky);
+    background: rgba(11, 14, 20, 0.95);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--m-border);
+    padding: 8px 12px;
+}
+
+.m-filter-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.m-filter-trigger {
+    min-height: 38px;
+    padding: 0 12px;
+    border-radius: var(--m-radius-md);
+    background: var(--m-surface-elevated);
+    border: 1px solid var(--m-border);
+    color: var(--m-text);
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+/* ===== 二级详情页底部固定操作栏 ===== */
+.m-actionbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--m-z-bar);
+    height: calc(var(--m-actionbar-h) + var(--m-safe-bottom));
+    padding: 6px calc(10px + var(--m-safe-right)) calc(6px + var(--m-safe-bottom)) calc(10px + var(--m-safe-left));
+    background: rgba(15, 19, 28, 0.96);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--m-border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.m-actionbar-btn {
+    flex: 1;
+    min-height: 44px;
+    border-radius: var(--m-radius-md);
+    background: var(--m-surface-elevated);
+    border: 1px solid var(--m-border);
+    color: var(--m-text);
+    font-size: 12px;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+}
+
+.m-actionbar-btn.primary {
+    background: var(--m-blue);
+    border-color: transparent;
+    color: #fff;
+}
+
+/* ===== 表单控件（登录、筛选抽屉、交易计划、计算器） ===== */
+.m-field {
+    margin-bottom: 14px;
+}
+
+.m-label {
+    display: block;
+    font-size: 12px;
+    color: var(--m-text-secondary);
+    margin-bottom: 6px;
+}
+
+.m-input,
+.m-select,
+.m-textarea {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: var(--m-radius-md);
+    background: var(--m-surface);
+    border: 1px solid var(--m-border-strong);
+    color: var(--m-text);
+    font-size: 14px;
+    outline: none;
+}
+
+.m-input:focus,
+.m-select:focus,
+.m-textarea:focus {
+    border-color: var(--m-blue);
+}
+
+.m-textarea {
+    min-height: 88px;
+    resize: vertical;
+}
+
+/* ===== 紧凑 4 列吸顶明细表（历史行情等） ===== */
+.m-table-4 {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.m-table-4 th {
+    position: sticky;
+    top: calc(var(--m-topbar-h) + var(--m-safe-top));
+    background: var(--m-bg);
+    color: var(--m-text-muted);
+    font-weight: 500;
+    font-size: 11px;
+    padding: 9px 8px;
+    border-bottom: 1px solid var(--m-border);
+    text-align: right;
+}
+
+.m-table-4 th:first-child,
+.m-table-4 td:first-child {
+    text-align: left;
+    padding-left: 12px;
+}
+
+.m-table-4 th:last-child,
+.m-table-4 td:last-child {
+    padding-right: 12px;
+}
+
+.m-table-4 td {
+    padding: 11px 8px;
+    border-bottom: 1px solid var(--m-border);
+    text-align: right;
+    background: var(--m-surface);
+}
+
+.m-table-4 tr:active td {
+    background: var(--m-surface-elevated);
+}
+
+/* ===== 策略追溯摘要卡 ===== */
+.m-score-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px;
+    border-radius: var(--m-radius-lg);
+    background: linear-gradient(135deg, rgba(229, 179, 66, 0.14), rgba(19, 24, 34, 0.95));
+    border: 1px solid rgba(229, 179, 66, 0.28);
+    margin-bottom: 12px;
+}
+
+.m-score-big {
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--m-gold);
+    line-height: 1;
+}
+
+.m-kv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.m-kv-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--m-border);
+    font-size: 13px;
+}
+
+.m-kv-key {
+    color: var(--m-text-secondary);
+    flex-shrink: 0;
+}
+
+.m-kv-val {
+    color: var(--m-text);
+    text-align: right;
+    word-break: break-word;
+}

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>策略选股 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body data-channel="screening">
+    <!-- 吸顶策略胶囊 + 筛选/排序双按钮条 -->
+    <div class="m-sticky-bar">
+        <div class="m-hscroll" id="mScreenTabs" style="margin-bottom:8px;">
+            <button type="button" class="m-chip strategy-tab active" data-strategy="urt" data-tab="urt" data-perm="channel.screening.tab.urt">URT上升趋势</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="csb" data-tab="csb" data-perm="channel.screening.tab.csb">CSB通道突破</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="smc" data-tab="smc" data-perm="channel.screening.tab.smc">SMC结构</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="gms" data-tab="gms" data-perm="channel.screening.tab.gms">GMS融合</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="sbbr" data-tab="sbbr" data-perm="channel.screening.tab.sbbr">SBBR做小做底</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="rpe" data-tab="rpe" data-perm="channel.screening.tab.rpe">RPE策略</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="cupb" data-tab="cupb" data-perm="channel.screening.tab.cupb">CUPB杯柄</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="sepa" data-tab="sepa" data-perm="channel.screening.tab.sepa">SEPA趋势</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="vsb" data-tab="vsb" data-perm="channel.screening.tab.vsb">三倍量观察</button>
+            <button type="button" class="m-chip strategy-tab" data-strategy="pvfrs" data-tab="pvfrs" data-perm="channel.screening.tab.pvfrs">PVFRS</button>
+        </div>
+        <div class="m-filter-row">
+            <button type="button" class="m-filter-trigger" id="mScreenFilterBtn">⚙ 筛选条件</button>
+            <button type="button" class="m-filter-trigger" id="mScreenSortBtn">⇅ 排序：综合分 ▾</button>
+        </div>
+    </div>
+
+    <main class="m-main">
+        <div id="mScreenMetaBar" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--m-text-muted);margin-bottom:10px;">
+            <span id="mScreenCountText">就绪</span>
+            <button type="button" id="mScreenRunBtn" class="m-chip active" style="height:28px;">立即筛选</button>
+        </div>
+        <div id="mScreenList"></div>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/screening.js?v=20261216b"></script>
+</body>
+</html>

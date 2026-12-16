@@ -65,6 +65,8 @@ echo.
 echo Script:
 echo   %PROD_SCRIPT%
 echo.
+echo After release: scripts\db_migrate.py upgrade --yes
+echo Skip migrate: prod_release.bat -SkipDbMigrate
 echo Preview only: prod_release.bat -WhatIf
 echo.
 

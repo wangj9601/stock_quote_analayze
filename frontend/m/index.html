@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>首页 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body data-channel="home">
+    <main class="m-main">
+        <!-- A股 / 港股胶囊切换 + 其他指数入口 -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;">
+            <div class="m-segment" id="mHomeMarketSeg">
+                <button type="button" class="m-segment-btn active" data-market="cn">A股</button>
+                <button type="button" class="m-segment-btn" data-market="hk">港股</button>
+            </div>
+            <button type="button" class="m-chip" id="mOtherIndicesBtn">其他指数 ▾</button>
+        </div>
+
+        <!-- 2x2 核心指数卡 -->
+        <section class="m-grid-2" id="mCoreIndicesGrid" style="margin-bottom:12px;">
+            <div class="m-skeleton m-skeleton-card" style="margin:0"></div>
+            <div class="m-skeleton m-skeleton-card" style="margin:0"></div>
+            <div class="m-skeleton m-skeleton-card" style="margin:0"></div>
+            <div class="m-skeleton m-skeleton-card" style="margin:0"></div>
+        </section>
+
+        <!-- 4 列快捷功能宫格 -->
+        <section class="m-card">
+            <div class="m-grid-4">
+                <a class="m-more-item" style="min-height:68px;padding:10px 4px;" href="/m/screening.html" data-perm="channel.screening">
+                    <span class="m-more-icon" style="background:var(--m-gold-bg);color:var(--m-gold)">选</span>
+                    <span>策略选股</span>
+                </a>
+                <a class="m-more-item" style="min-height:68px;padding:10px 4px;" href="/m/analysis.html" data-perm="channel.analyze">
+                    <span class="m-more-icon">研</span>
+                    <span>市场分析</span>
+                </a>
+                <a class="m-more-item" style="min-height:68px;padding:10px 4px;" href="/m/trade.html" data-perm="channel.trade">
+                    <span class="m-more-icon" style="background:var(--m-up-bg);color:var(--m-up)">交</span>
+                    <span>交易台</span>
+                </a>
+                <a class="m-more-item" style="min-height:68px;padding:10px 4px;" href="/m/five_day_change_calculator.html">
+                    <span class="m-more-icon" style="background:var(--m-down-bg);color:var(--m-down)">算</span>
+                    <span>五日测算</span>
+                </a>
+            </div>
+        </section>
+
+        <!-- 我的自选速览 -->
+        <section class="m-card" data-perm="channel.watchlist">
+            <div class="m-card-header">
+                <div class="m-card-title">自选速览</div>
+                <a class="m-card-more" href="/m/watchlist.html">全部 ›</a>
+            </div>
+            <div id="mHomeWatchlist"></div>
+        </section>
+
+        <!-- 领涨行业板块 -->
+        <section class="m-card">
+            <div class="m-card-header">
+                <div class="m-card-title">领涨行业板块</div>
+                <a class="m-card-more" href="/m/markets.html?tab=boards">更多 ›</a>
+            </div>
+            <div id="mHomeBoards" class="m-grid-2"></div>
+        </section>
+
+        <!-- 涨幅先锋 -->
+        <section class="m-card">
+            <div class="m-card-header">
+                <div class="m-card-title">涨幅榜</div>
+                <a class="m-card-more" href="/m/markets.html?tab=rank">榜单 ›</a>
+            </div>
+            <div id="mHomeGainers"></div>
+        </section>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/index.js?v=20261216b"></script>
+</body>
+</html>

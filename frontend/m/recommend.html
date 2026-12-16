@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>策略推荐 - 冰枫堂手机版</title>
+    <script>
+        (function () {
+            var q = new URLSearchParams(window.location.search || '');
+            q.set('tab', 'recommend');
+            window.location.replace('/m/trade.html?' + q.toString() + (window.location.hash || ''));
+        })();
+    </script>
+</head>
+<body style="background:#0b0e14;color:#9aa5b5;font-family:sans-serif;padding:24px;">
+    正在打开移动端策略推荐… <a href="/m/trade.html?tab=recommend" style="color:#e5b342;">点击这里</a>
+</body>
+</html>

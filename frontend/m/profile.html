@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>我的 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body data-channel="profile">
+    <main class="m-main">
+        <!-- 用户信息卡 -->
+        <section class="m-card" id="mProfileUserCard">
+            <div class="m-skeleton m-skeleton-line" style="width:45%"></div>
+            <div class="m-skeleton m-skeleton-line" style="width:70%"></div>
+        </section>
+
+        <!-- 视图模式切换 -->
+        <section class="m-card">
+            <div class="m-card-header">
+                <div class="m-card-title">显示模式</div>
+                <span id="mViewModeHint" style="font-size:12px;color:var(--m-text-muted)"></span>
+            </div>
+            <div class="m-segment" style="width:100%;justify-content:space-between;" id="mViewModeSegment">
+                <button type="button" class="m-segment-btn" data-mode="auto" style="flex:1">自动识别</button>
+                <button type="button" class="m-segment-btn" data-mode="mobile" style="flex:1">始终手机版</button>
+                <button type="button" class="m-segment-btn" data-mode="desktop" style="flex:1">始终桌面版</button>
+            </div>
+            <div style="margin-top:8px;font-size:12px;color:var(--m-text-muted)">
+                自动识别：手机竖/横屏进入手机版，iPad 与 PC 保持桌面版。
+            </div>
+        </section>
+
+        <!-- 账号与工具入口 -->
+        <section class="m-card">
+            <div class="m-card-header">
+                <div class="m-card-title">账号与快捷入口</div>
+            </div>
+            <div class="m-kv-list">
+                <button type="button" class="m-kv-item" id="mChangePwdBtn" style="width:100%;text-align:left;">
+                    <span class="m-kv-key" style="color:var(--m-text)">修改密码</span>
+                    <span class="m-kv-val" style="color:var(--m-text-muted)">›</span>
+                </button>
+                <a class="m-kv-item" href="/m/trade.html" data-perm="channel.trade">
+                    <span class="m-kv-key" style="color:var(--m-text)">交易台与记录</span>
+                    <span class="m-kv-val" style="color:var(--m-text-muted)">›</span>
+                </a>
+                <a class="m-kv-item" href="/m/five_day_change_calculator.html">
+                    <span class="m-kv-key" style="color:var(--m-text)">五日涨跌计算器</span>
+                    <span class="m-kv-val" style="color:var(--m-text-muted)">›</span>
+                </a>
+                <button type="button" class="m-kv-item" id="mClearCacheBtn" style="width:100%;text-align:left;border-bottom:none;">
+                    <span class="m-kv-key" style="color:var(--m-text)">清理本地搜索与股票缓存</span>
+                    <span class="m-kv-val" style="color:var(--m-text-muted)">清理</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- 权限摘要 -->
+        <section class="m-card" id="mPermSummaryCard">
+            <div class="m-card-header">
+                <div class="m-card-title">当前角色与权限</div>
+                <span id="mRoleBadge" class="m-badge m-pill-gold">--</span>
+            </div>
+            <div id="mPermTags" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </section>
+
+        <button type="button" id="mLogoutBtn" class="m-btn m-btn-danger m-btn-block">退出登录</button>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/profile.js?v=20261216b"></script>
+</body>
+</html>

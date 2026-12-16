@@ -156,7 +156,11 @@
             ? `${esc(row.zone_kind || '')} [${fmt(row.zone_low)}–${fmt(row.zone_high)}]`
             : '--';
         const tags = [];
-        if (row.retest_pattern) tags.push(esc(row.retest_pattern));
+        const patternLabel =
+          typeof window.smcRetestPatternLabel === 'function'
+            ? window.smcRetestPatternLabel(row)
+            : row.retest_pattern;
+        if (patternLabel) tags.push(esc(patternLabel));
         if (row.idm_detected) tags.push('二次诱盘IDM');
         const slTxt =
           row.stop_loss != null
@@ -181,7 +185,7 @@
             <td><strong>${fmt(row.score, 1)}</strong></td>
             <td>${fmt(row.close)}</td>
             <td>${zoneTxt}</td>
-            <td>${tags.length ? tags.join(' / ') : '--'}</td>
+            <td title="${esc(row.retest_pattern || '')}">${tags.length ? tags.join(' / ') : '--'}</td>
             <td>${slTxt}</td>
             <td>${tpTxt}</td>
             <td><strong>${rrTxt}</strong></td>

@@ -16,6 +16,26 @@
       .replace(/"/g, '&quot;');
   }
 
+  const RETEST_PATTERN_ZH = {
+    pin_bar_bull: '看涨长下影（Pin Bar）',
+    pin_bar_bear: '看跌长上影（Pin Bar）',
+    engulfing_bull: '看涨吞没',
+    engulfing_bear: '看跌吞没',
+    shrink_hold_bull: '缩量止跌阳线',
+    shrink_hold_bear: '缩量滞涨阴线',
+  };
+
+  function retestPatternLabel(rowOrPattern) {
+    if (rowOrPattern && typeof rowOrPattern === 'object') {
+      const existing = rowOrPattern.retest_pattern_label;
+      if (existing) return String(existing);
+      return retestPatternLabel(rowOrPattern.retest_pattern);
+    }
+    const key = String(rowOrPattern || '').trim();
+    if (!key) return '';
+    return RETEST_PATTERN_ZH[key] || key;
+  }
+
   function renderSmcScoreDetail(row) {
     const det = (row && row.detail) || {};
     const sb = det.score_breakdown || {};
@@ -23,6 +43,7 @@
     const plan = det.trade_plan || {};
     const idm = det.idm_hint || {};
     const sweep = det.sweep || {};
+    const patternText = retestPatternLabel(row) || '--';
 
     return `
       <div class="gms-score-detail-box">
@@ -34,7 +55,7 @@
             <span class="muted">（价区: ${esc(factors.zone_kind || row.zone_kind || '--')} · 有效位移: ${factors.has_displacement ? '是' : '否'}）</span>
           </div>
           <div><strong>3. 回踩与日线确认（0-25）：</strong>${fmt(sb.retest_confirmation, 1)} 分
-            <span class="muted">（回踩守住: ${factors.retest_held ? '是' : '否'} · 确认形态: ${esc(row.retest_pattern || '--')} · 缩量: ${factors.shrink_volume ? '是' : '否'}）</span>
+            <span class="muted">（回踩守住: ${factors.retest_held ? '是' : '否'} · 确认形态: ${esc(patternText)} · 缩量: ${factors.shrink_volume ? '是' : '否'}）</span>
           </div>
           <div><strong>4. 盈亏比与止损空间（0-20）：</strong>${fmt(sb.rr_risk, 1)} 分
             <span class="muted">（止损SL: ${fmt(row.stop_loss)} · 风险: ${fmt(row.risk_pct)}% · TP1: ${fmt(row.tp1)} · TP2: ${fmt(row.tp2)} · R:R=${fmt(row.rr_tp2)}）</span>
@@ -48,5 +69,6 @@
   }
 
   window.renderSmcScoreDetail = renderSmcScoreDetail;
-  window.SmcScoreDetail = { render: renderSmcScoreDetail };
+  window.smcRetestPatternLabel = retestPatternLabel;
+  window.SmcScoreDetail = { render: renderSmcScoreDetail, retestPatternLabel };
 })();

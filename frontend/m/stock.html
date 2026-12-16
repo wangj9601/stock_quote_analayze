@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>个股详情 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+    <style>
+        .m-stock-hero {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+        .m-stock-price-big {
+            font-size: 32px;
+            font-weight: 800;
+            line-height: 1.05;
+        }
+        .m-stock-meta-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            padding-top: 10px;
+            border-top: 1px solid var(--m-border);
+        }
+        .m-stock-meta-item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .m-stock-meta-k {
+            font-size: 11px;
+            color: var(--m-text-muted);
+        }
+        .m-stock-meta-v {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--m-text);
+        }
+    </style>
+</head>
+<body class="m-has-actionbar">
+    <main class="m-main">
+        <!-- ① 报价头 + 2x3 紧凑盘口 -->
+        <section class="m-card" id="mStockQuoteCard">
+            <div class="m-stock-hero">
+                <div>
+                    <div id="mStockPrice" class="m-stock-price-big m-num m-flat">--</div>
+                    <div id="mStockChange" class="m-num m-flat" style="font-size:13px;margin-top:4px;">-- &nbsp; --</div>
+                </div>
+                <button type="button" class="m-chip" id="mStockMoreQuoteBtn">更多盘口 ▾</button>
+            </div>
+            <div class="m-stock-meta-grid" id="mStockMetaGrid">
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">今开</span><span class="m-stock-meta-v m-num" id="mQOpen">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">最高</span><span class="m-stock-meta-v m-num" id="mQHigh">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">最低</span><span class="m-stock-meta-v m-num" id="mQLow">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">成交量</span><span class="m-stock-meta-v m-num" id="mQVol">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">成交额</span><span class="m-stock-meta-v m-num" id="mQAmt">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">换手率</span><span class="m-stock-meta-v m-num" id="mQTurn">--</span></div>
+            </div>
+        </section>
+
+        <!-- ② 图表控制栏 + m-chart -->
+        <section style="margin-bottom:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                <div class="m-hscroll" id="mStockPeriodBar" style="flex:1;">
+                    <button type="button" class="m-chip" data-period="minute">分时</button>
+                    <button type="button" class="m-chip active" data-period="daily">日K</button>
+                    <button type="button" class="m-chip" data-period="weekly">周K</button>
+                    <button type="button" class="m-chip" data-period="monthly">月K</button>
+                </div>
+                <button type="button" class="m-chip" id="mStockAdjustBtn">前复权</button>
+            </div>
+            <div id="mStockChartBox"></div>
+        </section>
+
+        <!-- ③ 深度分段 Tab -->
+        <section class="m-card">
+            <div class="m-segment" style="width:100%;margin-bottom:12px;" id="mStockDeepTabs">
+                <button type="button" class="m-segment-btn active" data-dtab="diag" style="flex:1">策略诊断</button>
+                <button type="button" class="m-segment-btn" data-dtab="flow" style="flex:1">资金流向</button>
+                <button type="button" class="m-segment-btn" data-dtab="fin" style="flex:1">财务</button>
+                <button type="button" class="m-segment-btn" data-dtab="news" style="flex:1">资讯</button>
+            </div>
+            <div id="mStockDeepBody"></div>
+        </section>
+    </main>
+
+    <!-- ④ 底部固定操作栏 -->
+    <footer class="m-actionbar">
+        <button type="button" class="m-actionbar-btn" id="mActWatchlist"><span>☆</span><span>加自选</span></button>
+        <a class="m-actionbar-btn" id="mActHistory" href="#"><span>◷</span><span>历史</span></a>
+        <button type="button" class="m-actionbar-btn" id="mActTrace"><span>◎</span><span>策略追溯</span></button>
+        <a class="m-actionbar-btn primary" id="mActPlan" href="#"><span>✎</span><span>记计划</span></a>
+    </footer>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="../js/echarts.min.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-chart.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/stock.js?v=20261216b"></script>
+</body>
+</html>

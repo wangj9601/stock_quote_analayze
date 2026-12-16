@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>交易台 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body data-channel="trade">
+    <!-- 顶部 持仓/计划/观察/记录/推荐 分段 Tab -->
+    <div class="m-sticky-bar">
+        <div class="m-hscroll" id="mTradeTabs">
+            <button type="button" class="m-chip active" data-tab="position">持仓/工作台</button>
+            <button type="button" class="m-chip" data-tab="plan">交易计划</button>
+            <button type="button" class="m-chip" data-tab="observe">交易观察</button>
+            <button type="button" class="m-chip" data-tab="records">交易记录</button>
+            <button type="button" class="m-chip" data-tab="recommend">策略推荐</button>
+        </div>
+    </div>
+
+    <main class="m-main">
+        <!-- 资产盈亏汇总卡 -->
+        <section class="m-card" id="mTradeSummaryCard">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:13px;color:var(--m-text-secondary)">交易工作台概览</span>
+                <button type="button" class="m-chip active" id="mTradeNewPlanBtn" style="height:30px;">+ 记计划</button>
+            </div>
+            <div class="m-grid-3" id="mTradeSummaryMetrics">
+                <div class="m-index-card" style="padding:8px;"><div class="m-index-name">可用资金</div><div class="m-num" id="mCashVal" style="font-weight:700">--</div></div>
+                <div class="m-index-card" style="padding:8px;"><div class="m-index-name">持仓/正式</div><div class="m-num" id="mPosCountVal" style="font-weight:700">--</div></div>
+                <div class="m-index-card" style="padding:8px;"><div class="m-index-name">观察池</div><div class="m-num" id="mObsCountVal" style="font-weight:700">--</div></div>
+            </div>
+        </section>
+
+        <div id="mTradeContent"></div>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/trade.js?v=20261216b"></script>
+</body>
+</html>

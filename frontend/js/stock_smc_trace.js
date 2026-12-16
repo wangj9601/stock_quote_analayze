@@ -363,7 +363,11 @@
           ? `${escapeHtml(r.zone_kind || r.zone_type || '')} [${fmt(r.zone_low)}–${fmt(r.zone_high)}]`
           : '--';
         const confirmTags = [];
-        if (r.retest_pattern) confirmTags.push(r.retest_pattern);
+        const patternLabel =
+          typeof window.smcRetestPatternLabel === 'function'
+            ? window.smcRetestPatternLabel(r)
+            : r.retest_pattern;
+        if (patternLabel) confirmTags.push(patternLabel);
         if (r.idm_detected) confirmTags.push('二次诱盘IDM');
         const confirmStr = confirmTags.length ? escapeHtml(confirmTags.join(' / ')) : '--';
         const slStr = r.stop_loss != null
@@ -387,7 +391,7 @@
             <td>${fmt(r.score, 1)}</td>
             <td>${fmt(r.close != null ? r.close : r.close_price)}</td>
             <td>${zone}</td>
-            <td>${confirmStr}</td>
+            <td title="${escapeHtml(r.retest_pattern || '')}">${confirmStr}</td>
             <td>${slStr}</td>
             <td>${tpStr}</td>
             <td>${rrStr}</td>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>五日涨跌计算器 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+</head>
+<body>
+    <main class="m-main">
+        <!-- 实时结果高亮卡 -->
+        <section class="m-score-hero" id="mCalcResultCard">
+            <div>
+                <div style="font-size:12px;color:var(--m-text-secondary)">5 日累计涨跌幅</div>
+                <div id="mCalcDiffPrice" class="m-num" style="font-size:13px;color:var(--m-text-muted);margin-top:4px;">涨跌额：--</div>
+            </div>
+            <div style="text-align:right;">
+                <div id="mCalcPct" class="m-score-big m-num m-flat">--</div>
+                <div id="mCalcHint" style="font-size:11px;color:var(--m-text-muted);margin-top:2px;">输入价格实时测算</div>
+            </div>
+        </section>
+
+        <!-- 单列大输入框 -->
+        <section class="m-card">
+            <div class="m-field">
+                <label class="m-label" for="mBasePrice">5 日前基准收盘价（元）</label>
+                <input id="mBasePrice" class="m-input m-num" type="number" step="0.01" inputmode="decimal" placeholder="例如 10.00" style="font-size:18px;font-weight:700;">
+            </div>
+            <div class="m-field" style="margin-bottom:0;">
+                <label class="m-label" for="mCurrPrice">当前价 / 目标价（元）</label>
+                <input id="mCurrPrice" class="m-input m-num" type="number" step="0.01" inputmode="decimal" placeholder="例如 11.50" style="font-size:18px;font-weight:700;">
+            </div>
+        </section>
+
+        <!-- 阶梯测算表 -->
+        <section class="m-card">
+            <div class="m-card-header">
+                <div class="m-card-title">涨跌幅阶梯目标价测算</div>
+                <span style="font-size:11px;color:var(--m-text-muted)">基于基准价</span>
+            </div>
+            <div id="mCalcLadder" class="m-grid-2"></div>
+        </section>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="components/m-drawer.js?v=20261216b"></script>
+    <script src="components/m-shell.js?v=20261216b"></script>
+    <script src="js/five_day_change_calculator.js?v=20261216b"></script>
+</body>
+</html>

@@ -1,0 +1,178 @@
+/**
+ * 移动端交易工作台控制器（m/js/trade.js）
+ */
+(function (win, doc) {
+    'use strict';
+
+    var esc = function (s) { return win.MFormat.escapeHtml(s); };
+    var currentTab = 'position';
+
+    function openPlanDrawer(presetCode, presetName) {
+        if (!win.MApi.isLoggedIn()) {
+            win.MUI.toast('请先登录后记录交易计划', 'warn');
+            win.MApi.redirectToLogin();
+            return;
+        }
+        var drawer = win.MDrawer.open({
+            title: '新增交易计划 / 观察',
+            full: true,
+            content:
+                '<form id="mPlanForm">' +
+                    '<div class="m-field"><label class="m-label">股票代码</label><input class="m-input" name="stock_code" value="' + esc(presetCode || '') + '" placeholder="如 600519" required></div>' +
+                    '<div class="m-field"><label class="m-label">股票名称</label><input class="m-input" name="stock_name" value="' + esc(presetName || '') + '" placeholder="如 贵州茅台"></div>' +
+                    '<div class="m-grid-2">' +
+                        '<div class="m-field"><label class="m-label">计划买入价</label><input type="number" step="0.01" inputmode="decimal" class="m-input" name="buy_price" placeholder="选填"></div>' +
+                        '<div class="m-field"><label class="m-label">止损价</label><input type="number" step="0.01" inputmode="decimal" class="m-input" name="stop_loss" placeholder="选填"></div>' +
+                    '</div>' +
+                    '<div class="m-field"><label class="m-label">交易逻辑与备注</label><textarea class="m-textarea" name="note" placeholder="记录入场条件、仓位比例、退出纪律..."></textarea></div>' +
+                '</form>',
+            footerHtml:
+                '<button type="button" class="m-btn m-btn-ghost" style="flex:1" data-act="cancel">取消</button>' +
+                '<button type="button" class="m-btn m-btn-gold" style="flex:1" data-act="save">保存计划</button>'
+        });
+
+        drawer.footerEl.querySelector('[data-act="cancel"]').addEventListener('click', drawer.close);
+        drawer.footerEl.querySelector('[data-act="save"]').addEventListener('click', async function () {
+            var form = drawer.bodyEl.querySelector('#mPlanForm');
+            var code = form.stock_code.value.trim();
+            var name = form.stock_name.value.trim();
+            if (!code) {
+                win.MUI.toast('请输入股票代码', 'warn');
+                return;
+            }
+            try {
+                await win.MApi.post('/api/stock/trade-observe/add', {
+                    stock_code: code,
+                    stock_name: name || code,
+                    source: 'mobile',
+                    buy_price: form.buy_price.value ? Number(form.buy_price.value) : null,
+                    stop_loss: form.stop_loss.value ? Number(form.stop_loss.value) : null,
+                    note: form.note.value.trim()
+                });
+                win.MUI.toast('交易计划已保存', 'success');
+                drawer.close();
+                loadTab(currentTab);
+            } catch (err) {
+                win.MUI.toast('保存失败：' + err.message, 'error');
+            }
+        });
+    }
+
+    async function loadSummary() {
+        try {
+            var [desk, formal, obs] = await Promise.all([
+                win.MApi.get('/api/stock/trade-desk/workbench', { skipRedirect: true }).catch(function () { return null; }),
+                win.MApi.get('/api/stock/formal-trade/list?page=1&page_size=200', { skipRedirect: true }).catch(function () { return null; }),
+                win.MApi.get('/api/stock/trade-observe/list?page=1&page_size=200', { skipRedirect: true }).catch(function () { return null; })
+            ]);
+            if (desk && (desk.cash != null || (desk.data && desk.data.cash != null))) {
+                var cash = desk.cash != null ? desk.cash : desk.data.cash;
+                doc.getElementById('mCashVal').textContent = win.MFormat.amount(cash);
+            }
+            var fList = (formal && Array.isArray(formal.data)) ? formal.data : (Array.isArray(formal && formal.items) ? formal.items : []);
+            var oList = (obs && Array.isArray(obs.data)) ? obs.data : (Array.isArray(obs && obs.items) ? obs.items : []);
+            doc.getElementById('mPosCountVal').textContent = fList.length + ' 只';
+            doc.getElementById('mObsCountVal').textContent = oList.length + ' 只';
+        } catch (_) {}
+    }
+
+    function renderStockCards(box, list, emptyTitle) {
+        if (!list || !list.length) {
+            win.MUI.renderEmpty(box, emptyTitle || '暂无记录');
+            return;
+        }
+        box.innerHTML = '';
+        win.MUI.createBatchList({
+            container: box,
+            items: list,
+            batchSize: 30,
+            renderItem: function (it) {
+                var code = it.stock_code || it.code || '';
+                var name = it.stock_name || it.name || code;
+                var price = it.current_price != null ? it.current_price : (it.price != null ? it.price : it.buy_price);
+                var pct = it.profit_pct != null ? it.profit_pct : (it.change_percent != null ? it.change_percent : it.pct_chg);
+                var note = it.note || it.reason || it.strategy || it.source || '';
+                var card = doc.createElement('a');
+                card.className = 'm-card';
+                card.style.display = 'block';
+                card.href = '/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
+                card.innerHTML =
+                    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                        '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
+                        (note ? '<div style="font-size:12px;color:var(--m-text-secondary);margin-top:4px;" class="m-ellipsis">' + esc(note) + '</div>' : '') + '</div>' +
+                        '<div style="text-align:right;flex-shrink:0">' +
+                            '<div class="m-num" style="font-weight:700">' + win.MFormat.price(price) + '</div>' +
+                            (pct != null ? '<div class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-size:12px;">' + win.MFormat.pct(pct) + '</div>' : '') +
+                        '</div>' +
+                    '</div>';
+                return card;
+            }
+        });
+    }
+
+    async function loadTab(tab) {
+        currentTab = tab;
+        doc.querySelectorAll('#mTradeTabs [data-tab]').forEach(function (b) {
+            b.classList.toggle('active', b.dataset.tab === tab);
+        });
+        var box = doc.getElementById('mTradeContent');
+        win.MUI.renderSkeleton(box, 4, 'cards');
+
+        try {
+            if (tab === 'position') {
+                var res = await win.MApi.get('/api/stock/formal-trade/list?page=1&page_size=200', { skipRedirect: true });
+                var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res && res.items) ? res.items : []);
+                renderStockCards(box, list, '暂无正式持仓标的');
+                return;
+            }
+            if (tab === 'plan') {
+                var wRes = await win.MApi.get('/api/stock/trade-desk/workbench', { skipRedirect: true });
+                var items = (wRes && Array.isArray(wRes.checklist)) ? wRes.checklist : ((wRes && wRes.data && Array.isArray(wRes.data.checklist)) ? wRes.data.checklist : []);
+                renderStockCards(box, items, '暂无待执行交易计划');
+                return;
+            }
+            if (tab === 'observe') {
+                var oRes = await win.MApi.get('/api/stock/trade-observe/list?page=1&page_size=200', { skipRedirect: true });
+                var oList = (oRes && Array.isArray(oRes.data)) ? oRes.data : (Array.isArray(oRes && oRes.items) ? oRes.items : []);
+                renderStockCards(box, oList, '暂无交易观察标的');
+                return;
+            }
+            if (tab === 'records') {
+                var rRes = await win.MApi.get('/api/trading_notes/trade_logs', { skipRedirect: true });
+                var rList = (rRes && Array.isArray(rRes.data)) ? rRes.data : (Array.isArray(rRes) ? rRes : []);
+                renderStockCards(box, rList, '暂无交易记录');
+                return;
+            }
+            if (tab === 'recommend') {
+                var recRes = await win.MApi.get('/api/recommend/brief?horizon=daily', { skipRedirect: true });
+                var recList = (recRes && Array.isArray(recRes.data)) ? recRes.data : (Array.isArray(recRes && recRes.items) ? recRes.items : []);
+                renderStockCards(box, recList, '今日暂无策略推荐');
+            }
+        } catch (err) {
+            win.MUI.renderError(box, err.message, function () { loadTab(tab); });
+        }
+    }
+
+    doc.addEventListener('DOMContentLoaded', function () {
+        win.MShell.mountPrimary({ activeTab: 'more', title: '交易' });
+
+        doc.querySelectorAll('#mTradeTabs [data-tab]').forEach(function (btn) {
+            btn.addEventListener('click', function () { loadTab(btn.dataset.tab); });
+        });
+
+        var params = new URLSearchParams(win.location.search || '');
+        var presetCode = params.get('code') || '';
+        var presetName = params.get('name') || '';
+
+        doc.getElementById('mTradeNewPlanBtn').addEventListener('click', function () {
+            openPlanDrawer(presetCode, presetName);
+        });
+
+        loadSummary();
+        loadTab(params.get('tab') || 'position');
+
+        if (presetCode) {
+            openPlanDrawer(presetCode, presetName);
+        }
+    });
+})(window, document);

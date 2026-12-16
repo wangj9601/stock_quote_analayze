@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261216b"></script>
+    <title>登录 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261216b">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261216b">
+    <style>
+        .m-login-wrap {
+            min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: calc(24px + var(--m-safe-top)) 20px calc(24px + var(--m-safe-bottom));
+        }
+        .m-login-brand {
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        .m-login-logo {
+            width: 56px;
+            height: 56px;
+            margin: 0 auto 12px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, rgba(229, 179, 66, 0.25), rgba(59, 130, 246, 0.22));
+            border: 1px solid rgba(229, 179, 66, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            font-weight: 800;
+            color: var(--m-gold);
+        }
+        .m-login-title {
+            font-size: 20px;
+            font-weight: 700;
+            color: var(--m-text);
+        }
+        .m-login-sub {
+            font-size: 12px;
+            color: var(--m-text-muted);
+            margin-top: 4px;
+        }
+        .m-login-card {
+            background: var(--m-surface);
+            border: 1px solid var(--m-border-strong);
+            border-radius: var(--m-radius-lg);
+            padding: 20px 16px;
+        }
+        .m-login-footer {
+            margin-top: 18px;
+            text-align: center;
+            font-size: 12px;
+            color: var(--m-text-muted);
+            display: flex;
+            justify-content: center;
+            gap: 16px;
+        }
+        .m-login-footer button {
+            color: var(--m-text-secondary);
+            padding: 6px 8px;
+        }
+    </style>
+</head>
+<body>
+    <main class="m-login-wrap">
+        <div class="m-login-brand">
+            <div class="m-login-logo">冰</div>
+            <div class="m-login-title">冰枫堂股票分析系统</div>
+            <div class="m-login-sub">手机专业暗色版 · 同域数据互通</div>
+        </div>
+
+        <form id="mLoginForm" class="m-login-card" novalidate>
+            <div class="m-field">
+                <label class="m-label" for="mUsername">用户名</label>
+                <input id="mUsername" name="username" class="m-input" type="text" placeholder="请输入用户名" autocomplete="username" required>
+            </div>
+            <div class="m-field">
+                <label class="m-label" for="mPassword">密码</label>
+                <input id="mPassword" name="password" class="m-input" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+            </div>
+            <div id="mLoginError" class="m-hidden" style="color:var(--m-up);font-size:12px;margin-bottom:12px;"></div>
+            <button id="mLoginSubmit" type="submit" class="m-btn m-btn-gold m-btn-block">立即登录</button>
+        </form>
+
+        <div class="m-login-footer">
+            <button type="button" id="mBackHomeBtn">返回首页</button>
+            <button type="button" id="mSwitchDesktopBtn">切换桌面版</button>
+        </div>
+    </main>
+
+    <script src="../js/config.js?v=20261216b"></script>
+    <script src="../js/permission-registry.js?v=20261216b"></script>
+    <script src="../js/permission.js?v=20261216b"></script>
+    <script src="js/m-api.js?v=20261216b"></script>
+    <script src="components/m-ui.js?v=20261216b"></script>
+    <script src="js/login.js?v=20261216b"></script>
+</body>
+</html>
