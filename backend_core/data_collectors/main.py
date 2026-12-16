@@ -1058,6 +1058,34 @@ else:
     logging.info('跳过 _register_csb_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
 
 
+def _register_smc_strategy_signal_precompute_jobs():
+    """定时将 SMC 独立策略信号写入 smc_signal_trace。"""
+    if not _env_bool("ENABLE_SMC_STRATEGY_PRECOMPUTE", True):
+        logging.info("SMC 策略信号预计算已禁用（ENABLE_SMC_STRATEGY_PRECOMPUTE=false）")
+        return
+    try:
+        from backend_core.strategies.smc.scheduled_precompute import scheduled_smc_signals_cn
+    except Exception as e:
+        logging.error("导入 SMC 策略预计算任务失败，跳过注册: %s", e)
+        return
+
+    scheduler.add_job(
+        scheduled_smc_signals_cn,
+        "cron",
+        day_of_week=_cron("SCHED_SMC_STRATEGY_SIGNALS_CN_DOW", "mon-fri"),
+        hour=_cron_int("SCHED_SMC_STRATEGY_SIGNALS_CN_HOUR", 19),
+        minute=_cron_int("SCHED_SMC_STRATEGY_SIGNALS_CN_MINUTE", 58),
+        id="smc_strategy_signals_cn",
+    )
+    logging.info("已注册 SMC 策略信号预计算任务（ENABLE_SMC_STRATEGY_PRECOMPUTE=true）19:58")
+
+
+if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+    _register_smc_strategy_signal_precompute_jobs()
+else:
+    logging.info('跳过 _register_smc_strategy_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
+
+
 def _register_sepa_signal_precompute_jobs():
     """定时将 SEPA 买点信号写入 sepa_signal_trace。"""
     if not _env_bool("ENABLE_SEPA_PRECOMPUTE", True):

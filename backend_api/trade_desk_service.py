@@ -503,6 +503,52 @@ def collect_candidates(
     except Exception as exc:
         logger.warning("trade desk smc collect failed: %s", exc)
 
+    # 1.5) SMC 独立策略正式买点（smc_signal_trace，与 URT/CSB/SBBR 平级参与多策略共振）
+    try:
+        from backend_core.strategies.smc.config import SMCConfigManager
+        from backend_core.strategies.smc.signal_storage import load_traces
+
+        smc_cm = SMCConfigManager()
+        smc_cfg_row = smc_cm.get_default_config_row(db)
+        if smc_cfg_row is not None:
+            smc_cfg = smc_cm.merge_config(smc_cfg_row.config_params)
+            smc_min_score = float(smc_cfg.get("min_score") or 70.0)
+            smc_buys = load_traces(
+                db,
+                trade_date=td,
+                config_id=int(smc_cfg_row.id),
+                entry_only=True,
+                min_score=smc_min_score,
+                limit=50,
+            )
+            for it in smc_buys:
+                if sides and "long" not in sides:
+                    continue
+                code = str(it.get("code") or "").strip()
+                if not code:
+                    continue
+                _merge_candidate(
+                    bag,
+                    code=code,
+                    name=it.get("name"),
+                    market="CN",
+                    source="smc_strategy",
+                    side="long",
+                    extra={
+                        "trade_grade": it.get("trade_grade") or "A",
+                        "event_key": it.get("signal_type"),
+                        "zone_label": it.get("signal_type_label"),
+                        "zone_low": it.get("zone_low"),
+                        "zone_high": it.get("zone_high"),
+                        "trade_hint": (
+                            f"SMC策略买点 {it.get('signal_type_label') or it.get('signal_type')} "
+                            f"得分 {it.get('score')} | SL {it.get('stop_loss')} | TP2 {it.get('tp2')} ({it.get('rr_tp2')}R)"
+                        ),
+                    },
+                )
+    except Exception as exc:
+        logger.debug("trade desk smc_strategy collect skipped: %s", exc)
+
     # 2) 观察仓（默认可与 SMC 共振；是否保留孤岛由设置决定）
     observes = (
         db.query(TradeObserveStock)

@@ -72,12 +72,15 @@ const ScreeningPage = {
     /** CSB 已选行业/概念板块 */
     csbSelectedIndustryBoardCodes: [],
     csbSelectedConceptBoardCodes: [],
+    /** SMC 已选行业/概念板块 */
+    smcSelectedIndustryBoardCodes: [],
+    smcSelectedConceptBoardCodes: [],
     /** 板块选择弹窗：industry | concept | index */
     _gmsBoardPickerKind: null,
     _gmsBoardPickerDraft: new Set(),
     /** 板块选择弹窗代码来源筛选：all | eastmoney | tonghuashun */
     _gmsBoardPickerSourceFilter: 'all',
-    /** 板块选择弹窗归属：gms | urt | rpe | sbbr | csb */
+    /** 板块选择弹窗归属：gms | urt | rpe | sbbr | csb | smc */
     _gmsBoardPickerOwner: 'gms',
     /** 板块选择弹窗正在刷新选项 */
     _gmsBoardPickerRefreshing: false,
@@ -93,6 +96,8 @@ const ScreeningPage = {
         rpe: ['js/rpe_score_detail.js', 'js/rpe_screening.js?v=20261123-no-fallback', 'js/board_roles_panel.js'],
         sbbr: ['js/sbbr_score_detail.js', 'js/sbbr_screening.js?v=20261129-single-calc', 'js/board_roles_panel.js'],
         csb: ['js/csb_score_detail.js?v=20261007-csb', 'js/csb_screening.js?v=20261017-lazy-panels', 'js/board_roles_panel.js'],
+        smc: ['js/smc_score_detail.js?v=20261216-trace', 'js/smc_screening.js?v=20261216-trace', 'js/board_roles_panel.js'],
+        smc: ['js/smc_score_detail.js?v=20261216-180d', 'js/smc_screening.js?v=20261216-180d', 'js/board_roles_panel.js'],
         sepa: ['js/sepa_screening.js?v=20261031-sepa'],
         cupb: ['js/cupb_screening.js?v=20261115-cupb-nolimit'],
     },
@@ -127,7 +132,7 @@ const ScreeningPage = {
             return 'volume-shrink-breakout';
         }
         const allowed = new Set([
-            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'canslim', 'sepa', 'cupb',
+            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb',
             'volume-shrink-breakout', 'one-yang-three-lines',
             'cyb-midline', 'high-tight-flag'
         ]);
@@ -394,7 +399,7 @@ const ScreeningPage = {
             return;
         }
         const allowed = new Set([
-            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'canslim', 'sepa', 'cupb',
+            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb',
             'volume-shrink-breakout', 'one-yang-three-lines',
             'cyb-midline', 'high-tight-flag'
         ]);
@@ -1485,6 +1490,8 @@ const ScreeningPage = {
             ['sbbrConceptBoardPickBtn', 'concept', 'sbbr'],
             ['csbIndustryBoardPickBtn', 'industry', 'csb'],
             ['csbConceptBoardPickBtn', 'concept', 'csb'],
+            ['smcIndustryBoardPickBtn', 'industry', 'smc'],
+            ['smcConceptBoardPickBtn', 'concept', 'smc'],
         ];
         picks.forEach(([id, kind, owner]) => {
             const btn = document.getElementById(id);
@@ -3003,7 +3010,7 @@ const ScreeningPage = {
                 suffix = '#vsb-trade-observe';
             }
             window.history.replaceState(null, '', 'screening.html' + suffix);
-        } catch (_) {}
+        } catch (_) { }
     },
 
     refreshObserveActiveList() {
@@ -3104,7 +3111,7 @@ const ScreeningPage = {
                 const strength =
                     row.signal_strength != null || row.signal_strength_level
                         ? (row.signal_strength != null ? String(row.signal_strength) : '') +
-                          (row.signal_strength_level ? ' ' + esc(row.signal_strength_level) : '')
+                        (row.signal_strength_level ? ' ' + esc(row.signal_strength_level) : '')
                         : '';
                 tr.innerHTML =
                     '<td>' + esc(row.market) + '</td>' +
@@ -3646,6 +3653,7 @@ const ScreeningPage = {
         else if (owner === 'rpe') this._gmsBoardPickerOwner = 'rpe';
         else if (owner === 'sbbr') this._gmsBoardPickerOwner = 'sbbr';
         else if (owner === 'csb') this._gmsBoardPickerOwner = 'csb';
+        else if (owner === 'smc') this._gmsBoardPickerOwner = 'smc';
         else this._gmsBoardPickerOwner = 'gms';
 
         let selected;
@@ -3668,6 +3676,11 @@ const ScreeningPage = {
             selected = kind === 'industry'
                 ? this.getCsbSelectedIndustryBoardCodes()
                 : this.getCsbSelectedConceptBoardCodes();
+            this._gmsBoardPickerDraft = new Set(selected);
+        } else if (this._gmsBoardPickerOwner === 'smc') {
+            selected = kind === 'industry'
+                ? this.getSmcSelectedIndustryBoardCodes()
+                : this.getSmcSelectedConceptBoardCodes();
             this._gmsBoardPickerDraft = new Set(selected);
         } else {
             selected = kind === 'industry'
@@ -3863,6 +3876,14 @@ const ScreeningPage = {
                 this.csbSelectedConceptBoardCodes = codes;
                 this.updateCsbConceptBoardSummary();
             }
+        } else if (owner === 'smc') {
+            if (kind === 'industry') {
+                this.smcSelectedIndustryBoardCodes = codes;
+                this.updateSmcIndustryBoardSummary();
+            } else if (kind === 'concept') {
+                this.smcSelectedConceptBoardCodes = codes;
+                this.updateSmcConceptBoardSummary();
+            }
         } else if (kind === 'industry') {
             this.gmsSelectedIndustryBoardCodes = codes;
             this.updateGmsIndustryBoardSummary();
@@ -3890,6 +3911,7 @@ const ScreeningPage = {
             rpe: 'rpeBoardRolesPanel',
             sbbr: 'sbbrBoardRolesPanel',
             csb: 'csbBoardRolesPanel',
+            smc: 'smcBoardRolesPanel',
         };
         const key = panelMap[owner] ? owner : 'gms';
         const panelId = panelMap[key];
@@ -3904,6 +3926,8 @@ const ScreeningPage = {
             scope = document.getElementById('sbbrScope')?.value || '';
         } else if (key === 'csb') {
             scope = document.getElementById('csbScope')?.value || '';
+        } else if (key === 'smc') {
+            scope = document.getElementById('smcScope')?.value || '';
         } else {
             const el = document.querySelector('input[name="gmsScope"]:checked');
             scope = el ? el.value : '';
@@ -3940,6 +3964,10 @@ const ScreeningPage = {
             codes = isIndustry
                 ? this.getCsbSelectedIndustryBoardCodes()
                 : this.getCsbSelectedConceptBoardCodes();
+        } else if (key === 'smc') {
+            codes = isIndustry
+                ? this.getSmcSelectedIndustryBoardCodes()
+                : this.getSmcSelectedConceptBoardCodes();
         } else {
             codes = isIndustry
                 ? this.getGmsSelectedIndustryBoardCodes()
@@ -4103,6 +4131,52 @@ const ScreeningPage = {
         const el = document.getElementById('csbConceptBoardSummary');
         if (!el) return;
         const codes = this.getCsbSelectedConceptBoardCodes();
+        if (!codes.length) {
+            el.textContent = '未选择板块，点击「选择板块」';
+            return;
+        }
+        const names = codes.map((code) => {
+            const b = this.gmsConceptBoardCatalog.find((x) => String(x.board_code) === code);
+            return b ? this._gmsBoardNameWithCount(b, { withSource: true }) : code;
+        });
+        el.textContent = names.length <= 3
+            ? `已选 ${codes.length} 个：${names.join('、')}`
+            : `已选 ${codes.length} 个：${names.slice(0, 3).join('、')} 等`;
+    },
+
+    getSmcSelectedIndustryBoardCodes() {
+        return Array.isArray(this.smcSelectedIndustryBoardCodes)
+            ? this.smcSelectedIndustryBoardCodes.filter(Boolean)
+            : [];
+    },
+
+    getSmcSelectedConceptBoardCodes() {
+        return Array.isArray(this.smcSelectedConceptBoardCodes)
+            ? this.smcSelectedConceptBoardCodes.filter(Boolean)
+            : [];
+    },
+
+    updateSmcIndustryBoardSummary() {
+        const el = document.getElementById('smcIndustryBoardSummary');
+        if (!el) return;
+        const codes = this.getSmcSelectedIndustryBoardCodes();
+        if (!codes.length) {
+            el.textContent = '未选择板块，点击「选择板块」';
+            return;
+        }
+        const names = codes.map((code) => {
+            const b = this.gmsIndustryBoardCatalog.find((x) => String(x.board_code) === code);
+            return b ? this._gmsBoardNameWithCount(b, { withSource: true }) : code;
+        });
+        el.textContent = names.length <= 3
+            ? `已选 ${codes.length} 个：${names.join('、')}`
+            : `已选 ${codes.length} 个：${names.slice(0, 3).join('、')} 等`;
+    },
+
+    updateSmcConceptBoardSummary() {
+        const el = document.getElementById('smcConceptBoardSummary');
+        if (!el) return;
+        const codes = this.getSmcSelectedConceptBoardCodes();
         if (!codes.length) {
             el.textContent = '未选择板块，点击「选择板块」';
             return;
@@ -4515,8 +4589,8 @@ const ScreeningPage = {
             return scope.contains(el) ? el : null;
         };
         // 绑定所有刷新按钮（仅带 data-strategy 的真正「刷新筛选」）
-        // rpe / sbbr / csb / sepa / cupb 由独立脚本自行处理，勿走通用 loadScreeningResults
-        const externalRefreshStrategies = new Set(['rpe', 'sbbr', 'csb', 'sepa', 'cupb']);
+        // rpe / sbbr / csb / smc / sepa / cupb 由独立脚本自行处理，勿走通用 loadScreeningResults
+        const externalRefreshStrategies = new Set(['rpe', 'sbbr', 'csb', 'smc', 'sepa', 'cupb']);
         scope.querySelectorAll('.refresh-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const strategy = btn.dataset.strategy;
@@ -4569,6 +4643,45 @@ const ScreeningPage = {
                 }
             });
         }
+
+        // GMS 实战精选漏斗筛选条事件绑定
+        const gmsPresetToggle = byId('gmsPracticalPresetToggle');
+        const gmsMinScoreFilter = byId('gmsMinScoreFilter');
+        const gmsBuyTypeFilter = byId('gmsBuyTypeFilter');
+        const gmsExcludeHighRisk = byId('gmsExcludeHighRisk');
+        const gmsOnlyAllocBoard = byId('gmsOnlyAllocBoard');
+        const _triggerGmsFilterReload = () => {
+            this.gmsLocateActive = false;
+            void this.loadScreeningResults('gms', { resetGmsPage: true });
+        };
+        if (gmsPresetToggle) {
+            gmsPresetToggle.addEventListener('change', () => {
+                if (gmsPresetToggle.checked) {
+                    if (gmsMinScoreFilter) gmsMinScoreFilter.value = '60';
+                    if (gmsBuyTypeFilter) gmsBuyTypeFilter.value = 'buy_only';
+                    if (gmsExcludeHighRisk) gmsExcludeHighRisk.checked = true;
+                } else {
+                    if (gmsMinScoreFilter) gmsMinScoreFilter.value = '0';
+                    if (gmsBuyTypeFilter) gmsBuyTypeFilter.value = '';
+                    if (gmsExcludeHighRisk) gmsExcludeHighRisk.checked = false;
+                    if (gmsOnlyAllocBoard) gmsOnlyAllocBoard.checked = false;
+                }
+                _triggerGmsFilterReload();
+            });
+        }
+        [gmsMinScoreFilter, gmsBuyTypeFilter, gmsExcludeHighRisk, gmsOnlyAllocBoard].forEach((el) => {
+            if (!el) return;
+            el.addEventListener('change', () => {
+                if (gmsPresetToggle) {
+                    const isPreset =
+                        (!gmsMinScoreFilter || Number(gmsMinScoreFilter.value) >= 60) &&
+                        (!gmsBuyTypeFilter || gmsBuyTypeFilter.value !== '') &&
+                        (!gmsExcludeHighRisk || gmsExcludeHighRisk.checked);
+                    gmsPresetToggle.checked = isPreset;
+                }
+                _triggerGmsFilterReload();
+            });
+        });
 
         const gmsPrev = byId('gmsPaginationPrev');
         const gmsNext = byId('gmsPaginationNext');
@@ -4963,6 +5076,25 @@ const ScreeningPage = {
         const excludeStEl = this._byId('gmsExcludeSt');
         if (excludeStEl && excludeStEl.checked) {
             q.set('exclude_st', 'true');
+        }
+        // 实战精选漏斗参数（单只股票查询时跳过过滤，确保可查到任意单股）
+        if (scope !== 'single') {
+            const minScoreEl = this._byId('gmsMinScoreFilter');
+            if (minScoreEl && minScoreEl.value && Number(minScoreEl.value) > 0) {
+                q.set('min_score', String(minScoreEl.value));
+            }
+            const buyTypeEl = this._byId('gmsBuyTypeFilter');
+            if (buyTypeEl && buyTypeEl.value) {
+                q.set('buy_type_filter', String(buyTypeEl.value));
+            }
+            const exRiskEl = this._byId('gmsExcludeHighRisk');
+            if (exRiskEl && exRiskEl.checked) {
+                q.set('exclude_high_risk', 'true');
+            }
+            const allocEl = this._byId('gmsOnlyAllocBoard');
+            if (allocEl && allocEl.checked) {
+                q.set('only_alloc_board', 'true');
+            }
         }
         if (scope === 'single') {
             q.set('use_pagination', 'false');
@@ -5447,8 +5579,8 @@ const ScreeningPage = {
         if (!strategy) {
             strategy = this.currentStrategy;
         }
-        // 比价效应 / 做小做底 / CSB / SEPA / CUPB 由独立模块刷新，避免落入「未知的策略类型」
-        if (strategy === 'rpe' || strategy === 'sbbr' || strategy === 'csb' || strategy === 'sepa' || strategy === 'cupb') {
+        // 比价效应 / 做小做底 / CSB / SMC / SEPA / CUPB 由独立模块刷新，避免落入「未知的策略类型」
+        if (strategy === 'rpe' || strategy === 'sbbr' || strategy === 'csb' || strategy === 'smc' || strategy === 'sepa' || strategy === 'cupb') {
             return;
         }
         if (strategy === 'gms' && resetGmsPage) {
@@ -7318,27 +7450,27 @@ const ScreeningPage = {
                     : ((sd.trade_advice && typeof sd.trade_advice === 'object') ? sd.trade_advice : {});
                 const adviceText = [advice.action, advice.summary].filter(Boolean).join('；');
                 return [
-                `\u2060${stock.code}`,
-                stock.name,
-                stock.signal_date || '',
-                stock.close != null ? Number(stock.close).toFixed(2) : '',
-                stock.ma20 != null ? Number(stock.ma20).toFixed(2) : '',
-                stock.yang_count_4 != null ? stock.yang_count_4 : '',
-                stock.yang_count_5 != null ? stock.yang_count_5 : '',
-                stock.yang_count_10 != null ? stock.yang_count_10 : '',
-                stock.yang_count_15 != null ? stock.yang_count_15 : '',
-                stock.yang_count_20 != null ? stock.yang_count_20 : '',
-                stock.ma_bull_ok === true ? '是' : (stock.ma_bull_ok === false ? '否' : ''),
-                stock.volume_multiple != null ? Number(stock.volume_multiple).toFixed(2) : '',
-                stock.volume_ratio != null ? Number(stock.volume_ratio).toFixed(2) : '',
-                stock.turnover_rate != null ? Number(stock.turnover_rate).toFixed(2) : '',
-                support != null && Number.isFinite(Number(support)) ? Number(support).toFixed(2) : '',
-                resist != null && Number.isFinite(Number(resist)) ? Number(resist).toFixed(2) : '',
-                rr != null && Number.isFinite(Number(rr)) ? Number(rr).toFixed(2) : '',
-                riskText,
-                stock.score != null ? Number(stock.score).toFixed(1) : '',
-                stock.buy_signal === true ? '是' : (stock.buy_signal === false ? '否' : ''),
-                adviceText,
+                    `\u2060${stock.code}`,
+                    stock.name,
+                    stock.signal_date || '',
+                    stock.close != null ? Number(stock.close).toFixed(2) : '',
+                    stock.ma20 != null ? Number(stock.ma20).toFixed(2) : '',
+                    stock.yang_count_4 != null ? stock.yang_count_4 : '',
+                    stock.yang_count_5 != null ? stock.yang_count_5 : '',
+                    stock.yang_count_10 != null ? stock.yang_count_10 : '',
+                    stock.yang_count_15 != null ? stock.yang_count_15 : '',
+                    stock.yang_count_20 != null ? stock.yang_count_20 : '',
+                    stock.ma_bull_ok === true ? '是' : (stock.ma_bull_ok === false ? '否' : ''),
+                    stock.volume_multiple != null ? Number(stock.volume_multiple).toFixed(2) : '',
+                    stock.volume_ratio != null ? Number(stock.volume_ratio).toFixed(2) : '',
+                    stock.turnover_rate != null ? Number(stock.turnover_rate).toFixed(2) : '',
+                    support != null && Number.isFinite(Number(support)) ? Number(support).toFixed(2) : '',
+                    resist != null && Number.isFinite(Number(resist)) ? Number(resist).toFixed(2) : '',
+                    rr != null && Number.isFinite(Number(rr)) ? Number(rr).toFixed(2) : '',
+                    riskText,
+                    stock.score != null ? Number(stock.score).toFixed(1) : '',
+                    stock.buy_signal === true ? '是' : (stock.buy_signal === false ? '否' : ''),
+                    adviceText,
                 ];
             });
             filename = `上升趋势策略筛选结果_${new Date().toISOString().split('T')[0]}.csv`;

@@ -959,6 +959,7 @@ class GMSFrontendInterface:
         return_meta: bool = False,
         exclude_st: bool = False,
         cn_board_segment: Optional[str] = None,
+        confluence_cache: Optional[Any] = None,
     ) -> Union[List[dict], Tuple[List[dict], Dict[str, Any]]]:
         """
         获取选股结果。优先从 gms_signal_trace 表读取。
@@ -1181,6 +1182,7 @@ class GMSFrontendInterface:
                             min_score=0,
                             max_results=self.max_results,
                             bars_cache=bars_cache,
+                            confluence_cache=confluence_cache,
                         )
                         for r in sub:
                             computed.append(r)

@@ -306,6 +306,39 @@
             </div>
 
             <div id="gms-sub-signals-wrap" class="gms-sub-panel active">
+            <div id="gmsPracticalFilterBar" class="gms-toolbar" style="flex-wrap: wrap; gap: 12px; padding: 10px 14px; margin-bottom: 10px; background: rgba(59, 130, 246, 0.10); border: 1px solid rgba(96, 165, 250, 0.30); border-radius: 8px; align-items: center;">
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: #60a5fa; cursor: pointer; font-size: 13px;" title="默认按实战漏斗筛选：≥60分 + 仅看买点 + 剔除主力净流出/回避板/周线SMC看跌">
+                    <input type="checkbox" id="gmsPracticalPresetToggle" checked>
+                    实战精选漏斗
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: inherit;">
+                    最低总分：
+                    <select id="gmsMinScoreFilter" class="gms-search-input" style="width: auto; min-width: 118px; padding: 4px 8px;">
+                        <option value="0">不限</option>
+                        <option value="50">≥ 50 分</option>
+                        <option value="60" selected>≥ 60 分(关注)</option>
+                        <option value="70">≥ 70 分(多头精选)</option>
+                        <option value="80">≥ 80 分(极强)</option>
+                    </select>
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: inherit;">
+                    买点：
+                    <select id="gmsBuyTypeFilter" class="gms-search-input" style="width: auto; min-width: 122px; padding: 4px 8px;">
+                        <option value="">全部信号</option>
+                        <option value="buy_only" selected>仅买点(左+右)</option>
+                        <option value="left">仅左侧买点</option>
+                        <option value="right">仅右侧买点</option>
+                    </select>
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: inherit; cursor: pointer;" title="排除右侧放量主力净流出、主行业板回避(avoid)、周线SMC看跌标的">
+                    <input type="checkbox" id="gmsExcludeHighRisk" checked>
+                    剔除高危(主力流出/回避板/周SMC看跌)
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: inherit; cursor: pointer;" title="仅保留所属同花顺主行业板短线闸门为可配(alloc)的标的">
+                    <input type="checkbox" id="gmsOnlyAllocBoard">
+                    仅主线可配板(alloc)
+                </label>
+            </div>
             <div class="gms-toolbar">
                 <div class="gms-toolbar-group">
                     <button id="refreshBtn-gms" class="refresh-btn" data-strategy="gms">刷新筛选</button>

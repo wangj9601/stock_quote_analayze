@@ -3483,3 +3483,128 @@ class StockStructureIdea(Base):
         Index("idx_stock_structure_idea_asof", "asof_date"),
     )
 
+
+# ========== SMC 独立策略（CSB / URT / SBBR 同级） ==========
+
+
+class SMCStrategyConfig(Base):
+    """SMC 聪明钱结构策略参数版本。"""
+
+    __tablename__ = "smc_strategy_configs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), unique=True, nullable=False, index=True)
+    version_label = Column(String(64), nullable=True)
+    description = Column(Text, nullable=True)
+    config_params = Column(JSON, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    is_default = Column(Boolean, nullable=False, default=False, index=True)
+    precompute_enabled = Column(Boolean, nullable=False, default=False, index=True)
+    created_by = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class SMCSignalTrace(Base):
+    """SMC 独立策略日终信号追踪。"""
+
+    __tablename__ = "smc_signal_trace"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(20), nullable=False, index=True)
+    name = Column(String(200), nullable=True)
+    market_type = Column(String(16), nullable=False, default="CN")
+    trade_date = Column(Date, nullable=False, index=True)
+    config_id = Column(
+        Integer,
+        ForeignKey("smc_strategy_configs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    signal_type = Column(String(32), nullable=False, index=True)
+    setup_ok = Column(Boolean, nullable=True)
+    entry_signal = Column(Boolean, nullable=True)
+    score = Column(Float, nullable=True)
+    close_price = Column(Float, nullable=True)
+    trade_grade = Column(String(8), nullable=True)
+    sweep_resonance = Column(Boolean, nullable=True)
+    idm_detected = Column(Boolean, nullable=True)
+    retest_pattern = Column(String(32), nullable=True)
+    zone_kind = Column(String(32), nullable=True)
+    zone_low = Column(Float, nullable=True)
+    zone_high = Column(Float, nullable=True)
+    stop_loss = Column(Float, nullable=True)
+    tp1 = Column(Float, nullable=True)
+    tp2 = Column(Float, nullable=True)
+    rr_tp2 = Column(Float, nullable=True)
+    risk_pct = Column(Float, nullable=True)
+    detail = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "code",
+            "trade_date",
+            "config_id",
+            "signal_type",
+            name="uq_smc_signal_trace_code_date_cfg_type",
+        ),
+        Index("idx_smc_signal_trace_date_cfg_entry", "trade_date", "config_id", "entry_signal"),
+    )
+
+
+class SMCBacktestTask(Base):
+    """SMC 独立策略回测任务与报告摘要。"""
+
+    __tablename__ = "smc_backtest_tasks"
+
+    task_id = Column(String(64), primary_key=True)
+    name = Column(String(500), nullable=True)
+    status = Column(String(20), nullable=False, index=True)
+    progress = Column(Integer, default=0, nullable=False)
+    message = Column(Text, nullable=True)
+    config = Column(JSON, nullable=False)
+    logs = Column(JSON, nullable=True)
+    summary = Column(JSON, nullable=True)
+    error = Column(Text, nullable=True)
+    details_path = Column(String(512), nullable=True)
+    details_csv_bytes = Column(LargeBinary, nullable=True)
+    created_at = Column(DateTime, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (Index("idx_smc_bt_status_created", "status", "created_at"),)
+
+
+class SMCBacktestTrade(Base):
+    """SMC 独立策略回测逐笔交易明细。"""
+
+    __tablename__ = "smc_backtest_trades"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(
+        String(64),
+        ForeignKey("smc_backtest_tasks.task_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    code = Column(String(20), nullable=False, index=True)
+    name = Column(String(200), nullable=True)
+    signal_date = Column(Date, nullable=False, index=True)
+    signal_type = Column(String(32), nullable=False)
+    score = Column(Float, nullable=True)
+    trade_grade = Column(String(8), nullable=True)
+    entry_date = Column(Date, nullable=True)
+    entry_price = Column(Float, nullable=True)
+    exit_date = Column(Date, nullable=True)
+    exit_price = Column(Float, nullable=True)
+    exit_reason = Column(String(32), nullable=True)
+    return_pct = Column(Float, nullable=True)
+    max_up_pct = Column(Float, nullable=True)
+    max_drawdown_pct = Column(Float, nullable=True)
+    hold_days = Column(Integer, nullable=True)
+    is_win = Column(Boolean, nullable=True)
+    detail = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+

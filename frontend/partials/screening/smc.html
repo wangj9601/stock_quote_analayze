@@ -1,0 +1,108 @@
+<div id="smc-content" class="strategy-content" data-perm="channel.screening.tab.smc">
+    <div class="gms-integrated-head">
+        <p class="gms-integrated-hint">SMC 聪明钱结构策略：基于近 180 天 A 股实盘对照验证，规避 CHOCH 当日追高，聚焦回踩确认（SMC_RETEST_CONFIRM）与二次诱盘反转（SMC_IDM_REVERSAL）买点，普通 CHOCH+OB 落入 SMC_SETUP 观察池。全市场勾选「优先读预计算」时仅读 smc_signal_trace 缓存；无覆盖时请先在管理端预计算，或改用自选/板块/个股。</p>
+    </div>
+    <div class="params-section">
+        <div class="param-group">
+            <label for="smcScope">范围</label>
+            <select id="smcScope" class="param-input">
+                <option value="market">全市场</option>
+                <option value="watchlist">自选股</option>
+                <option value="industry_board">行业板块</option>
+                <option value="concept_board">概念板块</option>
+                <option value="single">个股</option>
+            </select>
+        </div>
+        <div class="param-group">
+            <label for="smcDate" title="选股基准交易日">基准日（回溯）</label>
+            <input type="date" id="smcDate" class="param-input" title="留空=最新交易日">
+        </div>
+        <div class="param-group">
+            <label for="smcSignalType">信号类型</label>
+            <select id="smcSignalType" class="param-input">
+                <option value="">全部</option>
+                <option value="SMC_RETEST_CONFIRM">回踩确认买点</option>
+                <option value="SMC_IDM_REVERSAL">二次诱盘反转</option>
+                <option value="SMC_BOS_PULLBACK">趋势延续回踩</option>
+                <option value="SMC_SETUP">结构观察(SETUP)</option>
+            </select>
+        </div>
+        <div class="param-group">
+            <label for="smcConfigId" title="留空使用默认参数版本">参数版本 ID</label>
+            <input type="number" id="smcConfigId" class="param-input" min="1" placeholder="可选，默认版本">
+        </div>
+        <div class="param-group param-group-stock" id="smcStockCodeGroup" style="display:none;">
+            <label for="smcStockCode">股票代码</label>
+            <input type="text" id="smcStockCode" class="param-input" placeholder="如 000001">
+        </div>
+        <div class="param-group param-group-check">
+            <label><input type="checkbox" id="smcEntryOnly" checked> 仅入场信号</label>
+        </div>
+        <div class="param-group param-group-check">
+            <label title="得分≥版本门槛且盈亏比(TP2)达标；取消可查看地板分宽池"><input type="checkbox" id="smcStrictQuality" checked> 严选过滤</label>
+        </div>
+        <div class="param-group param-group-check" id="smcTraceOnlyWrap">
+            <label title="全市场默认仅读 smc_signal_trace 预计算缓存，避免现算超时"><input type="checkbox" id="smcTraceOnly" checked> 优先读预计算</label>
+        </div>
+        <div class="param-actions">
+            <button type="button" id="smcRefreshBtn" class="refresh-btn" data-strategy="smc" data-perm="channel.screening.tab.smc.btn.refresh">刷新筛选</button>
+            <button type="button" id="smcHistoryBtn" class="refresh-btn" data-strategy="smc" title="查询个股 SMC 策略历史信号">历史追溯</button>
+        </div>
+        <span id="smcSearchMeta" class="gms-meta-text"></span>
+        <span id="smcDataDateHint" class="gms-meta-text csb-data-date-hint"></span>
+    </div>
+
+    <div id="smcIndustryBoardWrap" class="rpe-board-wrap" style="display:none;">
+        <span class="rpe-board-wrap-label">行业板块：</span>
+        <div class="gms-board-picker-row">
+            <button type="button" id="smcIndustryBoardPickBtn" class="refresh-btn gms-board-pick-btn">选择板块</button>
+            <span id="smcIndustryBoardSummary" class="gms-board-picker-summary">未选择板块，点击「选择板块」</span>
+        </div>
+    </div>
+    <div id="smcConceptBoardWrap" class="rpe-board-wrap" style="display:none;">
+        <span class="rpe-board-wrap-label">概念板块：</span>
+        <div class="gms-board-picker-row">
+            <button type="button" id="smcConceptBoardPickBtn" class="refresh-btn gms-board-pick-btn">选择板块</button>
+            <span id="smcConceptBoardSummary" class="gms-board-picker-summary">未选择板块，点击「选择板块」</span>
+        </div>
+    </div>
+    <div id="smcBoardRolesPanel" class="board-roles-panel" style="display:none;"></div>
+
+    <div id="smcCnBoardWrap" class="csb-cn-board-wrap" title="可多选；不勾选表示不限 A 股板型">
+        <span class="csb-cn-board-label">A股板型（可多选）</span>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="smcCnBoardSegment" value="MAIN">主板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="smcCnBoardSegment" value="CYB">创业板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="smcCnBoardSegment" value="SZ_SME">中小板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="smcCnBoardSegment" value="KCB">科创板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="smcCnBoardSegment" value="BJ">北证</label>
+        <span class="csb-cn-board-hint">不选=不限板型</span>
+    </div>
+
+    <div id="smcError" class="error-message" style="display:none;"></div>
+    <div id="smcLoading" class="loading" style="display:none;">正在加载 SMC 聪明钱结构策略信号...</div>
+
+    <div class="table-container">
+        <table class="stock-table" id="smcTable">
+            <thead>
+                <tr>
+                    <th>代码</th>
+                    <th>名称</th>
+                    <th>信号日期</th>
+                    <th>信号类型</th>
+                    <th>等级</th>
+                    <th>总分</th>
+                    <th>收盘</th>
+                    <th>回踩价区</th>
+                    <th>确认 / IDM</th>
+                    <th>止损 SL</th>
+                    <th>目标 TP1 / TP2</th>
+                    <th>盈亏比</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody id="smcTableBody">
+                <tr><td colspan="13" style="text-align:center;color:#888;padding:24px;">点击「刷新筛选」加载 SMC 策略信号</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>

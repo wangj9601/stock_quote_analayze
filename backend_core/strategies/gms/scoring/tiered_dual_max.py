@@ -111,6 +111,14 @@ class TieredDualMaxScorer:
 
             score_total = max(score_accumulation, score_momentum)
 
+            amount_val = None
+            raw_amount = row.get("amount")
+            if raw_amount is not None:
+                try:
+                    amount_val = float(raw_amount)
+                except (TypeError, ValueError):
+                    amount_val = None
+
             return GMSIndicators(
                 code=code,
                 date=date,
@@ -127,6 +135,7 @@ class TieredDualMaxScorer:
                 ratio_d=ratio_d,
                 volume_ratio=volume_ratio,
                 fz_ratio=fz_ratio,
+                amount=amount_val,
                 score_accumulation=score_accumulation,
                 score_balance=score_acc_balance,
                 score_momentum=score_momentum,

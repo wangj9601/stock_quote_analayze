@@ -139,7 +139,7 @@ export interface SignalColumn {
 
 const props = withDefaults(
   defineProps<{
-    strategyCode: 'URT' | 'CSB' | 'RPE'
+    strategyCode: 'URT' | 'CSB' | 'RPE' | 'SMC'
     listSignals: (query: SignalListQuery) => Promise<SignalListResponse>
     listConfigs: () => Promise<SignalConfigRow[]>
     showMarketSwitcher?: boolean

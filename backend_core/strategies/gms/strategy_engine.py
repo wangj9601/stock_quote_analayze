@@ -54,6 +54,7 @@ class GMSStrategyEngine:
         max_results: Optional[int] = None,
         use_latest_per_stock: bool = True,
         bars_cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        confluence_cache: Optional[Any] = None,
     ) -> List[Dict]:
         """
         选股：返回符合条件的股票列表
@@ -103,11 +104,33 @@ class GMSStrategyEngine:
                 use_latest_per_stock=use_latest_per_stock,
                 gms_config=active_cfg,
             )
+            active_confluence_cache = confluence_cache
+            confluence_cfg = active_cfg.get("confluence") or {}
+            if (
+                active_confluence_cache is None
+                and confluence_cfg.get("enabled")
+                and getattr(self.data_loader, "db", None) is not None
+                and rows
+            ):
+                try:
+                    from .confluence_context import load_gms_confluence_context_for_date
+
+                    active_confluence_cache = load_gms_confluence_context_for_date(
+                        self.data_loader.db,
+                        [str(r.get("code") or "") for r in rows],
+                        date,
+                        market_type=mt,
+                    )
+                except Exception as e:
+                    logger.warning("GMS confluence context batch load failed: %s", e)
+                    active_confluence_cache = None
             dev_series_by_code: Dict[str, List[float]] = {}
             trend_series_by_code: Dict[str, Dict[str, List[float]]] = {}
-            if self.stable_days > 1:
+            trend_break_days = int((active_cfg.get("exit") or {}).get("trend_break_days") or 3)
+            multi_days_needed = max(self.stable_days, trend_break_days)
+            if multi_days_needed > 1:
                 multi_rows = self.data_loader.load_indicators_multi_day(
-                    codes_sub, date, mt, days=self.stable_days
+                    codes_sub, date, mt, days=multi_days_needed
                 )
                 by_code = defaultdict(list)
                 for r in multi_rows:
@@ -118,9 +141,13 @@ class GMSStrategyEngine:
                     dev_series_by_code[code] = [
                         float(r.get("instant_deviation", 0) or 0) for r in recent
                     ]
+                    recent_trend = code_rows[-trend_break_days:]
                     d20s, ds = [], []
-                    for r in recent:
-                        d = float(r.get("d") or 0)
+                    for r in recent_trend:
+                        d_raw = r.get("d")
+                        if d_raw is None:
+                            d_raw = r.get("ma20_d")
+                        d = float(d_raw or 0)
                         inst = float(r.get("instant_deviation") or 0)
                         d20s.append(d + inst)
                         ds.append(d)
@@ -173,6 +200,14 @@ class GMSStrategyEngine:
                 row_for_score = dict(row)
                 row_for_score["nearest_support"] = structure.get("nearest_support")
                 row_for_score["nearest_resistance"] = structure.get("nearest_resistance")
+                if active_confluence_cache is not None:
+                    try:
+                        ctx = active_confluence_cache.get(code, end_d, market_type=mt, close_price=px)
+                        for ck, cv in ctx.items():
+                            if cv is not None and row_for_score.get(ck) is None:
+                                row_for_score[ck] = cv
+                    except Exception:
+                        pass
 
                 ind = self.calculator.calculate(row_for_score, instant_deviation_series=dev_series)
                 if ind is None:
@@ -189,7 +224,7 @@ class GMSStrategyEngine:
                 ind.sell_signal = sell
 
                 ts = trend_series_by_code.get(code, {})
-                trend_break = detect_trend_break(ts.get("d20"), ts.get("d"), days=min(3, self.stable_days))
+                trend_break = detect_trend_break(ts.get("d20"), ts.get("d"), days=trend_break_days)
                 risk_tags = build_risk_tags(
                     ind,
                     config or self.config,
@@ -279,6 +314,8 @@ class GMSStrategyEngine:
                     "score_base_total": getattr(ind, "score_base_total", ind.score_total),
                     "score_penalty_deduction": getattr(ind, "score_penalty_deduction", 0.0),
                     "penalties": getattr(ind, "penalty_details", []) or [],
+                    "score_bonus_addition": getattr(ind, "score_bonus_addition", 0.0),
+                    "bonuses": getattr(ind, "bonus_details", []) or [],
                     "risk_tags": risk_tags,
                     "structure": structure,
                 })

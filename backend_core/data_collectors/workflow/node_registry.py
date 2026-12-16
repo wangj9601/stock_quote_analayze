@@ -38,6 +38,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_rpe_cn,
     exec_csb_cn,
     exec_csb_backtest_cn,
+    exec_smc_strategy_cn,
     exec_cupb_cn,
     exec_sepa_cn,
     exec_smc_events_cn,
@@ -431,6 +432,18 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "全市场 CSB 买入层+观察层双写；支持单日 trade_date 或 start_date/end_date 区间补算；"
             "填日期时自动绕过休市跳过"
+        ),
+    ),
+    _n(
+        "smc_strategy_signals_cn",
+        "SMC策略信号预计算(A股)",
+        "strategy",
+        exec_smc_strategy_cn,
+        param_schema=_CSB_SIGNAL_SCHEMA,
+        default_params={"purge_first": True, "force": False},
+        description=(
+            "全市场 SMC 独立策略买入层(RETEST_CONFIRM/IDM_REVERSAL/BOS_PULLBACK)+观察层(SETUP)双写"
+            " smc_signal_trace；支持单日 trade_date 或 start_date/end_date 区间补算；填日期时自动绕过休市跳过"
         ),
     ),
     _n(

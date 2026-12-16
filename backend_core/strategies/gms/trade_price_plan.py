@@ -109,6 +109,35 @@ def _resolve_overbought_ratio(overbought_ratio: Optional[float]) -> float:
         return 0.15
 
 
+def _extract_structure_context(
+    snapshot: Dict[str, Any],
+    structure_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Optional[float]]:
+    """从显式传入的 structure_context 或 snapshot 中提取结构位与主力成本重心。"""
+    src: Dict[str, Any] = {}
+    sd = snapshot.get("score_detail") if isinstance(snapshot.get("score_detail"), dict) else {}
+    st = sd.get("structure") if isinstance(sd.get("structure"), dict) else {}
+    for k in ("nearest_support", "nearest_resistance", "smc_invalidation_price", "main_cost_center"):
+        val = None
+        if isinstance(structure_context, dict) and structure_context.get(k) is not None:
+            val = structure_context.get(k)
+        elif snapshot.get(k) is not None:
+            val = snapshot.get(k)
+        elif st.get(k) is not None:
+            val = st.get(k)
+        elif sd.get(k) is not None:
+            val = sd.get(k)
+        if val is not None:
+            try:
+                fv = float(val)
+                src[k] = fv if fv > 0 else None
+            except (TypeError, ValueError):
+                src[k] = None
+        else:
+            src[k] = None
+    return src
+
+
 def compute_price_plan(
     db: Session,
     *,
@@ -119,6 +148,7 @@ def compute_price_plan(
     target_pct: float = DEFAULT_TARGET_PCT,
     stop_loss_pct: float = DEFAULT_STOP_LOSS_PCT,
     overbought_ratio: Optional[float] = None,
+    structure_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     计算 GMS 交易价格计划。
@@ -159,14 +189,50 @@ def compute_price_plan(
         notes.append("右侧备选：信号日收盘已站稳均线上方，可作突破参考")
 
     stop_loss_price: Optional[float] = None
+    stop_loss_source = "fixed_pct"
     take_profit_price: Optional[float] = None
+    take_profit_source = "fixed_pct"
     reference_sell_price: Optional[float] = None
+    struct = _extract_structure_context(snap, structure_context)
 
     if entry is not None and entry > 0:
-        stop_loss_price = entry * (1.0 - eff_stop_pct)
-        if stop_loss_price >= entry:
-            stop_loss_price = entry * 0.99
-        take_profit_price = entry * (1.0 + tgt_pct)
+        fixed_stop = entry * (1.0 - eff_stop_pct)
+        if fixed_stop >= entry:
+            fixed_stop = entry * 0.99
+        stop_loss_price = fixed_stop
+
+        # 结构止损：仅在合理风险区间 [2%, 10%] 内收紧（不放宽止损）
+        min_struct_stop = entry * 0.90
+        max_struct_stop = entry * 0.98
+        smc_inv = struct.get("smc_invalidation_price")
+        kde_sup = struct.get("nearest_support")
+        if smc_inv is not None and min_struct_stop <= smc_inv <= max_struct_stop and smc_inv > stop_loss_price:
+            stop_loss_price = smc_inv
+            stop_loss_source = "smc_invalidation"
+            notes.append(f"止损已按 SMC 结构失效价收紧至 {_round_price(stop_loss_price)}")
+        elif kde_sup is not None:
+            kde_stop = kde_sup * 0.99
+            if min_struct_stop <= kde_stop <= max_struct_stop and kde_stop > stop_loss_price:
+                stop_loss_price = kde_stop
+                stop_loss_source = "kde_support"
+                notes.append(f"止损已按 KDE 支撑位下方收紧至 {_round_price(stop_loss_price)}")
+
+        fixed_tp = entry * (1.0 + tgt_pct)
+        take_profit_price = fixed_tp
+        kde_res = struct.get("nearest_resistance")
+        if kde_res is not None and kde_res > entry:
+            res_tp = kde_res * 0.995
+            risk = max(1e-8, entry - stop_loss_price)
+            upside = res_tp - entry
+            if res_tp >= fixed_tp and (upside / risk) >= 1.5:
+                take_profit_price = res_tp
+                take_profit_source = "kde_resistance"
+                notes.append(f"止盈已锚定上方 KDE 阻力位附近 {_round_price(take_profit_price)}")
+
+        cost_center = struct.get("main_cost_center")
+        if cost_center is not None and cost_center > 0:
+            buy_price_alt["main_cost_center"] = _round_price(cost_center)
+            notes.append(f"参考主力成本重心：{_round_price(cost_center)}（跌破需警惕建仓逻辑证伪）")
 
     if d20 is not None and d20 > 0:
         reference_sell_price = d20 * (1.0 + ob_ratio)
@@ -176,8 +242,11 @@ def compute_price_plan(
         "buy_price_source": buy_source,
         "buy_price_alt": buy_price_alt,
         "stop_loss_price": _round_price(stop_loss_price),
+        "stop_loss_source": stop_loss_source,
         "take_profit_price": _round_price(take_profit_price),
+        "take_profit_source": take_profit_source,
         "reference_sell_price": _round_price(reference_sell_price),
+        "main_cost_center": _round_price(struct.get("main_cost_center")),
         "params": {
             "target_pct": tgt_pct,
             "stop_loss_pct": eff_stop_pct,

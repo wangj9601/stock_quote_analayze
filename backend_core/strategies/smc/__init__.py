@@ -1,0 +1,36 @@
+# -*- coding: utf-8 -*-
+"""SMC 独立策略包（与 CSB / URT / SBBR 同级）。"""
+
+from .config import (
+    BUY_SIGNAL_TYPES,
+    DEFAULT_SMC_CONFIG,
+    EXIT_SIGNAL_TYPES,
+    SMC_BOS_PULLBACK,
+    SMC_CHOCH_EXIT,
+    SMC_IDM_REVERSAL,
+    SMC_RETEST_CONFIRM,
+    SMC_SETUP,
+    SMC_STOP,
+    SMC_TP1_PARTIAL,
+    SMC_TP2_LIQ,
+    SMC_TRACE_SCANNED_MARKER,
+    SMC_TRAIL,
+    SMCConfigManager,
+)
+
+__all__ = [
+    "BUY_SIGNAL_TYPES",
+    "DEFAULT_SMC_CONFIG",
+    "EXIT_SIGNAL_TYPES",
+    "SMC_BOS_PULLBACK",
+    "SMC_CHOCH_EXIT",
+    "SMC_IDM_REVERSAL",
+    "SMC_RETEST_CONFIRM",
+    "SMC_SETUP",
+    "SMC_STOP",
+    "SMC_TP1_PARTIAL",
+    "SMC_TP2_LIQ",
+    "SMC_TRACE_SCANNED_MARKER",
+    "SMC_TRAIL",
+    "SMCConfigManager",
+]

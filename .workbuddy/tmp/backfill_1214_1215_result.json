@@ -1,0 +1,25 @@
+{
+  "run_at": "2026-12-16T13:15:29",
+  "quotes": {
+    "20261214": {
+      "success": true,
+      "elapsed_s": 425.1
+    },
+    "20261215": {
+      "success": true,
+      "elapsed_s": 388.6
+    }
+  },
+  "indicators": {
+    "20261214": {
+      "success": true,
+      "result": "{'total': 5578, 'success': 5577, 'skipped': 1, 'failed': 0, 'ma_written': 5577, 'mavol_written': 5577, 'details': []}",
+      "elapsed_s": 54.0
+    },
+    "20261215": {
+      "success": true,
+      "result": "{'total': 5578, 'success': 5577, 'skipped': 1, 'failed': 0, 'ma_written': 5577, 'mavol_written': 5577, 'details': []}",
+      "elapsed_s": 58.5
+    }
+  }
+}

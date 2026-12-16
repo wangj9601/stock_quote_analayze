@@ -19,7 +19,12 @@ def build_risk_tags(
 ) -> List[Dict[str, str]]:
     tags: List[Dict[str, str]] = []
     scoring = config.get("scoring") or {}
-    overbought = float(scoring.get("overbought_ratio") or config.get("overbought_ratio") or 0.15)
+    exit_cfg = config.get("exit") or {}
+    overbought = float(
+        exit_cfg.get("overbought_ratio")
+        if exit_cfg.get("overbought_ratio") is not None
+        else (scoring.get("overbought_ratio") or config.get("overbought_ratio") or 0.15)
+    )
     watch_th = float(scoring.get("watch_threshold") or 60)
 
     if sell:
@@ -87,9 +92,49 @@ def build_risk_tags(
             }
         )
 
+    if row.get("weekly_smc_bear") is True:
+        tags.append(
+            {
+                "id": "weekly_smc_bear",
+                "label": "周线SMC看跌(偏短线)",
+                "level": "warn",
+                "reason": "周线近期 SMC 结构事件为看跌，建议偏短线博弈或控制仓位",
+            }
+        )
+
+    if str(row.get("market_season") or "").strip() == "冬":
+        tags.append(
+            {
+                "id": "market_season_winter",
+                "label": "市场情绪冰点(冬)",
+                "level": "warn",
+                "reason": "全市场复盘情绪处于冬季，建议严控仓位",
+            }
+        )
+
+    if row.get("is_index_rebound") is True:
+        tags.append(
+            {
+                "id": "index_rebound_warning",
+                "label": "指数型反弹分化",
+                "level": "info",
+                "reason": "权重拉抬指数而个股广度偏弱，注意分化风险",
+            }
+        )
+
     try:
-        engine = PenaltyEngine(config)
-        _, details = engine.apply(row)
+        details = list(indicators.penalty_details or [])
+        if not details:
+            eval_row = dict(row)
+            eval_row.setdefault("score_momentum", indicators.score_momentum)
+            eval_row.setdefault("score_accumulation", indicators.score_accumulation)
+            eval_row.setdefault("fz_ratio", indicators.fz_ratio)
+            eval_row.setdefault("volume_ratio", indicators.volume_ratio)
+            eval_row.setdefault("delta", indicators.delta)
+            eval_row.setdefault("ratio_d20", indicators.ratio_d20)
+            eval_row.setdefault("ratio_d1", indicators.ratio_d1)
+            engine = PenaltyEngine(config)
+            _, details = engine.apply(eval_row)
         for p in details:
             if p.get("applied"):
                 tags.append(

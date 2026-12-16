@@ -1537,6 +1537,18 @@ async def get_gms_strategy(
         False,
         description="为 true 时剔除 A 股 ST 类股票（名称含 ST，适用于各数据来源）",
     ),
+    buy_type_filter: Optional[str] = Query(
+        None,
+        description="实战漏斗买点过滤: buy_only(仅左右侧买点) / left(仅左侧) / right(仅右侧)，留空不限",
+    ),
+    exclude_high_risk: bool = Query(
+        False,
+        description="为 true 时剔除高危减分项（右侧主力净流出、回避板、周线SMC看跌）",
+    ),
+    only_alloc_board: bool = Query(
+        False,
+        description="为 true 时仅保留主线可配行业板（board_gate_short_state=alloc 或非走弱强板；无闸门数据时放行）",
+    ),
     # 前端传入的策略参数（覆盖 gms_config.json 默认值）
     accumulation_fz_min: Optional[float] = Query(None, description="蓄势 F/Z 下限"),
     balance_ratio_max: Optional[float] = Query(None, description="平衡 |Δ/d₂₀| 上限"),
@@ -2567,6 +2579,57 @@ async def get_gms_strategy(
             )
         except Exception as _br_ex:
             logger.warning("GMS 行业板共振 enrich 失败: %s", _br_ex)
+
+        # 实战漏斗精选过滤（在板块共振/闸门富集之后、分页之前执行，确保分页与导出口径一致）
+        _bt_filter = str(buy_type_filter or "").strip().lower()
+        if _bt_filter in ("buy_only", "left", "right") or exclude_high_risk or only_alloc_board or (min_score and float(min_score) > 0):
+            _high_risk_penalty_ids = {"right_buy_main_outflow", "board_gate_avoid", "weekly_smc_bear"}
+            _filtered_rows = []
+            for _row in results_data:
+                if min_score and float(min_score) > 0:
+                    _st_val = _row.get("score_total")
+                    if _st_val is None or float(_st_val) < float(min_score):
+                        continue
+                if _bt_filter:
+                    _is_l = bool(_row.get("left_buy_signal")) or str(_row.get("buy_type") or "") == "左侧"
+                    _is_r = bool(_row.get("right_buy_signal")) or str(_row.get("buy_type") or "") == "右侧"
+                    if _bt_filter == "buy_only" and not (_is_l or _is_r):
+                        continue
+                    if _bt_filter == "left" and not _is_l:
+                        continue
+                    if _bt_filter == "right" and not _is_r:
+                        continue
+                if exclude_high_risk:
+                    _sd = _row.get("score_detail") if isinstance(_row.get("score_detail"), dict) else {}
+                    _pens = _sd.get("penalties") if isinstance(_sd.get("penalties"), list) else []
+                    _pen_ids = {str(p.get("id") or "") for p in _pens if isinstance(p, dict) and p.get("applied", True)}
+                    if _pen_ids & _high_risk_penalty_ids:
+                        continue
+                    _rtags = _row.get("risk_tags") if isinstance(_row.get("risk_tags"), list) else []
+                    _rtag_ids = {
+                        str(t.get("id") if isinstance(t, dict) else t or "").strip()
+                        for t in _rtags
+                    }
+                    if _rtag_ids & {
+                        "penalty_right_buy_main_outflow",
+                        "penalty_board_gate_avoid",
+                        "board_gate_avoid",
+                        "weekly_smc_bear",
+                        "penalty_weekly_smc_bear",
+                    }:
+                        continue
+                    _bg_short = str(_row.get("board_gate_short_state") or "").strip().lower()
+                    if _bg_short == "avoid":
+                        continue
+                if only_alloc_board:
+                    _bg_short = str(_row.get("board_gate_short_state") or "").strip().lower()
+                    if _bg_short:
+                        if _bg_short != "alloc":
+                            continue
+                    elif _row.get("board_weak") is True:
+                        continue
+                _filtered_rows.append(_row)
+            results_data = _filtered_rows
 
         observe_code_keys: set[str] = set()
         formal_trade_code_keys: set[str] = set()

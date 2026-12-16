@@ -70,7 +70,12 @@ async def list_gms_strategy_configs_public(
         if tf == "weekly":
             default_id = mgr.ensure_canonical_weekly_config()
         else:
-            default_id = mgr.resolve_canonical_config_id("tiered_dual_max")
+            default_item = next((x for x in data if x.get("is_default")), None)
+            default_id = (
+                int(default_item["id"])
+                if default_item and default_item.get("id") is not None
+                else mgr.resolve_canonical_config_id("tiered_dual_max")
+            )
         return JSONResponse({
             "success": True,
             "data": data,

@@ -643,6 +643,67 @@ def exec_csb_cn(ctx: WorkflowContext) -> NodeResult:
         return NodeResult.fail(str(e), message="CSB信号预计算失败")
 
 
+def exec_smc_strategy_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 独立策略信号预计算（买入层 + 观察层）。支持单日 trade_date 或 start_date/end_date 区间补算。"""
+    from backend_core.data_collectors.workflow.signal_count import classify_signal_payload
+    from backend_core.strategies.smc.scheduled_precompute import scheduled_smc_signals_cn
+
+    trade_date: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    purge_first: Optional[bool] = None
+    force = False
+    for src in (ctx.node_params or {}, ctx.params or {}):
+        if not isinstance(src, dict):
+            continue
+        if not trade_date and src.get("trade_date"):
+            trade_date = str(src.get("trade_date")).strip()[:10]
+        if not start_date and src.get("start_date"):
+            start_date = str(src.get("start_date")).strip()[:10]
+        if not end_date and src.get("end_date"):
+            end_date = str(src.get("end_date")).strip()[:10]
+        if purge_first is None and "purge_first" in src:
+            purge_first = _truthy_param(src.get("purge_first"))
+        if _truthy_param(src.get("force") or src.get("force_recompute")):
+            force = True
+
+    explicit_date = bool(trade_date or start_date or end_date)
+    if purge_first is None:
+        purge_first = bool(start_date or end_date)
+    if not explicit_date and not force and cn_session_closed_today():
+        return NodeResult.skip("A股休市，跳过SMC策略信号预计算")
+
+    try:
+        result = scheduled_smc_signals_cn(
+            trade_date=trade_date,
+            start_date=start_date,
+            end_date=end_date,
+            purge_first=bool(purge_first),
+        )
+        decision = classify_signal_payload("SMC策略信号预计算", result)
+        data = _signal_result_data(result, decision)
+        if trade_date:
+            data["trade_date"] = trade_date
+        if start_date:
+            data["start_date"] = start_date
+        if end_date:
+            data["end_date"] = end_date
+        if purge_first:
+            data["purge_first"] = True
+        if decision["skipped"]:
+            return NodeResult.skip(decision["message"], data=data)
+        if decision["failed"]:
+            return NodeResult.fail(
+                decision["error"] or "SMC策略信号预计算失败",
+                message=decision["message"],
+                data=data,
+            )
+        return NodeResult.ok(decision["message"], data=data)
+    except Exception as e:
+        logger.exception("SMC策略信号预计算 异常")
+        return NodeResult.fail(str(e), message="SMC策略信号预计算失败")
+
+
 def _resolve_csb_backtest_window(
     *,
     period_mode: Optional[str] = None,

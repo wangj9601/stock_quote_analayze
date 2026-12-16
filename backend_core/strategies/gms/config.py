@@ -17,8 +17,14 @@ _DEFAULT_ROW_NAME = "default"
 GMS_CANONICAL_STANDARD_NAME = "default"
 GMS_CANONICAL_PENALTY_NAME = "gms_penalty"
 GMS_CANONICAL_WEEKLY_NAME = "default_weekly"
+GMS_CANONICAL_CONFLUENCE_NAME = "gms_v2_confluence"
 CANONICAL_CONFIG_NAMES = frozenset(
-    {GMS_CANONICAL_STANDARD_NAME, GMS_CANONICAL_PENALTY_NAME, GMS_CANONICAL_WEEKLY_NAME}
+    {
+        GMS_CANONICAL_STANDARD_NAME,
+        GMS_CANONICAL_PENALTY_NAME,
+        GMS_CANONICAL_WEEKLY_NAME,
+        GMS_CANONICAL_CONFLUENCE_NAME,
+    }
 )
 _CACHE: Dict[int, Dict] = {}
 
@@ -387,6 +393,146 @@ class GMSConfigManager:
             created_by="system",
         )
         return {GMS_CANONICAL_STANDARD_NAME: default_id, GMS_CANONICAL_PENALTY_NAME: penalty_id}
+
+    def get_confluence_v2_config(self) -> Dict[str, Any]:
+        """构造 GMS v2 多维共振版（指数+板块+主力资金流+多周期SMC）默认参数。"""
+        params = self.get_default_config(timeframe="daily")
+        params["precompute_min_score"] = 50
+        scoring = dict(params.get("scoring") or {})
+        scoring["precompute_min_score"] = 50
+        scoring["mechanism"] = "tiered_dual_penalty"
+        scoring["regrade_after_penalty"] = True
+        scoring["bonus_cap"] = 15.0
+        scoring["penalty_rules"] = [
+            {
+                "id": "close_below_ma60",
+                "enabled": True,
+                "points": 10,
+                "label": "收盘低于60日均线",
+                "half_when_ma60_flat": True,
+            },
+            {
+                "id": "observation_range_amplitude",
+                "enabled": True,
+                "points": 10,
+                "label": "观察周期振幅过大",
+                "amplitude_threshold_pct": 0.30,
+            },
+            {
+                "id": "poor_structure_rr",
+                "enabled": True,
+                "points": 10,
+                "label": "结构盈亏比偏低",
+                "min_rr": 1.5,
+                "min_downside_pct": 0.015,
+            },
+            {
+                "id": "board_weak",
+                "enabled": True,
+                "points": 10,
+                "label": "主行业板走弱",
+                "exempt_left_accumulate": True,
+            },
+            {
+                "id": "board_gate_avoid",
+                "enabled": True,
+                "points": 12,
+                "label": "主行业板闸门回避",
+                "half_when_left_accumulate": True,
+            },
+            {
+                "id": "right_buy_main_outflow",
+                "enabled": True,
+                "points": 15,
+                "label": "右侧放量主力净流出",
+            },
+            {
+                "id": "weekly_smc_bear",
+                "enabled": True,
+                "points": 10,
+                "label": "周线SMC看跌结构",
+            },
+            {
+                "id": "daily_smc_bear",
+                "enabled": False,
+                "points": 10,
+                "label": "日线SMC看跌结构",
+            },
+            {
+                "id": "style_index_bear",
+                "enabled": True,
+                "points": 15,
+                "label": "风格指数偏弱或看跌",
+            },
+        ]
+        scoring["bonus_rules"] = [
+            {
+                "id": "main_force_accumulating",
+                "enabled": False,
+                "points": 5,
+                "label": "主力资金持续建仓",
+                "min_inflow_pct": 3.0,
+            },
+            {
+                "id": "left_buy_smc_sweep_ob",
+                "enabled": True,
+                "points": 8,
+                "label": "左侧扫单/OB结构承接",
+            },
+            {
+                "id": "right_buy_smc_bos",
+                "enabled": False,
+                "points": 5,
+                "label": "右侧SMC看涨突破共振",
+            },
+            {
+                "id": "board_strong_resonance",
+                "enabled": True,
+                "points": 5,
+                "label": "主行业板强共振",
+                "min_board_rs": 70.0,
+            },
+        ]
+        params["scoring"] = scoring
+        params["confluence"] = {
+            "enabled": True,
+            "use_main_fund_flow": True,
+            "use_smc_multi_timeframe": True,
+            "use_board_gate": True,
+            "use_style_index_regime": True,
+        }
+        params["board_resonance"] = {
+            "board_resonance_enabled": True,
+            "sector_slope_window": 60,
+            "board_panel_member_limit": None,
+            "board_prefer_db_slope": True,
+            "enable_board_fund_flow": True,
+            "fund_flow_weak_threshold": 0.0,
+            "board_slope_strong_threshold": 0.001,
+        }
+        params["board_gate"] = {
+            "hard_filter_enabled": False,
+            "v2_enabled": True,
+        }
+        return params
+
+    def ensure_confluence_v2_config(self) -> int:
+        """确保 gms_v2_confluence 多维共振版配置存在并返回其 ID。"""
+        row = self.get_config_row_by_name(GMS_CANONICAL_CONFLUENCE_NAME)
+        if row:
+            cid = int(row.id)
+            if not row.is_active:
+                self.update_config(cid, {}, is_active=True, change_note="reactivate_confluence_v2")
+            return cid
+        params = self.get_confluence_v2_config()
+        return self.create_config(
+            name=GMS_CANONICAL_CONFLUENCE_NAME,
+            config_params=params,
+            version_label="2.0.0",
+            description="GMS v2 多维共振版（融合指数/情绪、板块闸门与轮动、主力资金流与多周期SMC）",
+            precompute_enabled=False,
+            created_by="system",
+        )
 
     @staticmethod
     def _default_poor_structure_rr_rule() -> Dict:

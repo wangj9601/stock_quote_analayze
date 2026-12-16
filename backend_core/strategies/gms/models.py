@@ -56,6 +56,7 @@ class GMSIndicators:
     ratio_d: Optional[float] = None       # Δ/d = delta / d (相对位移)
     volume_ratio: Optional[float] = None  # m₂₀ / m 量比
     fz_ratio: Optional[float] = None      # F/Z 数方比 (Z>0 时)
+    amount: Optional[float] = None        # 当日成交额（可选，用于 left_buy.min_amount 过滤）
 
     # 评分（双模块阶梯式）
     score_accumulation: float = 0.0   # 均值收敛态总分 0-100
@@ -65,6 +66,8 @@ class GMSIndicators:
     score_base_total: Optional[float] = None  # 减分前基础分（增强版）
     score_penalty_deduction: float = 0.0
     penalty_details: List[Dict[str, Any]] = field(default_factory=list)
+    score_bonus_addition: float = 0.0
+    bonus_details: List[Dict[str, Any]] = field(default_factory=list)
     scoring_mechanism: str = ""
 
     # 执行等级

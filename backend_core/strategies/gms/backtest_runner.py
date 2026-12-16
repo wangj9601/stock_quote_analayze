@@ -337,6 +337,52 @@ def _aggregate_details_to_summary(
     return {"summary": summary, "details": details}
 
 
+def resolve_adaptive_exit_params(
+    *,
+    style_stance: Optional[str] = None,
+    stop_loss_pct: float = 0.06,
+    trail_pct: float = 0.08,
+    breakeven_trigger_r: float = 1.0,
+    profit_lock_trigger_r: float = 2.0,
+    profit_lock_r: float = 0.5,
+    partial_take_profit_r: float = 2.0,
+    partial_take_ratio: float = 0.4,
+    time_stop_bars: int = 15,
+    target_pct: float = 0.08,
+) -> Dict[str, Any]:
+    """
+    市场风格自适应出场参数：
+    - 多头/中性风格（bull/neutral）：保持宽止盈与宽移动止损，让趋势波段利润充分奔跑；
+    - 偏弱风格（bear）：收紧止损、提前保本与分批兑现，防止弱势市冲高回吐。
+    """
+    st = str(style_stance or "").strip().lower()
+    if st == "bear":
+        return {
+            "target_pct": min(float(target_pct or 0.08), 0.06),
+            "stop_loss_pct": min(float(stop_loss_pct or 0.06), 0.05),
+            "trail_pct": min(float(trail_pct or 0.08), 0.05),
+            "breakeven_trigger_r": min(float(breakeven_trigger_r or 1.0), 0.8),
+            "profit_lock_trigger_r": min(float(profit_lock_trigger_r or 2.0), 1.2),
+            "profit_lock_r": float(profit_lock_r or 0.5),
+            "partial_take_profit_r": min(float(partial_take_profit_r or 2.0), 1.0),
+            "partial_take_ratio": max(float(partial_take_ratio or 0.4), 0.5),
+            "time_stop_bars": min(int(time_stop_bars or 15), 10) if int(time_stop_bars or 0) > 0 else 10,
+            "exit_regime": "bear_defensive",
+        }
+    return {
+        "target_pct": float(target_pct or 0.08),
+        "stop_loss_pct": float(stop_loss_pct or 0.06),
+        "trail_pct": float(trail_pct or 0.08),
+        "breakeven_trigger_r": float(breakeven_trigger_r or 1.0),
+        "profit_lock_trigger_r": float(profit_lock_trigger_r or 2.0),
+        "profit_lock_r": float(profit_lock_r or 0.5),
+        "partial_take_profit_r": float(partial_take_profit_r or 2.0),
+        "partial_take_ratio": float(partial_take_ratio or 0.4),
+        "time_stop_bars": int(time_stop_bars or 15),
+        "exit_regime": "trend_standard",
+    }
+
+
 def _simulate_trade_exit(
     entry_open: float,
     bars: List[Dict[str, Any]],
@@ -357,15 +403,20 @@ def _simulate_trade_exit(
     time_stop_bars: int,
     smc_stop_price: Optional[float] = None,
     min_exit_bar: int = 1,
+    use_atr_stop: bool = False,
+    atr_value: Optional[float] = None,
+    structure_tp_price: Optional[float] = None,
+    exit_signal_dates: Optional[set] = None,
 ) -> Dict[str, Any]:
     """
     利润最大化 + 移动止损：
-    1) 初始止损（百分比；右侧若给出 SMC 失效价，取更靠近入场价的那个）
+    1) 初始止损（百分比；右侧若给出 SMC 失效价，取更靠近入场价的那个；可选开启 ATR 止损）
     2) 达到 breakeven_trigger_r 后抬保本
     3) 达到 profit_lock_trigger_r 后锁盈到 +profit_lock_r * R
-    4) 启用百分比跟踪止损（不使用 ATR）
-    5) 可选分批止盈（在 partial_take_profit_r 处）
-    6) 时间止损：超过 time_stop_bars 且未达到 +1R，按收盘离场
+    4) 启用百分比跟踪止损（若 use_atr_stop=True 且 trail_stop_mode=='atr'，叠加 ATR 动态跟踪止损）
+    5) 可选分批止盈（在 partial_take_profit_r 处）与结构阻力止盈（structure_tp_price）
+    6) 可选 GMS 信号出场（exit_signal_dates 命中趋势破坏/过热信号时收盘离场）
+    7) 时间止损：超过 time_stop_bars 且未达到 +1R，按收盘离场
     """
     if not bars:
         comm = float(commission_bps or 0) / 10000.0
@@ -394,8 +445,27 @@ def _simulate_trade_exit(
     if not highs:
         highs = [entry_open]
     pct_stop = entry_open * (1.0 - float(stop_loss_pct or 0)) if float(stop_loss_pct or 0) > 0 else None
-    # 初始止损只用百分比。右侧若另有 SMC 失效价，取更靠近入场价的一个。ATR 不参与。
     initial_stop = pct_stop if pct_stop is not None else entry_open * 0.95
+    eff_atr: Optional[float] = None
+    if use_atr_stop:
+        if atr_value is not None and float(atr_value) > 0:
+            eff_atr = float(atr_value)
+        else:
+            # 兜底用入场期前几根 K 线真实波幅估算 ATR
+            trs: List[float] = []
+            prev_c = entry_open
+            for b in bars[: max(1, int(atr_period or 14))]:
+                bh = float(b.get("high") or entry_open)
+                bl = float(b.get("low") or entry_open)
+                bc = float(b.get("close") or entry_open)
+                trs.append(max(bh - bl, abs(bh - prev_c), abs(bl - prev_c)))
+                prev_c = bc
+            if trs:
+                eff_atr = sum(trs) / len(trs)
+        if eff_atr is not None and float(init_stop_atr_k or 0) > 0:
+            atr_stop = entry_open - float(init_stop_atr_k) * eff_atr
+            if 0 < atr_stop < entry_open:
+                initial_stop = max(initial_stop, atr_stop)
     if initial_stop >= entry_open:
         initial_stop = entry_open * 0.99
     smc_applied = False
@@ -409,6 +479,10 @@ def _simulate_trade_exit(
 
     initial_risk = max(1e-8, entry_open - initial_stop)
     tp_price = entry_open * (1.0 + target_pct)
+    if structure_tp_price is not None and float(structure_tp_price) > entry_open:
+        cand_tp = float(structure_tp_price)
+        if cand_tp >= tp_price and ((cand_tp - entry_open) / initial_risk) >= 1.5:
+            tp_price = cand_tp
     partial_r = float(partial_take_profit_r or 0)
     partial_price = entry_open + partial_r * initial_risk if partial_r > 0 else tp_price
     partial_fill_px = partial_price
@@ -460,6 +534,11 @@ def _simulate_trade_exit(
                 exit_date = d
                 exit_reason = "止盈"
                 break
+            if exit_signal_dates and d in exit_signal_dates:
+                exit_price = close
+                exit_date = d
+                exit_reason = "信号出场"
+                break
             r_prev = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
             if int(time_stop_bars or 0) > 0 and i >= int(time_stop_bars or 0) and r_prev < 1.0:
                 exit_price = close
@@ -474,6 +553,14 @@ def _simulate_trade_exit(
         if r_now >= float(profit_lock_trigger_r or 0):
             stop_line = max(stop_line, entry_open + float(profit_lock_r or 0) * initial_risk)
         trail_line = highest * (1.0 - float(trail_pct or 0))
+        if (
+            use_atr_stop
+            and str(trail_stop_mode or "").strip().lower() == "atr"
+            and eff_atr is not None
+            and float(trail_atr_k or 0) > 0
+        ):
+            atr_trail = highest - float(trail_atr_k) * eff_atr
+            trail_line = max(trail_line, atr_trail)
         stop_line = max(stop_line, trail_line)
 
     if exit_price is None:
@@ -1136,12 +1223,26 @@ def run_gms_backtest(
 
     if use_stock_first:
         stop = False
+        active_cfg_bt = config_params_snapshot if isinstance(config_params_snapshot, dict) else (getattr(interface, "config", None) or {})
+        use_confluence_prefetch = bool((active_cfg_bt.get("confluence") or {}).get("enabled"))
         for market_key, date_list in markets_to_run:
             if stop:
                 break
             codes_m = _codes_for_market_from_pool(stock_pool, market_key)
             if not codes_m or not date_list:
                 continue
+            bt_confluence_cache = None
+            if use_confluence_prefetch:
+                try:
+                    from .confluence_context import prefetch_gms_confluence_context_range
+
+                    mt_upper = "CN" if market_key == "cn" else ("HK" if market_key == "hk" else "ETF")
+                    bt_confluence_cache = prefetch_gms_confluence_context_range(
+                        db, codes_m, date_list[0], date_list[-1], market_type=mt_upper
+                    )
+                except Exception as e:
+                    logger.warning("GMS 回测预取多维上下文失败 %s: %s", market_key, e)
+                    bt_confluence_cache = None
             for trade_date in date_list:
                 if cancel_check and cancel_check():
                     logger.info("GMS 回测被取消")
@@ -1153,6 +1254,7 @@ def run_gms_backtest(
                         stock_pool=codes_m,
                         market=market_key,
                         cn_board_segment=seg_raw if market_key == "cn" else None,
+                        confluence_cache=bt_confluence_cache,
                     )
                 except Exception as e:
                     logger.warning("GMS 选股失败 %s %s: %s", market_key, trade_date, e)
