@@ -120,10 +120,16 @@ def score_smc_setup(
             "weekly_bear": weekly_bear,
             "zone_kind": z_kind or None,
             "has_displacement": disp is not None,
+            "displacement_kind": disp.get("kind") if isinstance(disp, dict) else None,
             "retest_held": retest_val == "held",
             "retest_confirmed": conf_ok,
             "retest_pattern": conf.get("pattern"),
             "shrink_volume": shrink_vol,
+            "pd_zone": setup.get("pd_zone"),
+            "pd_position_pct": setup.get("pd_position_pct"),
+            "ob_volume_confirmed": bool(setup.get("ob_volume_confirmed")),
+            "ob_wide_zone": bool(setup.get("ob_wide_zone")),
+            "zone_limit_locked": bool(setup.get("zone_limit_locked")),
             "rr_tp2": rr_tp2,
             "risk_pct": risk_pct,
         },
@@ -168,11 +174,16 @@ def detect_entry(
     max_chase = float(cfg.get("idm_max_chase_pct") or 8.0)
     req_conf = bool(cfg.get("require_retest_confirmation", True))
     enable_bos = bool(cfg.get("enable_bos_pullback", False))
+    req_discount = bool(cfg.get("require_discount_on_entry", False))
+    max_pd_pct = float(cfg.get("max_entry_pd_pct") or 75.0)
+    pd_pos = _f(setup.get("pd_position_pct"))
+    pd_ok = (not req_discount) or (pd_pos is None) or (pd_pos <= max_pd_pct)
 
     plan_ok = bool(
         plan.get("valid")
         and (_f(plan.get("rr_tp2")) or 0.0) >= min_rr
         and (_f(plan.get("risk_pct")) or 999.0) <= max_risk
+        and pd_ok
     )
 
     signal_type: Optional[str] = None

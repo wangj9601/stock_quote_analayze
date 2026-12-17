@@ -226,6 +226,12 @@ def run_smc_trace_refresh_range(
                 end_date=e_date,
                 market_type=market_type,
             )
+            weekly_bear_map = loader.preload_weekly_bear_dates(
+                r_sess,
+                codes=chunk,
+                target_dates=target_dates,
+                market_type=market_type,
+            )
         finally:
             if own_db:
                 r_sess.close()
@@ -241,6 +247,7 @@ def run_smc_trace_refresh_range(
                 name=names.get(code) or "",
                 factors=factors_map.get(code),
                 config=cfg,
+                weekly_bear_dates=weekly_bear_map.get(code),
             )
             for r in rows:
                 td_k = str(r.get("trade_date") or "")[:10]

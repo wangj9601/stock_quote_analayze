@@ -88,7 +88,10 @@ def evaluate_one(
         "rr_grade": plan.get("rr_grade") if plan.get("valid") else None,
         "risk_pct": plan.get("risk_pct") if plan.get("valid") else None,
         "weekly_bear": bool(weekly_bear),
+        "pd_zone": setup.get("pd_zone"),
+        "pd_position_pct": setup.get("pd_position_pct"),
         "detail": {
+            "weekly_bear": bool(weekly_bear),
             "score_breakdown": entry.get("score_breakdown") or {},
             "event": event,
             "sweep": chain.get("sweep"),
@@ -96,6 +99,11 @@ def evaluate_one(
             "retest": retest,
             "trade_plan": plan if plan else None,
             "idm_hint": idm,
+            "premium_discount": setup.get("premium_discount"),
+            "ob_volume_ratio": setup.get("ob_volume_ratio"),
+            "ob_volume_confirmed": bool(setup.get("ob_volume_confirmed")),
+            "ob_wide_zone": bool(setup.get("ob_wide_zone")),
+            "zone_limit_locked": bool(setup.get("zone_limit_locked")),
             "smc_summary": (setup.get("smc") or {}).get("summary"),
         },
     }
@@ -210,6 +218,12 @@ def screen_market(
             end_date=td,
             market_type=market_type,
         )
+        weekly_bear_map = loader.preload_weekly_bear_dates(
+            db,
+            codes=chunk,
+            target_dates=[td],
+            market_type=market_type,
+        )
         for code in chunk:
             raw_bars = by_code.get(code) or []
             if not raw_bars:
@@ -221,6 +235,7 @@ def screen_market(
                 name=names.get(code) or "",
                 factors=factors_map.get(code),
                 config=cfg,
+                weekly_bear_dates=weekly_bear_map.get(code),
             )
             for r in rows:
                 if entry_only and not r.get("entry_signal"):

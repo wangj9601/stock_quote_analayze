@@ -66,29 +66,47 @@ def _parse_bars(
     return out
 
 
+def wilder_atr_series(
+    parsed: Sequence[Tuple[date, float, float, float]],
+    *,
+    period: int = ATR_PERIOD,
+) -> List[Optional[float]]:
+    """逐日滚动 Wilder ATR 序列（严格防前视：第 i 项仅使用 [0..i] 历史 TR）。"""
+    n = len(parsed)
+    if n == 0:
+        return []
+    out: List[Optional[float]] = [None] * n
+    if n < 2:
+        return out
+    p = max(1, int(period))
+    tr_sum = 0.0
+    atr: Optional[float] = None
+    for i in range(1, n):
+        h, lo = parsed[i][1], parsed[i][2]
+        prev_c = parsed[i - 1][3]
+        tr = max(h - lo, abs(h - prev_c), abs(lo - prev_c))
+        if i < p:
+            tr_sum += tr
+            out[i] = tr_sum / i
+        elif i == p:
+            tr_sum += tr
+            atr = tr_sum / p
+            out[i] = atr
+        else:
+            assert atr is not None
+            atr = (atr * (p - 1) + tr) / p
+            out[i] = atr
+    return out
+
+
 def wilder_atr(
     parsed: Sequence[Tuple[date, float, float, float]],
     *,
     period: int = ATR_PERIOD,
 ) -> Optional[float]:
     """Wilder ATR；不足 period+1 根时用简单均值 TR。"""
-    if len(parsed) < 2:
-        return None
-    trs: List[float] = []
-    for i in range(1, len(parsed)):
-        h, lo, c = parsed[i][1], parsed[i][2], parsed[i][3]
-        prev_c = parsed[i - 1][3]
-        tr = max(h - lo, abs(h - prev_c), abs(lo - prev_c))
-        trs.append(tr)
-    if not trs:
-        return None
-    p = max(1, int(period))
-    if len(trs) < p:
-        return sum(trs) / len(trs)
-    atr = sum(trs[:p]) / p
-    for tr in trs[p:]:
-        atr = (atr * (p - 1) + tr) / p
-    return atr
+    series = wilder_atr_series(parsed, period=period)
+    return series[-1] if series else None
 
 
 def find_fractal_pivots(

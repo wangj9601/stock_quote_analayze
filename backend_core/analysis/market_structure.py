@@ -516,6 +516,7 @@ def analyze_market_structure(
     min_swing_bars: int = DEFAULT_MIN_SWING_BARS,
     max_points: int = 12,
     period: str = "daily",
+    max_events: Optional[int] = 12,
 ) -> Dict[str, Any]:
     """从 OHLC（升序）计算波段与趋势结构；period=daily|weekly|monthly 仅影响文案前缀。"""
     parsed = _parse_bars(bars)
@@ -611,6 +612,7 @@ def analyze_market_structure(
             "high": r["high"],
             "low": r["low"],
             "close": r["close"],
+            **({"volume": r["volume"]} if r.get("volume") is not None else {}),
         }
         for r in ohlc_aligned
     ]
@@ -619,6 +621,7 @@ def analyze_market_structure(
         labeled,
         confirm_right=fractal_right,
         atr=atr,
+        max_events=max_events,
     )
     # 兼容：优先 SMC last_event 映射；无事件时回退旧 bos_like
     bos_compat = event_to_bos_like(smc.get("last_event")) if smc.get("ok") else None

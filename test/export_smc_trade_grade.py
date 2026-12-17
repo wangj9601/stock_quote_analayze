@@ -43,11 +43,20 @@ def _horizon_stats(
             out[f"avg_ret_{h}d"] = None
             out[f"med_ret_{h}d"] = None
             continue
-        wins = sum(1 for v in vals if v > 0)
+        wins = [v for v in vals if v > 0]
+        losses = [v for v in vals if v < 0]
+        avg_win = (sum(wins) / len(wins)) if wins else None
+        avg_loss = (abs(sum(losses) / len(losses))) if losses else None
+        payoff = (
+            round(avg_win / avg_loss, 2)
+            if (avg_win is not None and avg_loss is not None and avg_loss > 1e-9)
+            else None
+        )
         out[f"n_{h}d"] = len(vals)
-        out[f"win_rate_{h}d"] = round(wins / len(vals) * 100.0, 2)
+        out[f"win_rate_{h}d"] = round(len(wins) / len(vals) * 100.0, 2)
         out[f"avg_ret_{h}d"] = round(sum(vals) / len(vals), 2)
         out[f"med_ret_{h}d"] = round(statistics.median(vals), 2)
+        out[f"payoff_{h}d"] = payoff
     return out
 
 
@@ -61,14 +70,15 @@ def _md_group_table(title: str, groups: List[Tuple[str, Dict[str, Any]]]) -> Lis
     lines = [
         f"## {title}",
         "",
-        "| 分组 | 样本数 | 5D有效 | 5D胜率 | 5D均收益 | 10D有效 | 10D胜率 | 10D均收益 | 20D有效 | 20D胜率 | 20D均收益 | 20D中位收益 |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 分组 | 样本数 | 5D有效 | 5D胜率 | 5D均收益 | 10D有效 | 10D胜率 | 10D均收益 | 20D有效 | 20D胜率 | 20D均收益 | 20D中位收益 | 20D盈亏比 |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for label, st in groups:
+        payoff_s = f"{float(st['payoff_20d']):.2f}" if st.get("payoff_20d") is not None else "--"
         lines.append(
             f"| {label} | {st['count']} | {st['n_5d']} | {_fmt_pct(st['win_rate_5d'])} | {_fmt_pct(st['avg_ret_5d'])} "
             f"| {st['n_10d']} | {_fmt_pct(st['win_rate_10d'])} | {_fmt_pct(st['avg_ret_10d'])} "
-            f"| {st['n_20d']} | {_fmt_pct(st['win_rate_20d'])} | {_fmt_pct(st['avg_ret_20d'])} | {_fmt_pct(st['med_ret_20d'])} |"
+            f"| {st['n_20d']} | {_fmt_pct(st['win_rate_20d'])} | {_fmt_pct(st['avg_ret_20d'])} | {_fmt_pct(st['med_ret_20d'])} | {payoff_s} |"
         )
     lines.append("")
     return lines
@@ -288,6 +298,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "confirmed": _horizon_stats([r for r in rows if r.get("retest_confirmed")]),
         "unconfirmed": _horizon_stats([r for r in rows if not r.get("retest_confirmed")]),
     }
+    perf_by_displacement = {
+        "fvg": _horizon_stats([r for r in rows if r.get("displacement_kind") == "fvg"]),
+        "strong_impulse": _horizon_stats([r for r in rows if r.get("displacement_kind") == "strong_impulse"]),
+        "none": _horizon_stats([r for r in rows if not r.get("displacement_kind")]),
+    }
 
     summary: Dict[str, Any] = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -309,6 +324,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "perf_by_idm": perf_by_idm,
         "perf_long_by_idm": perf_long_by_idm,
         "perf_by_retest_conf": perf_by_retest_conf,
+        "perf_by_displacement": perf_by_displacement,
         "out_dir": str(out_dir),
     }
 
@@ -398,6 +414,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             [
                 ("retest_confirmed = True", perf_by_retest_conf["confirmed"]),
                 ("retest_confirmed = False", perf_by_retest_conf["unconfirmed"]),
+            ],
+        )
+    )
+    md.extend(
+        _md_group_table(
+            "位移轨道对照（FVG vs 强实体位移）",
+            [
+                ("fvg", perf_by_displacement["fvg"]),
+                ("strong_impulse", perf_by_displacement["strong_impulse"]),
+                ("无位移", perf_by_displacement["none"]),
             ],
         )
     )

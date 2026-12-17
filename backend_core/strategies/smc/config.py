@@ -66,6 +66,11 @@ DEFAULT_SMC_CONFIG: Dict[str, Any] = {
     "enable_bos_pullback": False,
     "require_retest_confirmation": True,
     "weekly_bear_penalty": 8.0,
+    # P1 可选 AB 对照开关（默认关闭，不改变基线）
+    "ob_zone_mode": "full",  # full | body | mid_upper
+    "skip_limit_locked_zone": False,
+    "require_discount_on_entry": False,
+    "max_entry_pd_pct": 75.0,
     "min_score": 70.0,
     "precompute_min_score": 50.0,
     "watch_setup_cap": 30,

@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 from sqlalchemy.orm import Session
 
 from backend_core.analysis.market_structure import analyze_market_structure
+from backend_core.strategies.execution import unfillable_limit_up
 
 from .backtest_factor_report import build_factor_report
 from .backtest_storage import export_trades_csv_bytes
@@ -80,6 +81,7 @@ def _bearish_choch_dates_for_bars(
         fractal_right=fractal,
         max_points=24,
         period="daily",
+        max_events=None,
     )
     smc = ms.get("smc") if isinstance(ms.get("smc"), dict) else {}
     events = smc.get("events") if isinstance(smc.get("events"), list) else []
@@ -181,6 +183,12 @@ class SMCBacktestRunner:
                     end_date=e_date,
                     market_type=market_type,
                 )
+                weekly_bear_map = loader.preload_weekly_bear_dates(
+                    db,
+                    codes=chunk,
+                    target_dates=target_dates,
+                    market_type=market_type,
+                )
                 for code in chunk:
                     raw_bars = by_code.get(code) or []
                     if not raw_bars:
@@ -192,6 +200,7 @@ class SMCBacktestRunner:
                         name=names.get(code) or "",
                         factors=factors_map.get(code),
                         config=cfg,
+                        weekly_bear_dates=weekly_bear_map.get(code),
                     )
                     for r in rows:
                         if not r.get("entry_signal"):
@@ -220,6 +229,13 @@ class SMCBacktestRunner:
         hit_codes = sorted(signals_by_code.keys())
         future_end = (date.fromisoformat(e_date) + timedelta(days=max(45, int(horizon_days) * 2 + 15))).isoformat()
         trades: List[Dict[str, Any]] = []
+        skipped_unfillable_limit_up = 0
+        market_regime_map = loader.preload_market_regime(
+            db,
+            start_date=s_date,
+            end_date=e_date,
+            market_type=market_type,
+        )
         bs = max(20, int(batch_size or 150))
         total_hit = len(hit_codes)
         fractal = int(cfg.get("fractal") or 2)
@@ -235,6 +251,17 @@ class SMCBacktestRunner:
                 end_date=future_end,
                 market_type=market_type,
             )
+            pit_bear_choch_map = (
+                loader.preload_daily_bearish_choch_dates(
+                    db,
+                    codes=chunk,
+                    start_date=s_date,
+                    end_date=future_end,
+                    market_type=market_type,
+                )
+                if exit_mode == "structure_exit"
+                else None
+            )
             for code in chunk:
                 raw_bars = by_code.get(code) or []
                 if not raw_bars:
@@ -242,11 +269,13 @@ class SMCBacktestRunner:
                 last_d = date.fromisoformat(str(raw_bars[-1]["date"])[:10])
                 qfq_bars, _ = loader.apply_qfq_asof(raw_bars, factors_map.get(code), last_d)
                 qfq_dates = [str(b["date"])[:10] for b in qfq_bars]
-                bear_dates = (
-                    _bearish_choch_dates_for_bars(qfq_bars, fractal=fractal)
-                    if exit_mode == "structure_exit"
-                    else set()
-                )
+                if exit_mode == "structure_exit":
+                    if pit_bear_choch_map is not None:
+                        bear_dates = pit_bear_choch_map.get(code) or set()
+                    else:
+                        bear_dates = _bearish_choch_dates_for_bars(qfq_bars, fractal=fractal)
+                else:
+                    bear_dates = set()
 
                 for sig in signals_by_code.get(code) or []:
                     sd = str(sig.get("trade_date") or "")[:10]
@@ -257,10 +286,16 @@ class SMCBacktestRunner:
                         continue
 
                     if entry_price_mode == "next_open" and qfq_bars[idx + 1].get("open"):
+                        if unfillable_limit_up(code, qfq_bars[idx]["close"], qfq_bars[idx + 1]):
+                            skipped_unfillable_limit_up += 1
+                            continue
                         entry_px = float(qfq_bars[idx + 1]["open"])
                         entry_dt = qfq_dates[idx + 1]
                         future = qfq_bars[idx + 1 :]
                     else:
+                        if idx > 0 and unfillable_limit_up(code, qfq_bars[idx - 1]["close"], qfq_bars[idx]):
+                            skipped_unfillable_limit_up += 1
+                            continue
                         entry_px = float(qfq_bars[idx]["close"])
                         entry_dt = sd
                         future = qfq_bars[idx + 1 :]
@@ -291,6 +326,9 @@ class SMCBacktestRunner:
                     if not sim.get("closed"):
                         continue
 
+                    sig_detail = sig.get("detail") if isinstance(sig.get("detail"), dict) else {}
+                    disp = sig_detail.get("displacement") if isinstance(sig_detail.get("displacement"), dict) else {}
+                    pd_meta = sig_detail.get("premium_discount") if isinstance(sig_detail.get("premium_discount"), dict) else {}
                     trades.append(
                         {
                             "code": code,
@@ -314,7 +352,19 @@ class SMCBacktestRunner:
                                 "idm_detected": bool(sig.get("idm_detected")),
                                 "retest_pattern": sig.get("retest_pattern"),
                                 "rr_grade": sig.get("rr_grade")
-                                or ((sig.get("detail") or {}).get("trade_plan") or {}).get("rr_grade"),
+                                or (sig_detail.get("trade_plan") or {}).get("rr_grade"),
+                                "displacement_kind": disp.get("kind") or "none",
+                                "pd_zone": sig.get("pd_zone") or pd_meta.get("zone") or "unknown",
+                                "pd_position_pct": sig.get("pd_position_pct")
+                                if sig.get("pd_position_pct") is not None
+                                else pd_meta.get("position_pct"),
+                                "weekly_bear": bool(sig.get("weekly_bear")),
+                                "ob_volume_confirmed": bool(sig_detail.get("ob_volume_confirmed")),
+                                "ob_wide_zone": bool(sig_detail.get("ob_wide_zone")),
+                                "zone_limit_locked": bool(sig_detail.get("zone_limit_locked")),
+                                "market_regime": sig_detail.get("market_regime")
+                                or market_regime_map.get(sd)
+                                or "unknown",
                                 "tp1_reached": bool(sim.get("tp1_reached")),
                             },
                         }
@@ -339,6 +389,7 @@ class SMCBacktestRunner:
                 "min_score": score_floor,
                 "signal_source": signal_source,
                 "signal_count": len(signals),
+                "skipped_unfillable_limit_up": skipped_unfillable_limit_up,
                 "elapsed_sec": elapsed,
             },
         )

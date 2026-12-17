@@ -293,6 +293,12 @@ class SMCFrontendInterface:
                 stock_name = str(names.get(c))
             raw_bars = by_code.get(c) or []
             if raw_bars:
+                weekly_bear_map = loader.preload_weekly_bear_dates(
+                    db,
+                    codes=[c],
+                    target_dates=missing_dates,
+                    market_type=market_type,
+                )
                 computed_rows = evaluate_range(
                     raw_bars,
                     missing_dates,
@@ -300,6 +306,7 @@ class SMCFrontendInterface:
                     name=stock_name,
                     factors=factors_map.get(c),
                     config=cfg,
+                    weekly_bear_dates=weekly_bear_map.get(c),
                 )
                 for r in computed_rows:
                     r["source"] = "computed"
