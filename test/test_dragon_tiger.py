@@ -16,6 +16,22 @@ def test_norm_code_zfill_and_suffix():
     assert norm_code("SH600519") == "600519"
 
 
+def test_normalize_fuyao_change_ratio_to_percent():
+    """同花顺 change 为小数比率，接口应输出百分数，避免 0.10 显示成 +0.10%。"""
+    data = normalize_fuyao_data(
+        {
+            "trade_date": "2026-10-19",
+            "stock_items": [
+                {"ticker": "601778", "name": "晶科科技", "change": 0.101538, "buy_value": 2, "sell_value": 1}
+            ],
+        },
+        board_type="all",
+    )
+    pct = data["items"][0]["change_percent"]
+    assert pct is not None
+    assert abs(pct - 10.1538) < 1e-6
+
+
 def test_normalize_fuyao_sorts_by_net_and_keeps_hot_money():
     data = normalize_fuyao_data(
         {

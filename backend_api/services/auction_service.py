@@ -192,6 +192,7 @@ def query_auction_list(
     page: int = 1,
     page_size: int = 20,
 ) -> Dict[str, Any]:
+    explicit_date = bool(str(trade_date or "").strip())
     day = (trade_date or sh_today())[:10]
     phase = (auction_phase or "final").strip().lower()
     page = max(page, 1)
@@ -220,6 +221,25 @@ def query_auction_list(
         text(f"SELECT COUNT(*) FROM stock_auction_daily WHERE {where_sql}"),
         params,
     ).scalar() or 0
+
+    if not explicit_date and int(total) == 0:
+        latest = db.execute(
+            text(
+                """
+                SELECT MAX(trade_date) FROM stock_auction_daily
+                WHERE auction_phase = :auction_phase
+                """
+            ),
+            {"auction_phase": phase},
+        ).scalar()
+        latest_day = str(latest)[:10] if latest else ""
+        if latest_day and latest_day != day:
+            day = latest_day
+            params["trade_date"] = day
+            total = db.execute(
+                text(f"SELECT COUNT(*) FROM stock_auction_daily WHERE {where_sql}"),
+                params,
+            ).scalar() or 0
 
     offset = (page - 1) * page_size
     rows = db.execute(

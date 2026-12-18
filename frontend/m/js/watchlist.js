@@ -43,7 +43,10 @@
         return {
             code: item.code || item.stock_code || '',
             name: item.name || item.stock_name || item.code || '',
-            group: item.group_name || item.group || '默认分组',
+            group: (function () {
+                var g = item.group_name || item.group || '默认分组';
+                return (g === 'default') ? '默认分组' : g;
+            })(),
             price: price,
             change: change,
             pct: pct,
@@ -282,16 +285,15 @@
                 win.MApi.get('/api/watchlist?user_id=' + encodeURIComponent(uid)),
                 win.MApi.get('/api/watchlist/groups?user_id=' + encodeURIComponent(uid), { skipRedirect: true }).catch(function () { return null; })
             ]);
-            var rawList = (wlRes && Array.isArray(wlRes.data)) ? wlRes.data : [];
+            var rawList = win.MParse.pickList(wlRes);
             state.stocks = rawList.map(normalizeStock);
 
             var gSet = new Set(['全部']);
-            if (grpRes && Array.isArray(grpRes.data)) {
-                grpRes.data.forEach(function (g) {
-                    var name = typeof g === 'string' ? g : (g.group_name || g.name);
-                    if (name) gSet.add(name);
-                });
-            }
+            win.MParse.pickList(grpRes).forEach(function (g) {
+                var name = typeof g === 'string' ? g : (g.group_name || g.name);
+                if (name === 'default') name = '默认分组';
+                if (name) gSet.add(name);
+            });
             state.stocks.forEach(function (s) { if (s.group) gSet.add(s.group); });
             state.groups = Array.from(gSet);
             if (state.groups.indexOf(state.currentGroup) === -1) state.currentGroup = '全部';

@@ -42,12 +42,14 @@
             }
             try {
                 await win.MApi.post('/api/stock/trade-observe/add', {
-                    stock_code: code,
-                    stock_name: name || code,
-                    source: 'mobile',
-                    buy_price: form.buy_price.value ? Number(form.buy_price.value) : null,
-                    stop_loss: form.stop_loss.value ? Number(form.stop_loss.value) : null,
-                    note: form.note.value.trim()
+                    code: code,
+                    name: name || code,
+                    source: 'stock_analysis',
+                    extra: {
+                        buy_price: form.buy_price.value ? Number(form.buy_price.value) : null,
+                        stop_loss: form.stop_loss.value ? Number(form.stop_loss.value) : null,
+                        note: form.note.value.trim()
+                    }
                 });
                 win.MUI.toast('交易计划已保存', 'success');
                 drawer.close();
@@ -65,12 +67,12 @@
                 win.MApi.get('/api/stock/formal-trade/list?page=1&page_size=200', { skipRedirect: true }).catch(function () { return null; }),
                 win.MApi.get('/api/stock/trade-observe/list?page=1&page_size=200', { skipRedirect: true }).catch(function () { return null; })
             ]);
-            if (desk && (desk.cash != null || (desk.data && desk.data.cash != null))) {
-                var cash = desk.cash != null ? desk.cash : desk.data.cash;
+            var cash = win.MParse.cashAmount(desk);
+            if (cash != null) {
                 doc.getElementById('mCashVal').textContent = win.MFormat.amount(cash);
             }
-            var fList = (formal && Array.isArray(formal.data)) ? formal.data : (Array.isArray(formal && formal.items) ? formal.items : []);
-            var oList = (obs && Array.isArray(obs.data)) ? obs.data : (Array.isArray(obs && obs.items) ? obs.items : []);
+            var fList = win.MParse.pickList(formal);
+            var oList = win.MParse.pickList(obs);
             doc.getElementById('mPosCountVal').textContent = fList.length + ' 只';
             doc.getElementById('mObsCountVal').textContent = oList.length + ' 只';
         } catch (_) {}
@@ -89,9 +91,15 @@
             renderItem: function (it) {
                 var code = it.stock_code || it.code || '';
                 var name = it.stock_name || it.name || code;
-                var price = it.current_price != null ? it.current_price : (it.price != null ? it.price : it.buy_price);
-                var pct = it.profit_pct != null ? it.profit_pct : (it.change_percent != null ? it.change_percent : it.pct_chg);
-                var note = it.note || it.reason || it.strategy || it.source || '';
+                var extra = (it.extra && typeof it.extra === 'object') ? it.extra : {};
+                var price = it.current_price != null ? it.current_price
+                    : (it.entry_price != null ? it.entry_price
+                        : (it.price != null ? it.price
+                            : (it.buy_price != null ? it.buy_price : extra.buy_price)));
+                var pct = it.pnl_percent != null ? it.pnl_percent
+                    : (it.profit_pct != null ? it.profit_pct
+                        : (it.change_percent != null ? it.change_percent : it.pct_chg));
+                var note = it.notes || it.note || extra.note || it.trade_hint || it.reason || it.strategy || it.source || '';
                 var card = doc.createElement('a');
                 card.className = 'm-card';
                 card.style.display = 'block';
@@ -121,25 +129,25 @@
         try {
             if (tab === 'position') {
                 var res = await win.MApi.get('/api/stock/formal-trade/list?page=1&page_size=200', { skipRedirect: true });
-                var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res && res.items) ? res.items : []);
+                var list = win.MParse.pickList(res);
                 renderStockCards(box, list, '暂无正式持仓标的');
                 return;
             }
             if (tab === 'plan') {
                 var wRes = await win.MApi.get('/api/stock/trade-desk/workbench', { skipRedirect: true });
-                var items = (wRes && Array.isArray(wRes.checklist)) ? wRes.checklist : ((wRes && wRes.data && Array.isArray(wRes.data.checklist)) ? wRes.data.checklist : []);
+                var items = win.MParse.checklistItems(wRes);
                 renderStockCards(box, items, '暂无待执行交易计划');
                 return;
             }
             if (tab === 'observe') {
                 var oRes = await win.MApi.get('/api/stock/trade-observe/list?page=1&page_size=200', { skipRedirect: true });
-                var oList = (oRes && Array.isArray(oRes.data)) ? oRes.data : (Array.isArray(oRes && oRes.items) ? oRes.items : []);
+                var oList = win.MParse.pickList(oRes);
                 renderStockCards(box, oList, '暂无交易观察标的');
                 return;
             }
             if (tab === 'records') {
                 var rRes = await win.MApi.get('/api/trading_notes/trade_logs', { skipRedirect: true });
-                var rList = (rRes && Array.isArray(rRes.data)) ? rRes.data : (Array.isArray(rRes) ? rRes : []);
+                var rList = win.MParse.pickList(rRes);
                 renderStockCards(box, rList, '暂无交易记录');
                 return;
             }

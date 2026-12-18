@@ -39,14 +39,92 @@
         if (key === 'change' || key === 'current' || key === 'close' || key === 'open' || key === 'high' || key === 'low' || key === 'pre_close') {
             return win.MFormat.price(val);
         }
-        if (key === 'amount' || key === 'volume') return win.MFormat.amount(val);
+        if (key === 'amount') return win.MFormat.amount(val);
+        if (key === 'volume') return win.MFormat.volume(val);
         if (key === 'asset_type') return val === 'index' ? '指数' : String(val);
         return String(val);
     }
 
+    function isAuthFailure(err, res) {
+        var status = (err && err.status) || (res && res.status);
+        var msg = String((err && err.message) || (res && (res.message || res.detail)) || '');
+        if (status === 401 || status === 403) return true;
+        return /权限|登录/.test(msg);
+    }
+
     doc.addEventListener('DOMContentLoaded', async function () {
         var shell = win.MShell.mountSecondary({ title: name || code, subtitle: code + ' · 指数' });
-        var chartCtrl = win.MChart.create(doc.getElementById('mIdxChartBox'), { height: 260 });
+        var klineRows = [];
+        var toolbar = { date: '', useRealtime: false };
+        function formatBarReadout(r) {
+            if (!r) return '';
+            var d = r.date || r.trade_date || '';
+            return '<span>' + esc(d) + '</span>' +
+                '<span>开 ' + win.MFormat.price(r.open) + '</span>' +
+                '<span>高 ' + win.MFormat.price(r.high) + '</span>' +
+                '<span>低 ' + win.MFormat.price(r.low) + '</span>' +
+                '<span class="' + win.MFormat.trendClass(Number(r.close) - Number(r.open)) + '">收 ' + win.MFormat.price(r.close) + '</span>';
+        }
+        var chartCtrl = win.MChart.create(doc.getElementById('mIdxChartBox'), {
+            height: 260,
+            onReadout: function (idx) {
+                return formatBarReadout(klineRows[idx]);
+            }
+        });
+
+        async function loadPa() {
+            var box = doc.getElementById('mIdxPaBox');
+            if (!box || !win.MPaView) return;
+            win.MUI.renderSkeleton(box, 3, 'lines');
+            try {
+                var q = win.MPaView.buildIndexBundleQuery({
+                    code: code,
+                    date: toolbar.date,
+                    useRealtime: toolbar.useRealtime
+                });
+                var res = await win.MApi.get('/api/analysis/index-analysis-bundle?' + q.toString(), { skipRedirect: true });
+                if (res && res.success === false) {
+                    var fail = new Error(res.message || res.detail || '指数分析失败');
+                    fail.status = res.status;
+                    throw fail;
+                }
+                var data = (res && res.data) ? res.data : res;
+                win.MPaView.render(box, data || {}, {
+                    assetType: 'index',
+                    showSectorContrib: true,
+                    foldLimit: 5,
+                    fallbackCloses: klineRows
+                });
+            } catch (err) {
+                if (isAuthFailure(err)) {
+                    box.innerHTML = '<div class="m-state-box"><div class="m-state-title">无指数分析权限或未登录</div></div>';
+                    return;
+                }
+                win.MUI.renderError(box, err.message, loadPa);
+            }
+        }
+
+        var dateInput = doc.getElementById('mIdxTradeDate');
+        var refreshBtn = doc.getElementById('mIdxRefreshBtn');
+        var realtimeBtn = doc.getElementById('mIdxRealtimeBtn');
+        if (dateInput) {
+            dateInput.addEventListener('change', function () {
+                toolbar.date = dateInput.value || '';
+                toolbar.useRealtime = false;
+                if (realtimeBtn) realtimeBtn.classList.remove('active');
+                loadPa();
+            });
+        }
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', function () { loadPa(); });
+        }
+        if (realtimeBtn) {
+            realtimeBtn.addEventListener('click', function () {
+                toolbar.useRealtime = true;
+                realtimeBtn.classList.add('active');
+                loadPa();
+            });
+        }
 
         try {
             var [infoRes, kRes] = await Promise.all([
@@ -62,12 +140,12 @@
                 '<div class="m-num ' + cls + '" style="font-size:30px;font-weight:800">' + win.MFormat.price(info.current != null ? info.current : info.close) + '</div>' +
                 '<div class="m-num ' + cls + '" style="font-size:13px;margin-top:4px;">' + win.MFormat.signed(info.change) + ' &nbsp; ' + win.MFormat.pct(pct) + '</div>';
 
-            // API: data.bars；兼容旧版 data 直接为数组
             var kPayload = (kRes && kRes.data) ? kRes.data : kRes;
             var rows = [];
             if (Array.isArray(kPayload)) rows = kPayload;
             else if (kPayload && Array.isArray(kPayload.bars)) rows = kPayload.bars;
             if (rows.length) {
+                klineRows = rows;
                 var dates = rows.map(function (r) { return r.date || r.trade_date; });
                 var ohlc = rows.map(function (r) { return [Number(r.open), Number(r.close), Number(r.low), Number(r.high)]; });
                 chartCtrl.setOption({
@@ -78,7 +156,7 @@
                     series: [{ type: 'candlestick', data: ohlc, itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' } }]
                 });
                 var last = rows[rows.length - 1];
-                chartCtrl.setReadout((last.date || last.trade_date || '') + ' · 收 ' + win.MFormat.price(last.close) + ' · 高 ' + win.MFormat.price(last.high) + ' · 低 ' + win.MFormat.price(last.low));
+                chartCtrl.setReadout(formatBarReadout(last));
             } else {
                 chartCtrl.setReadout('暂无指数K线数据');
             }
@@ -98,5 +176,7 @@
         } catch (err) {
             win.MUI.renderError(doc.getElementById('mIdxMetaList'), err.message);
         }
+
+        loadPa();
     });
 })(window, document);

@@ -32,7 +32,7 @@
     async function preloadStockCache() {
         try {
             if (win.localStorage.getItem('stockBasicInfo')) return;
-            var res = await win.MApi.get('/api/stock/basic-info/all', { skipRedirect: true, retries: 0, timeoutMs: 8000 });
+            var res = await win.MApi.get('/api/stock/stock_basic_info_all', { skipRedirect: true, retries: 0, timeoutMs: 8000 });
             if (res && res.success && Array.isArray(res.data)) {
                 win.localStorage.setItem('stockBasicInfo', JSON.stringify(res.data));
             }

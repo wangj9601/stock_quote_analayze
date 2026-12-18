@@ -1279,16 +1279,33 @@ def fetch_industry_board_list_with_metrics(
     return out
 
 
+def _concept_board_change_map(db: Session) -> Dict[str, Any]:
+    """概念板当日涨跌幅：优先概念指数日 K，缺省用同日板块资金流涨跌幅。"""
+    try:
+        from backend_api.utils.market_heatmap import (
+            _concept_change_map,
+            _latest_trade_date,
+        )
+
+        trade_date = _latest_trade_date(db)
+        if not trade_date:
+            return {}
+        return _concept_change_map(db, str(trade_date)[:10]) or {}
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {}
+
+
 def fetch_concept_board_list_with_metrics(
     db: Session,
     *,
     board_code_source: str = DEFAULT_BOARD_CODE_SOURCE,
     frontend_only: bool = True,
 ) -> List[Dict[str, Any]]:
-    """行情页概念板列表：同花顺全量 + 成分数 + 批量斜率。
-
-    概念板暂无独立实时行情表，指数/涨跌/成交等字段为空（详情可走角色估算涨跌）。
-    """
+    """行情页概念板列表：同花顺全量 + 成分数 + 批量斜率 + 当日涨跌幅。"""
     src = resolve_board_code_source(
         board_code_source, fallback=DEFAULT_BOARD_CODE_SOURCE
     )
@@ -1315,6 +1332,7 @@ def fetch_concept_board_list_with_metrics(
     slopes_by_win = _load_slopes_by_windows(db, codes, board_kind="concept")
     slopes = slopes_by_win.get(DEFAULT_SECTOR_SLOPE_WINDOW) or {}
     slopes_short = slopes_by_win.get(DEFAULT_SECTOR_SLOPE_SHORT_WINDOW) or {}
+    change_map = _concept_board_change_map(db)
 
     out: List[Dict[str, Any]] = []
     for raw in catalog:
@@ -1337,6 +1355,11 @@ def fetch_concept_board_list_with_metrics(
             item["mapped_em_board_code"] = ths_to_em[code]
         elif code and em_to_ths.get(code):
             item["mapped_ths_board_code"] = em_to_ths[code]
+        if code and change_map.get(code) is not None:
+            try:
+                item["change_percent"] = float(change_map.get(code))
+            except (TypeError, ValueError):
+                item["change_percent"] = change_map.get(code)
         _attach_slope_fields(item, slopes.get(code))
         _attach_short_slope_fields(
             item, slopes_short.get(code), change_percent=item.get("change_percent")

@@ -59,15 +59,16 @@
             items: cachedRows,
             batchSize: 30,
             renderItem: function (r) {
-                var d = r.date || r.trade_date || '--';
+                var row = win.MParse.flattenIndicatorRow(r);
+                var d = row.date || row.trade_date || '--';
                 var card = doc.createElement('div');
                 card.className = 'm-card';
-                var keys = Object.keys(r).filter(function (k) {
-                    return k.toLowerCase().indexOf(curCat) !== -1 && r[k] != null;
+                var keys = Object.keys(row).filter(function (k) {
+                    return k.toLowerCase().indexOf(curCat) !== -1 && row[k] != null;
                 }).slice(0, 4);
                 if (!keys.length) {
-                    keys = Object.keys(r).filter(function (k) {
-                        return k !== 'date' && k !== 'trade_date' && r[k] != null;
+                    keys = Object.keys(row).filter(function (k) {
+                        return k !== 'date' && k !== 'trade_date' && row[k] != null;
                     }).slice(0, 4);
                 }
                 card.innerHTML =
@@ -76,7 +77,7 @@
                         '<a class="m-chip" style="height:26px;" href="/m/indicator_details.html?code=' + encodeURIComponent(code) + '&date=' + encodeURIComponent(d) + '">当日详情 ›</a>' +
                     '</div>' +
                     '<div class="m-grid-2">' + keys.map(function (k) {
-                        return '<div style="font-size:12px;"><span style="color:var(--m-text-muted)">' + esc(labelOf(k)) + '：</span><span class="m-num">' + esc(fmtVal(r[k])) + '</span></div>';
+                        return '<div style="font-size:12px;"><span style="color:var(--m-text-muted)">' + esc(labelOf(k)) + '：</span><span class="m-num">' + esc(fmtVal(row[k])) + '</span></div>';
                     }).join('') + '</div>';
                 return card;
             }
@@ -94,10 +95,10 @@
         var start = new Date(end.getTime() - 60 * 86400000);
         try {
             var url = '/api/admin/indicators/history?code=' + encodeURIComponent(code) +
-                '&start_date=' + start.toISOString().split('T')[0] +
-                '&end_date=' + end.toISOString().split('T')[0];
+                '&start_date=' + win.MParse.localDate(start) +
+                '&end_date=' + win.MParse.localDate(end);
             var res = await win.MApi.get(url, { skipRedirect: true });
-            cachedRows = (res && Array.isArray(res.data)) ? res.data : [];
+            cachedRows = win.MParse.pickList(res);
             renderRows();
         } catch (err) {
             win.MUI.renderError(box, err.message, loadData);

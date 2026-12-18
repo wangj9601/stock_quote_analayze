@@ -38,6 +38,52 @@ from backend_core.database.db import SessionLocal
 from backend_core.strategies.smc.backtest_factor_report import build_factor_report
 from backend_core.strategies.smc.backtest_runner import SMCBacktestRunner
 from backend_core.strategies.smc.backtest_storage import export_trades_csv_bytes
+from backend_core.strategies.smc.data_loader import SMCDataLoader
+
+
+def _install_short_session_loader_patch() -> None:
+    """长回归期间每次批量读库均使用独立短连接并自动重试，根治 PG SSL 空闲断连。"""
+    orig_preload = SMCDataLoader.preload_chunk
+    orig_weekly = getattr(SMCDataLoader, "preload_weekly_bear_dates", None)
+
+    def _safe_preload(self, db, *args, **kwargs):
+        last_exc = None
+        for attempt in range(3):
+            s = SessionLocal()
+            try:
+                return orig_preload(self, s, *args, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                print(f"[SMC-3Y-REG][WARN] preload_chunk attempt {attempt + 1} failed: {exc}", flush=True)
+                time.sleep(2 * (attempt + 1))
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        raise last_exc
+
+    SMCDataLoader.preload_chunk = _safe_preload  # type: ignore[assignment]
+
+    if orig_weekly is not None:
+        def _safe_weekly(self, db, *args, **kwargs):
+            last_exc = None
+            for attempt in range(3):
+                s = SessionLocal()
+                try:
+                    return orig_weekly(self, s, *args, **kwargs)
+                except Exception as exc:
+                    last_exc = exc
+                    print(f"[SMC-3Y-REG][WARN] preload_weekly_bear_dates attempt {attempt + 1} failed: {exc}", flush=True)
+                    time.sleep(2 * (attempt + 1))
+                finally:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+            raise last_exc
+
+        SMCDataLoader.preload_weekly_bear_dates = _safe_weekly  # type: ignore[assignment]
 
 PROFILES: Dict[str, Tuple[str, Dict[str, Any]]] = {
     "baseline": ("P0基线(全振幅OB+周线扣分+点时离场+涨停约束)", {}),
@@ -167,6 +213,7 @@ def main() -> int:
         flush=True,
     )
 
+    _install_short_session_loader_patch()
     runner = SMCBacktestRunner()
     all_results: Dict[str, Dict[str, Any]] = {}
 
@@ -174,6 +221,20 @@ def main() -> int:
         label, override = PROFILES[pkey]
         p_dir = out_root / pkey
         p_dir.mkdir(parents=True, exist_ok=True)
+        existing_summary_path = p_dir / "summary.json"
+        if existing_summary_path.exists():
+            try:
+                existing_sum = json.loads(existing_summary_path.read_text(encoding="utf-8"))
+                all_results[pkey] = {"label": label, "summary": existing_sum}
+                print(
+                    f"[SMC-3Y-REG] === 跳过已完成方案 {pkey}: trades={existing_sum.get('total_trades')} "
+                    f"win={existing_sum.get('win_rate')}% pf={existing_sum.get('profit_factor')} ===",
+                    flush=True,
+                )
+                continue
+            except Exception as exc:
+                print(f"[SMC-3Y-REG][WARN] 读取已有 {existing_summary_path} 失败，将重跑: {exc}", flush=True)
+
         t_profile = time.perf_counter()
         merged_trades: List[Dict[str, Any]] = []
         total_signals = 0
@@ -182,6 +243,24 @@ def main() -> int:
 
         print(f"[SMC-3Y-REG] === 开始方案 {pkey}: {label} ===", flush=True)
         for idx, (seg_s, seg_e) in enumerate(chunks, start=1):
+            seg_cache_path = p_dir / f"seg_{idx}_{seg_s}_{seg_e}.json"
+            if seg_cache_path.exists():
+                try:
+                    cached_seg = json.loads(seg_cache_path.read_text(encoding="utf-8"))
+                    seg_trades = list(cached_seg.get("trades") or [])
+                    seg_meta = cached_seg.get("meta") or {}
+                    merged_trades.extend(seg_trades)
+                    total_signals += int(seg_meta.get("signal_count") or 0)
+                    total_skipped_lu += int(seg_meta.get("skipped_unfillable_limit_up") or 0)
+                    seg_summaries.append(seg_meta)
+                    print(
+                        f"[SMC-3Y-REG] [{pkey}] 复用已完成分段 {idx}/{len(chunks)} ({seg_s}~{seg_e}): trades={len(seg_trades)}",
+                        flush=True,
+                    )
+                    continue
+                except Exception as exc:
+                    print(f"[SMC-3Y-REG][WARN] 读取分段缓存失败，将重跑: {exc}", flush=True)
+
             t_seg = time.perf_counter()
             print(f"[SMC-3Y-REG] [{pkey}] 分段 {idx}/{len(chunks)}: {seg_s} ~ {seg_e}", flush=True)
             db = SessionLocal()
@@ -199,25 +278,31 @@ def main() -> int:
                     batch_size=batch_size,
                 )
             finally:
-                db.close()
+                try:
+                    db.close()
+                except Exception:
+                    pass
 
             seg_trades = list(res.get("trades") or [])
             seg_sum = res.get("summary") or {}
             merged_trades.extend(seg_trades)
             total_signals += int(seg_sum.get("signal_count") or 0)
             total_skipped_lu += int(seg_sum.get("skipped_unfillable_limit_up") or 0)
-            seg_summaries.append(
-                {
-                    "start_date": seg_s,
-                    "end_date": seg_e,
-                    "signal_count": int(seg_sum.get("signal_count") or 0),
-                    "skipped_unfillable_limit_up": int(seg_sum.get("skipped_unfillable_limit_up") or 0),
-                    "trades": len(seg_trades),
-                    "win_rate": seg_sum.get("win_rate"),
-                    "avg_return_pct": seg_sum.get("avg_return_pct"),
-                    "profit_factor": seg_sum.get("profit_factor"),
-                    "elapsed_sec": round(time.perf_counter() - t_seg, 2),
-                }
+            seg_meta = {
+                "start_date": seg_s,
+                "end_date": seg_e,
+                "signal_count": int(seg_sum.get("signal_count") or 0),
+                "skipped_unfillable_limit_up": int(seg_sum.get("skipped_unfillable_limit_up") or 0),
+                "trades": len(seg_trades),
+                "win_rate": seg_sum.get("win_rate"),
+                "avg_return_pct": seg_sum.get("avg_return_pct"),
+                "profit_factor": seg_sum.get("profit_factor"),
+                "elapsed_sec": round(time.perf_counter() - t_seg, 2),
+            }
+            seg_summaries.append(seg_meta)
+            seg_cache_path.write_text(
+                json.dumps({"meta": seg_meta, "trades": seg_trades}, ensure_ascii=False),
+                encoding="utf-8",
             )
             print(
                 f"[SMC-3Y-REG] [{pkey}] 分段 {seg_s}~{seg_e} 完成: "

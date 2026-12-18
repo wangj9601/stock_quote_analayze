@@ -17,7 +17,7 @@
     var loading = false;
 
     function fmtDate(d) {
-        return d.toISOString().split('T')[0];
+        return (win.MParse && win.MParse.localDate) ? win.MParse.localDate(d) : d.toISOString().split('T')[0];
     }
 
     function openRowDrawer(r) {

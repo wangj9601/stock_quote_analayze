@@ -59,9 +59,9 @@
         win.MUI.renderSkeleton(box, 5, 'cards');
         try {
             var q = new URLSearchParams({ page: 1, page_size: 40 });
-            if (currentCat) q.set('category', currentCat);
+            if (currentCat) q.set('category_id', currentCat);
             var res = await win.MApi.get('/api/news/list?' + q.toString(), { skipRedirect: true });
-            var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res && res.items) ? res.items : []);
+            var list = win.MParse.pickList(res);
             if (!list.length) {
                 win.MUI.renderEmpty(box, '暂无资讯');
                 return;

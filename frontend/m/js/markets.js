@@ -45,6 +45,13 @@
         return (n / 1e8).toFixed(2);
     }
 
+    function fmtBoardAmountYi(v) {
+        var n = Number(v);
+        if (!isFinite(n)) return '';
+        var yi = Math.abs(n) >= 1e6 ? n / 1e8 : n;
+        return yi.toFixed(2) + '亿';
+    }
+
     function renderSubPills() {
         var wrap = doc.getElementById('mMarketsSubPills');
         if (!wrap) return;
@@ -164,15 +171,19 @@
                 ? '/api/market/concept_board/list?board_code_source=tonghuashun'
                 : '/api/market/industry_board/list?board_code_source=tonghuashun';
             var res = await win.MApi.get(url, { skipRedirect: true });
-            var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+            var list = win.MParse.pickList(res);
             if (!list.length) {
-                var fb = await win.MApi.get('/api/market/industry_board', { skipRedirect: true });
-                list = (fb && Array.isArray(fb.data)) ? fb.data : [];
+                var fbUrl = state.boardKind === 'concept' ? '/api/market/concept_board' : '/api/market/industry_board';
+                var fb = await win.MApi.get(fbUrl, { skipRedirect: true });
+                list = win.MParse.pickList(fb);
             }
             if (!list.length) {
                 win.MUI.renderEmpty(listWrap, '暂无板块数据');
                 return;
             }
+            list = list.slice().sort(function (a, b) {
+                return Number(b.change_percent || 0) - Number(a.change_percent || 0);
+            });
             var top6 = list.slice(0, 6);
             if (heat) {
                 heat.innerHTML = '<div class="m-card-title" style="margin-bottom:8px;">领涨热力</div><div class="m-grid-3">' +
@@ -194,12 +205,13 @@
                     var name = b.board_name || b.name || b.board_code || '--';
                     var code = b.board_code || b.code || name;
                     var pct = b.change_percent;
-                    var leader = b.leading_stock || b.top_stock || '';
+                    var leader = win.MParse.boardLeader(b);
+                    var amount = win.MParse.boardAmount(b);
                     var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=' + state.boardKind;
                     return '<a class="m-quote-row" href="' + href + '">' +
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
                         '<div class="m-quote-code">' + esc(leader ? ('领涨：' + leader) : code) + '</div></div>' +
-                        '<div class="m-quote-mid"><div class="m-quote-sub m-num">' + (b.turnover ? win.MFormat.amount(b.turnover) : '') + '</div></div>' +
+                        '<div class="m-quote-mid"><div class="m-quote-sub m-num">' + (amount != null ? fmtBoardAmountYi(amount) : '') + '</div></div>' +
                         '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
                     '</a>';
                 }).join('') + '</div>';
@@ -256,11 +268,12 @@
 
         try {
             var isHk = state.tab === 'hk';
+            var rankType = win.MParse.rankingType(state.rankType);
             var url = isHk
-                ? '/api/stock/hk_quote_board_list?ranking_type=' + encodeURIComponent(state.rankType) + '&page=' + state.page + '&page_size=' + state.pageSize
-                : '/api/stock/quote_board_list?ranking_type=' + encodeURIComponent(state.rankType) + '&market=all&page=' + state.page + '&page_size=' + state.pageSize;
+                ? '/api/stock/hk_quote_board_list?ranking_type=' + encodeURIComponent(rankType) + '&page=' + state.page + '&page_size=' + state.pageSize
+                : '/api/stock/quote_board_list?ranking_type=' + encodeURIComponent(rankType) + '&market=all&page=' + state.page + '&page_size=' + state.pageSize;
             var res = await win.MApi.get(url, { skipRedirect: true });
-            var list = (res && Array.isArray(res.data)) ? res.data : [];
+            var list = win.MParse.pickList(res);
             state.total = (res && res.total) || list.length;
             state.items = append ? state.items.concat(list) : list;
             renderRankingList();
@@ -292,8 +305,8 @@
             if (state.special === 'heatmap') {
                 var hm = await win.MApi.get('/api/market/heatmap?board_kind=industry', { skipRedirect: true });
                 var hmData = (hm && hm.data) ? hm.data : hm;
-                var boards = (hmData && Array.isArray(hmData.children)) ? hmData.children : (hmData && Array.isArray(hmData.boards) ? hmData.boards : []);
-                if (!boards.length && hmData && Array.isArray(hmData.items)) boards = hmData.items;
+                var boards = win.MParse.pickList(hmData && hmData.boards ? { data: hmData.boards } : hm);
+                if (!boards.length) boards = win.MParse.pickList(hm);
                 boards = boards.slice().sort(function (a, b) {
                     return Number(b.change_percent || b.pct || 0) - Number(a.change_percent || a.pct || 0);
                 }).slice(0, 40);
@@ -312,14 +325,12 @@
             if (state.special === 'fund') {
                 var fb = await win.MApi.get('/api/market/fund-bubbles?board_kind=industry', { skipRedirect: true });
                 var fbData = (fb && fb.data) ? fb.data : fb;
-                var bubbles = Array.isArray(fbData) ? fbData
-                    : (fbData && Array.isArray(fbData.items) ? fbData.items
-                        : (fbData && Array.isArray(fbData.bubbles) ? fbData.bubbles : []));
+                var bubbles = win.MParse.pickList(fb);
                 bubbles = bubbles.slice(0, 40);
                 renderSimpleRows(listWrap, bubbles.map(function (b) {
                     var name = b.board_name || b.name || '--';
                     var code = b.board_code || b.code || name;
-                    var net = b.net_inflow != null ? b.net_inflow : (b.main_net != null ? b.main_net : b.value);
+                    var net = win.MParse.netInflow(b);
                     var pct = b.change_percent != null ? b.change_percent : b.pct;
                     var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=industry';
                     return '<a class="m-quote-row" href="' + href + '">' +
@@ -331,12 +342,9 @@
                 return;
             }
             if (state.special === 'rotation') {
-                var rot = await win.MApi.get('/api/market/rotation?board_kind=industry', { skipRedirect: true });
+                var rot = await win.MApi.get('/api/market/rotation?window=10&lookback=250&board_kind=industry', { skipRedirect: true });
                 var rotData = (rot && rot.data) ? rot.data : rot;
-                var items = Array.isArray(rotData) ? rotData
-                    : (rotData && Array.isArray(rotData.items) ? rotData.items
-                        : (rotData && Array.isArray(rotData.latest) ? rotData.latest
-                            : (rotData && Array.isArray(rotData.boards) ? rotData.boards : [])));
+                var items = win.MParse.pickList(rot);
                 if (!items.length && rotData && typeof rotData === 'object') {
                     var series = rotData.series || rotData.days;
                     if (Array.isArray(series) && series.length) {
@@ -355,22 +363,22 @@
                     var rs = tip
                         ? (tip.rs_ratio != null ? tip.rs_ratio : (tip.rs != null ? tip.rs : tip.rs_momentum))
                         : (b.rs != null ? b.rs : (b.rs_ratio != null ? b.rs_ratio : b.relative_strength));
-                    var quad = tip
+                    var quad = win.MParse.quadrantLabel(tip
                         ? (tip.quadrant || tip.stage || '')
-                        : (b.quadrant || b.stage || '');
+                        : (b.quadrant || b.stage || ''));
                     var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=industry';
                     return '<a class="m-quote-row" href="' + href + '">' +
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
                         '<div class="m-quote-code">' + esc(quad || '相对轮动') + '</div></div>' +
                         '<div class="m-quote-mid"><div class="m-quote-price m-num">RS ' + esc(rs != null ? win.MFormat.price(rs, 2) : '--') + '</div></div>' +
-                        '<div class="m-pct-box m-num" style="background:var(--m-flat-bg);color:var(--m-text-secondary);font-size:11px;">' + esc(quad ? String(quad).slice(0, 4) : '轮动') + '</div></a>';
+                        '<div class="m-pct-box m-num" style="background:var(--m-flat-bg);color:var(--m-text-secondary);font-size:11px;">' + esc(quad || '轮动') + '</div></a>';
                 }));
                 return;
             }
             if (state.special === 'dragon') {
                 var dt = await win.MApi.get('/api/market/dragon-tiger?board_type=all', { skipRedirect: true });
                 var dtData = (dt && dt.data) ? dt.data : dt;
-                var stocks = (dtData && Array.isArray(dtData.items)) ? dtData.items : [];
+                var stocks = win.MParse.pickList(dt);
                 if (heat && dtData && dtData.trade_date) {
                     heat.innerHTML = '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">披露日 ' + esc(dtData.trade_date) +
                         (dtData.stock_count != null ? (' · ' + dtData.stock_count + ' 只') : '') + '</div>';
@@ -390,9 +398,11 @@
             }
             if (state.special === 'auction') {
                 var aq = await win.MApi.get('/api/market/auction/list?page=1&page_size=40', { skipRedirect: true });
-                var aqItems = Array.isArray(aq && aq.items) ? aq.items
-                    : (aq && aq.data && Array.isArray(aq.data.items) ? aq.data.items
-                        : (aq && Array.isArray(aq.data) ? aq.data : []));
+                var aqItems = win.MParse.pickList(aq);
+                if (heat && aq && aq.trade_date) {
+                    heat.innerHTML = '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">竞价日 ' + esc(aq.trade_date) +
+                        (aq.total != null ? (' · ' + aq.total + ' 只') : '') + '</div>';
+                }
                 renderSimpleRows(listWrap, aqItems.map(function (s) {
                     var code = s.code || '';
                     var name = s.name || code;

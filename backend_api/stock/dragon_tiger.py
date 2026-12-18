@@ -148,6 +148,19 @@ def _stock_item(raw: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _fuyao_change_to_percent_points(row: Dict[str, Any]) -> Dict[str, Any]:
+    """同花顺 change 为小数比率（0.10=10%），统一成百分数再给前端。"""
+    out = dict(row or {})
+    raw = out.get("change_percent")
+    if raw is None:
+        return out
+    try:
+        out["change_percent"] = float(raw) * 100.0
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
 def _sort_by_net(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     def key(row: Dict[str, Any]):
         v = row.get("net_value")
@@ -191,6 +204,9 @@ def normalize_fuyao_data(data: Dict[str, Any], *, board_type: str) -> Dict[str, 
         )
     trade_date = norm_date(data.get("trade_date"))
     codes = {i["code"] for i in items if i.get("code")}
+    items = [_fuyao_change_to_percent_points(x) for x in items]
+    for seat in hot_out:
+        seat["stocks"] = [_fuyao_change_to_percent_points(x) for x in (seat.get("stocks") or [])]
     return {
         "source": "fuyao",
         "source_label": "同花顺",

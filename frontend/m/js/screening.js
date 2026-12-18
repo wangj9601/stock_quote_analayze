@@ -106,7 +106,7 @@
             name: 'CUPB 杯柄形态',
             tracePage: 'stock_cupb_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ page: '1', page_size: String(f.limit || 100) });
+                var q = new URLSearchParams({ limit: String(f.limit || 100), offset: '0' });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
                 return '/api/stock/cupb/signals?' + q.toString();
             }
@@ -163,15 +163,7 @@
     };
 
     function extractItems(res) {
-        if (!res) return [];
-        if (Array.isArray(res)) return res;
-        if (Array.isArray(res.data)) return res.data;
-        if (res.data && Array.isArray(res.data.items)) return res.data.items;
-        if (res.data && Array.isArray(res.data.results)) return res.data.results;
-        if (Array.isArray(res.items)) return res.items;
-        if (Array.isArray(res.results)) return res.results;
-        if (Array.isArray(res.signals)) return res.signals;
-        return [];
+        return win.MParse.pickList(res);
     }
 
     function normalizeItem(it) {

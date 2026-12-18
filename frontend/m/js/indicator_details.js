@@ -88,14 +88,18 @@
         }
         win.MUI.renderSkeleton(box, 5, 'lines');
         try {
-            var q = 'code=' + encodeURIComponent(code) + (date ? '&date=' + encodeURIComponent(date) : '');
-            var res = await win.MApi.get('/api/admin/indicators/details?' + q, { skipRedirect: true });
-            var data = (res && res.data) ? res.data : res;
+            var day = date || win.MParse.localDate();
+            var q = 'code=' + encodeURIComponent(code) +
+                '&start_date=' + encodeURIComponent(day) +
+                '&end_date=' + encodeURIComponent(day);
+            var res = await win.MApi.get('/api/admin/indicators/history?' + q, { skipRedirect: true });
+            var rows = win.MParse.pickList(res);
+            var data = rows.filter(function (r) { return String(r.date || r.trade_date || '') === day; })[0] || rows[0];
             if (!data || typeof data !== 'object') {
                 win.MUI.renderEmpty(box, '暂无指标明细');
                 return;
             }
-            var flat = flattenData(data);
+            var flat = win.MParse.flattenIndicatorRow(data);
             var used = {};
             var html = '';
             GROUP_ORDER.forEach(function (g) {

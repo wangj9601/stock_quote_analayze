@@ -51,6 +51,34 @@ def test_fetch_concept_board_list_merges_slope(monkeypatch):
     assert out[0]["board_env"] == "strong"
 
 
+def test_fetch_concept_board_list_attaches_change_percent(monkeypatch):
+    catalog = [
+        {
+            "board_code": "885311",
+            "board_name": "智能电网",
+            "trade_observe_flag": False,
+            "board_code_source": "tonghuashun",
+            "board_code_source_label": "同花顺",
+            "stock_count": 40,
+            "member_count": 40,
+        }
+    ]
+    monkeypatch.setattr(q, "fetch_concept_board_catalog", lambda db, **kwargs: catalog)
+    monkeypatch.setattr(
+        "backend_core.board_metrics.sector_slope_store.load_board_sector_slopes_multi",
+        lambda db, codes, board_kind="concept", windows=None, **kwargs: {
+            int(w): {} for w in (windows or (120, 60, 20, 10, 5))
+        },
+    )
+    monkeypatch.setattr(
+        q,
+        "_concept_board_change_map",
+        lambda db: {"885311": 2.41},
+    )
+    out = q.fetch_concept_board_list_with_metrics(SimpleNamespace(), board_code_source="tonghuashun")
+    assert out[0]["change_percent"] == 2.41
+
+
 def test_fetch_concept_board_detail_uses_concept_kind(monkeypatch):
     monkeypatch.setattr(
         q,

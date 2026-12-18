@@ -190,6 +190,28 @@ def test_collect_auction_snapshot(mock_benchmark, mock_snapshot, db_session):
     assert listed["items"][0]["code"] == "600519"
 
 
+def test_query_auction_list_falls_back_to_latest_day_when_today_empty(db_session, monkeypatch):
+    """未指定日期且当天无竞价时，应回退到库内最近有数据的交易日。"""
+    db_session.execute(
+        text(
+            """
+            INSERT INTO stock_auction_daily (
+                trade_date, code, auction_phase, name, auction_price, auction_pct, source
+            ) VALUES (
+                '2026-10-20', '600519', 'final', '贵州茅台', 1421.0, 0.35, 'fuyao'
+            )
+            """
+        )
+    )
+    db_session.commit()
+    monkeypatch.setattr(auction_service, "sh_today", lambda: "2026-12-18")
+
+    listed = auction_service.query_auction_list(db_session)
+    assert listed["trade_date"] == "2026-10-20"
+    assert listed["total"] == 1
+    assert listed["items"][0]["code"] == "600519"
+
+
 @patch("backend_api.services.auction_service.fetch_a_share_auction_snapshot")
 def test_query_auction_stock_prefers_db_without_live(mock_snapshot, db_session):
     """live=False 时有库数据直接返回，绝不请求 Fuyao。"""

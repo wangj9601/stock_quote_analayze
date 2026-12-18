@@ -21,7 +21,8 @@
         inWatchlist: false,
         chartCtrl: null,
         shell: null,
-        deepCache: {}
+        deepCache: {},
+        bundleData: null
     };
 
     var TRACE_LINKS = [
@@ -34,7 +35,8 @@
         { label: 'RPE 策略追溯', page: 'stock_rpe_trace.html' },
         { label: 'RS 相对强度追溯', page: 'stock_rs_trace.html' },
         { label: 'CUPB 杯柄形态追溯', page: 'stock_cupb_trace.html' },
-        { label: 'VSB 三倍量追溯', page: 'stock_vsb_trace.html' }
+        { label: 'VSB 三倍量追溯', page: 'stock_vsb_trace.html' },
+        { label: '技术指标数据', page: 'indicator_data.html' }
     ];
 
     function renderQuote(q) {
@@ -146,7 +148,7 @@
                 return;
             }
 
-            var endDate = new Date().toISOString().split('T')[0];
+            var endDate = win.MParse.localDate();
             var startDate = state.period === 'daily' ? '2024-01-01' : '2018-01-01';
             var kUrl = (isHk ? '/api/stock/hk/kline_hist' : '/api/stock/kline_hist') +
                 '?code=' + encodeURIComponent(stockCode) +
@@ -200,6 +202,15 @@
 
             var lastRow = rows[rows.length - 1];
             state.chartCtrl.setReadout(formatKlineReadout(lastRow));
+            var paBox = doc.getElementById('mStockPaBox');
+            if (paBox && state.bundleData && win.MPaView && state.deepTab === 'diag') {
+                win.MPaView.render(paBox, state.bundleData, {
+                    assetType: 'stock',
+                    showSectorContrib: false,
+                    foldLimit: 5,
+                    fallbackCloses: state.klineRows
+                });
+            }
         } catch (err) {
             state.chartCtrl.hideLoading();
             state.chartCtrl.setReadout('图表加载失败：' + esc(err.message));
@@ -216,6 +227,327 @@
             '<span class="' + win.MFormat.trendClass(Number(r.close) - Number(r.open)) + '">收 ' + win.MFormat.price(r.close) + '</span>';
     }
 
+    function zoneText(z) {
+        if (!z || typeof z !== 'object') return '--';
+        if (z.low != null && z.high != null) return win.MFormat.price(z.low) + ' – ' + win.MFormat.price(z.high);
+        if (z.price != null) return win.MFormat.price(z.price);
+        if (Array.isArray(z.prices) && z.prices.length) return win.MFormat.price(z.prices[0]);
+        return '--';
+    }
+
+    function strategyRows(strategy) {
+        if (!strategy) return [];
+        if (win.MParse && typeof win.MParse.multiStrategyRows === 'function') {
+            return win.MParse.multiStrategyRows(strategy);
+        }
+        if (Array.isArray(strategy.results)) return strategy.results;
+        return [];
+    }
+
+    function isAuthFailure(err) {
+        var status = err && err.status;
+        var msg = String((err && err.message) || '');
+        return status === 401 || status === 403 || /权限|登录/.test(msg);
+    }
+
+    async function renderDiagFromBundle(body) {
+        var res;
+        try {
+            res = await win.MApi.get('/api/analysis/stock-analysis-bundle?code=' + encodeURIComponent(stockCode) + '&use_realtime=false', { skipRedirect: true });
+        } catch (err) {
+            if (isAuthFailure(err)) {
+                body.innerHTML = '<div class="m-state-box"><div class="m-state-title">无个股分析权限或未登录</div></div>';
+                return;
+            }
+            win.MUI.renderError(body, err.message, function () { loadDeepTab('diag'); });
+            return;
+        }
+        if (res && res.success === false) {
+            if (isAuthFailure({ status: res.status, message: res.message || res.detail })) {
+                body.innerHTML = '<div class="m-state-box"><div class="m-state-title">无个股分析权限或未登录</div></div>';
+                return;
+            }
+            win.MUI.renderError(body, res.message || '个股分析失败', function () { loadDeepTab('diag'); });
+            return;
+        }
+        var data = (res && res.data) ? res.data : (res || {});
+        state.bundleData = data;
+
+        var tp = data.trade_plan || {};
+        var plan = tp.plan || null;
+        if (tp.ok !== true) {
+            try {
+                var fb = await win.MApi.post('/api/analysis/stock-integrated-trade-plan', { code: stockCode, date: data.trade_date || undefined }, { skipRedirect: true });
+                var fbData = (fb && fb.data) ? fb.data : fb;
+                plan = (fbData && (fbData.plan || fbData)) || plan;
+            } catch (fbErr) {
+                tp.error = (fbErr && fbErr.message) || tp.error || '综合交易计划回退失败';
+            }
+        }
+
+        var html = '';
+        if (plan && typeof plan === 'object') {
+            var st = plan.short_term || {};
+            var mt = plan.medium_term || {};
+            var notes = Array.isArray(plan.smc_notes) ? plan.smc_notes : [];
+            html += '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
+                '<div class="m-card-title" style="margin-bottom:8px;">综合交易计划</div>' +
+                '<div class="m-kv-list">' +
+                    '<div class="m-kv-item"><span class="m-kv-key">短线立场</span><span class="m-kv-val">' + esc(plan.stance_short_label || st.action_label || '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">中长线立场</span><span class="m-kv-val">' + esc(plan.stance_medium_label || mt.bias_label || '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">主策略</span><span class="m-kv-val">' + esc(plan.primary_strategy_name || plan.primary_strategy || '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">观察区</span><span class="m-kv-val m-num">' + zoneText(st.entry_zone) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">失效参考</span><span class="m-kv-val m-num">' + zoneText(st.stop_zone) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">压力/止盈</span><span class="m-kv-val m-num">' + zoneText(st.take_profit) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">盈亏比</span><span class="m-kv-val m-num">' + (plan.plan_rr != null ? win.MFormat.price(plan.plan_rr) : (plan.structure_rr != null ? win.MFormat.price(plan.structure_rr) : '--')) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">信心</span><span class="m-kv-val">' + esc(plan.confidence || '--') + '</span></div>' +
+                '</div>' +
+                (notes.length ? '<div class="m-pa-note">' + notes.map(function (n) { return esc(n); }).join('<br>') + '</div>' : '') +
+                '<p class="m-pa-note">' + esc(plan.disclaimer || '规则模板，非投资建议。') + '</p></div>';
+        } else {
+            html += '<div class="m-card" style="padding:12px;margin-bottom:10px;"><div class="m-card-title">综合交易计划</div><div class="m-state-desc">' + esc((tp && tp.error) || '暂无综合交易计划') + '</div></div>';
+        }
+
+        var order = ['rpe', 'sbbr', 'gms', 'urt'];
+        var nameMap = { rpe: 'RPE', sbbr: 'SBBR', gms: 'GMS', urt: 'URT' };
+        var traceMap = { rpe: 'stock_rpe_trace.html', sbbr: 'stock_sbbr_trace.html', gms: 'stock_gms_trace.html', urt: 'stock_urt_trace.html' };
+        var rows = strategyRows(data.strategy);
+        var byKey = {};
+        rows.forEach(function (r) {
+            var sid = String((r && (r.strategy || r.id || r.name)) || '').toLowerCase();
+            if (sid) byKey[sid] = r;
+        });
+        var qs = 'code=' + encodeURIComponent(stockCode) + '&name=' + encodeURIComponent(stockName) + (isHk ? '&market=hk' : '');
+        html += '<div class="m-card" style="padding:12px;margin-bottom:10px;"><div class="m-card-title" style="margin-bottom:8px;">四策略</div><div class="m-strategy-grid">' +
+            order.map(function (key) {
+                var r = byKey[key] || {};
+                var hit = r.hit === true || r.is_hit === true || r.status === 'hit';
+                var scoreText = r.score_display || (r.score != null ? win.MFormat.price(r.score, 1) : '--');
+                return '<a class="m-strategy-card" href="/m/' + traceMap[key] + '?' + qs + '">' +
+                    '<div style="display:flex;justify-content:space-between;gap:6px;"><strong>' + nameMap[key] + '</strong>' +
+                    '<span class="m-badge ' + (hit ? 'm-pill-gold' : 'm-pill-blue') + '">' + (hit ? '命中' : '未命中') + '</span></div>' +
+                    '<div class="m-num" style="margin-top:6px;font-weight:700;">' + esc(scoreText) + '</div>' +
+                    '<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;line-height:1.45;">' + esc(r.reason || r.summary || r.signal || '') + '</div></a>';
+            }).join('') + '</div></div>';
+
+        var rs = data.rs || {};
+        html += '<div class="m-card" style="padding:12px;margin-bottom:10px;"><div class="m-card-title" style="margin-bottom:8px;">RS Rating</div>';
+        if (rs.ok !== true) {
+            html += '<div class="m-state-desc">' + esc(rs.error || rs.reason || '相对强度暂不可用') + '</div>';
+        } else {
+            var rd = rs.data || {};
+            html += '<div class="m-rs-hero"><div class="m-rs-score m-num">' + esc(rd.rs_rating != null ? rd.rs_rating : '--') + '</div>' +
+                '<div>' + esc(rd.strength_label || '') + '</div></div>' +
+                '<div class="m-kv-list">' +
+                    '<div class="m-kv-item"><span class="m-kv-key">覆盖率</span><span class="m-kv-val m-num">' + (rd.coverage_ratio != null ? (Number(rd.coverage_ratio) * (Number(rd.coverage_ratio) <= 1 ? 100 : 1)).toFixed(1) + '%' : '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">样本数</span><span class="m-kv-val m-num">' + esc(rd.universe_size != null ? rd.universe_size : '--') + '</span></div>' +
+                '</div>' +
+                '<div class="m-pa-grid">' +
+                    '<div class="m-pa-stat"><span>63日</span><strong class="m-num">' + (rd.roc_63 != null ? win.MFormat.pct(rd.roc_63) : '--') + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>126日</span><strong class="m-num">' + (rd.roc_126 != null ? win.MFormat.pct(rd.roc_126) : '--') + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>189日</span><strong class="m-num">' + (rd.roc_189 != null ? win.MFormat.pct(rd.roc_189) : '--') + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>252日</span><strong class="m-num">' + (rd.roc_252 != null ? win.MFormat.pct(rd.roc_252) : '--') + '</strong></div>' +
+                '</div>' +
+                '<a class="m-btn m-btn-ghost" style="margin-top:8px;display:inline-flex;" href="/m/stock_rs_trace.html?' + qs + '">RS 追溯</a>';
+        }
+        html += '</div><div id="mStockPaBox"></div>';
+        body.innerHTML = html;
+        if (win.MPaView) {
+            win.MPaView.render(doc.getElementById('mStockPaBox'), data, {
+                assetType: 'stock',
+                showSectorContrib: false,
+                foldLimit: 5,
+                fallbackCloses: state.klineRows
+            });
+        }
+    }
+
+    function hkMainForceMsg(msg) {
+        var s = String(msg || '');
+        return s.indexOf('主力入场判定一期仅支持 A 股') >= 0 || s.indexOf('仅支持 A 股') >= 0 || s.indexOf('主力分档仅支持 A 股') >= 0;
+    }
+
+    function flowNet(r) {
+        if (!r) return null;
+        if (r.net_amount != null) return r.net_amount;
+        if (r.main_net_inflow != null) return r.main_net_inflow;
+        if (r.net_inflow != null) return r.net_inflow;
+        return r.main_force_net;
+    }
+
+    async function renderFlowTab(body) {
+        var foldFlow = false;
+        body.innerHTML =
+            '<div id="mStockMainForceBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+            '<div id="mStockFlowBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+            '<div id="mStockMarginBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>';
+
+        async function loadMainForce() {
+            var box = doc.getElementById('mStockMainForceBox');
+            win.MUI.renderSkeleton(box, 3, 'lines');
+            if (isHk) {
+                box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
+                return;
+            }
+            try {
+                var emSeries = [];
+                var mfe = (state.bundleData && state.bundleData.main_force_entry && state.bundleData.main_force_entry.data) || null;
+                var emRes = await win.MApi.get('/api/stock_fund_flow/em/daily?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
+                    if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
+                    throw err;
+                });
+                if (emRes && emRes.success === false && hkMainForceMsg(emRes.message)) {
+                    box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">' + esc(emRes.message || '主力入场判定一期仅支持 A 股') + '</div>';
+                    return;
+                }
+                var emData = emRes && emRes.data;
+                if (emData && Array.isArray(emData.series)) emSeries = emData.series;
+                else if (Array.isArray(emData)) emSeries = emData;
+                if (!mfe) {
+                    var mfeRes = await win.MApi.get('/api/stock_fund_flow/main_force_entry?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
+                        if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
+                        return null;
+                    });
+                    if (mfeRes && mfeRes.success === false && hkMainForceMsg(mfeRes.message)) {
+                        box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">' + esc(mfeRes.message) + '</div>';
+                        return;
+                    }
+                    mfe = mfeRes && mfeRes.data ? mfeRes.data : mfe;
+                }
+                if (!emSeries.length) {
+                    win.MUI.renderEmpty(box, '暂无主力分档数据');
+                    return;
+                }
+                var last = emSeries[emSeries.length - 1] || {};
+                var last10 = emSeries.slice(-10);
+                var sum10 = last10.reduce(function (acc, r) { return acc + (Number(r.main_net_inflow) || 0); }, 0);
+                box.innerHTML =
+                    '<div class="m-card-title" style="margin-bottom:8px;">主力分档</div>' +
+                    '<div class="m-flow-cards">' +
+                        '<div class="m-pa-stat"><span>最新主力</span><strong class="m-num ' + win.MFormat.trendClass(last.main_net_inflow) + '">' + win.MFormat.amount(last.main_net_inflow) + '</strong></div>' +
+                        '<div class="m-pa-stat"><span>超大单</span><strong class="m-num ' + win.MFormat.trendClass(last.super_large_net_inflow) + '">' + win.MFormat.amount(last.super_large_net_inflow) + '</strong></div>' +
+                        '<div class="m-pa-stat"><span>大单</span><strong class="m-num ' + win.MFormat.trendClass(last.large_net_inflow) + '">' + win.MFormat.amount(last.large_net_inflow) + '</strong></div>' +
+                        '<div class="m-pa-stat"><span>近10日主力合计</span><strong class="m-num ' + win.MFormat.trendClass(sum10) + '">' + win.MFormat.amount(sum10) + '</strong></div>' +
+                    '</div>' +
+                    (mfe && (mfe.verdict_label || mfe.verdict) ? '<p class="m-pa-note">结论：' + esc(mfe.verdict_label || mfe.verdict) + '</p>' : '') +
+                    '<div id="mStockMainForceChart"></div>';
+                var chartBox = doc.getElementById('mStockMainForceChart');
+                var ctrl = win.MChart.create(chartBox, { height: 220 });
+                ctrl.setOption({
+                    legend: { data: ['主力净流入', '大单净流入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
+                    grid: { left: 52, right: 10, top: 28, bottom: 26 },
+                    tooltip: { trigger: 'axis', showContent: false },
+                    xAxis: { type: 'category', data: emSeries.map(function (r) { return r.trade_date || r.date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
+                    yAxis: { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                    series: [
+                        { name: '主力净流入', type: 'bar', data: emSeries.map(function (r) { return Number(r.main_net_inflow) || 0; }), itemStyle: { color: '#f23645' } },
+                        { name: '大单净流入', type: 'line', data: emSeries.map(function (r) { return r.large_net_inflow != null ? Number(r.large_net_inflow) : null; }), showSymbol: false, lineStyle: { color: '#e5b342' } }
+                    ]
+                });
+            } catch (err) {
+                if (hkMainForceMsg(err.message)) {
+                    box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
+                    return;
+                }
+                win.MUI.renderError(box, err.message, loadMainForce);
+            }
+        }
+
+        async function loadFund() {
+            var box = doc.getElementById('mStockFlowBox');
+            win.MUI.renderSkeleton(box, 3, 'lines');
+            try {
+                var fRes = await win.MApi.get('/api/stock_fund_flow/daily?code=' + encodeURIComponent(stockCode) + '&days=20', { skipRedirect: true });
+                var fData = (fRes && fRes.data && !Array.isArray(fRes.data)) ? fRes.data : null;
+                var series = (fData && Array.isArray(fData.series)) ? fData.series : ((fRes && Array.isArray(fRes.data)) ? fRes.data : []);
+                if (!series.length) {
+                    win.MUI.renderEmpty(box, '暂无资金流向数据');
+                    return;
+                }
+                var analysis = (fData && fData.analysis && typeof fData.analysis === 'object') ? fData.analysis : {};
+                function paint() {
+                    var vis = foldFlow ? series.slice().reverse() : series.slice().reverse().slice(0, 5);
+                    box.innerHTML =
+                        '<div class="m-card-title" style="margin-bottom:8px;">个股资金</div>' +
+                        (analysis.net_sum != null ? '<div class="m-kv-list"><div class="m-kv-item"><span class="m-kv-key">区间净流入</span><span class="m-kv-val m-num ' + win.MFormat.trendClass(analysis.net_sum) + '">' + win.MFormat.amount(analysis.net_sum) + '</span></div></div>' : '') +
+                        '<div id="mStockFlowChart"></div>' +
+                        '<div class="m-kv-list">' + vis.map(function (r) {
+                            var net = flowNet(r);
+                            var extra = [];
+                            if (r.inflow_amount != null) extra.push('流入 ' + win.MFormat.amount(r.inflow_amount));
+                            if (r.outflow_amount != null) extra.push('流出 ' + win.MFormat.amount(r.outflow_amount));
+                            extra.push('净流入 ' + win.MFormat.amount(net));
+                            return '<div class="m-kv-item"><span class="m-kv-key m-num">' + esc(r.trade_date || r.date || '--') +
+                                '<div style="font-size:11px;color:var(--m-text-muted);margin-top:2px;">' + extra.join(' · ') + '</div></span>' +
+                                '<span class="m-kv-val m-num ' + win.MFormat.trendClass(net) + '">' + win.MFormat.amount(net) + '</span></div>';
+                        }).join('') + '</div>' +
+                        (series.length > 5 ? '<button type="button" class="m-pa-fold-btn" id="mStockFlowFold">' + (foldFlow ? '收起' : '展开全部') + '</button>' : '');
+                    var chartBox = doc.getElementById('mStockFlowChart');
+                    var ctrl = win.MChart.create(chartBox, { height: 200 });
+                    ctrl.setOption({
+                        grid: { left: 52, right: 10, top: 14, bottom: 26 },
+                        tooltip: { trigger: 'axis', showContent: false },
+                        xAxis: { type: 'category', data: series.map(function (r) { return r.trade_date || r.date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
+                        yAxis: { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                        series: [{ type: 'bar', data: series.map(function (r) {
+                            var v = Number(flowNet(r)) || 0;
+                            return { value: v, itemStyle: { color: v >= 0 ? '#f23645' : '#089981' } };
+                        }) }]
+                    });
+                    var foldBtn = doc.getElementById('mStockFlowFold');
+                    if (foldBtn) foldBtn.addEventListener('click', function () { foldFlow = !foldFlow; paint(); });
+                }
+                paint();
+            } catch (err) {
+                win.MUI.renderError(box, err.message, loadFund);
+            }
+        }
+
+        async function loadMargin() {
+            var box = doc.getElementById('mStockMarginBox');
+            win.MUI.renderSkeleton(box, 3, 'lines');
+            var riskMap = { none: '未见踩踏旁证', low: '踩踏风险偏低', mid: '踩踏风险中等', high: '踩踏风险偏高' };
+            try {
+                var pair = await Promise.all([
+                    win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin', { skipRedirect: true }),
+                    win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin/signal', { skipRedirect: true })
+                ]);
+                var rows = (pair[0] && Array.isArray(pair[0].data)) ? pair[0].data : [];
+                var sig = (pair[1] && pair[1].data) ? pair[1].data : pair[1];
+                if (!rows.length && !(sig && sig.available)) {
+                    win.MUI.renderEmpty(box, '暂无两融数据');
+                    return;
+                }
+                var risk = (sig && sig.squeeze_risk) || 'none';
+                box.innerHTML =
+                    '<div class="m-card-title" style="margin-bottom:8px;">两融</div>' +
+                    '<div class="m-badge m-pill-gold">' + esc(riskMap[risk] || riskMap.none) + '</div>' +
+                    '<div id="mStockMarginChart" style="margin-top:8px;"></div>';
+                if (!rows.length) return;
+                var chartBox = doc.getElementById('mStockMarginChart');
+                var ctrl = win.MChart.create(chartBox, { height: 220 });
+                ctrl.setOption({
+                    legend: { data: ['融资余额', '融资净买入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
+                    grid: { left: 52, right: 44, top: 28, bottom: 26 },
+                    tooltip: { trigger: 'axis', showContent: false },
+                    xAxis: { type: 'category', data: rows.map(function (r) { return r.trade_date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
+                    yAxis: [
+                        { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                        { splitLine: { show: false }, axisLabel: { color: '#9aa5b5', fontSize: 10 } }
+                    ],
+                    series: [
+                        { name: '融资余额', type: 'line', data: rows.map(function (r) { return r.rzye; }), showSymbol: false, yAxisIndex: 0, lineStyle: { color: '#3b82f6' } },
+                        { name: '融资净买入', type: 'bar', data: rows.map(function (r) { return r.rz_net; }), yAxisIndex: 1, itemStyle: { color: '#e5b342' } }
+                    ]
+                });
+            } catch (err) {
+                win.MUI.renderError(box, err.message, loadMargin);
+            }
+        }
+
+        await Promise.all([loadMainForce(), loadFund(), loadMargin()]);
+    }
+
     async function loadDeepTab(tab) {
         state.deepTab = tab;
         var body = doc.getElementById('mStockDeepBody');
@@ -224,126 +556,12 @@
 
         try {
             if (tab === 'diag') {
-                var [ana, urt, multi] = await Promise.all([
-                    win.MApi.get('/api/analysis/stock/' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; }),
-                    win.MApi.get('/api/stock/urt-score-detail?code=' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; }),
-                    win.MApi.get('/api/analysis/multi-strategy-check?code=' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; })
-                ]);
-                var blocks = [];
-                if (urt && (urt.data || urt.score != null || urt.total_score != null)) {
-                    var u = urt.data || urt;
-                    blocks.push(
-                        '<div class="m-score-hero"><div><div style="font-size:12px;color:var(--m-text-secondary)">URT 上升趋势综合评分</div>' +
-                        '<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;">' + esc(u.signal || u.grade || u.signal_label || '可点底部策略追溯查看明细') + '</div></div>' +
-                        '<div class="m-score-big m-num">' + win.MFormat.price(u.total_score != null ? u.total_score : u.score, 1) + '</div></div>'
-                    );
-                }
-
-                var a = (ana && ana.data) ? ana.data : (ana || null);
-                if (a && typeof a === 'object') {
-                    var rec = a.trading_recommendation || {};
-                    var pred = a.price_prediction || {};
-                    var tech = a.technical_indicators || {};
-                    var levels = a.key_levels || {};
-                    var actionMap = { buy: '买入', sell: '卖出', hold: '持有', strong_buy: '强买', strong_sell: '强卖' };
-                    var action = actionMap[String(rec.action || '').toLowerCase()] || (rec.action || '--');
-                    var reasons = Array.isArray(rec.reasons) ? rec.reasons.filter(Boolean) : [];
-                    blocks.push(
-                        '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
-                            '<div class="m-card-title" style="margin-bottom:8px;">技术面与交易建议</div>' +
-                            '<div class="m-kv-list">' +
-                                '<div class="m-kv-item"><span class="m-kv-key">现价</span><span class="m-kv-val m-num">' + win.MFormat.price(a.current_price != null ? a.current_price : levels.current_price) + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">建议动作</span><span class="m-kv-val">' + esc(action) + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">风险等级</span><span class="m-kv-val">' + esc(rec.risk_level || '--') + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">目标价</span><span class="m-kv-val m-num">' + win.MFormat.price(pred.target_price) + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">预测涨跌</span><span class="m-kv-val m-num ' + win.MFormat.trendClass(pred.change_percent) + '">' + win.MFormat.pct(pred.change_percent) + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">近支撑</span><span class="m-kv-val m-num">' + win.MFormat.price(levels.nearest_support) + '</span></div>' +
-                                '<div class="m-kv-item"><span class="m-kv-key">近阻力</span><span class="m-kv-val m-num">' + win.MFormat.price(levels.nearest_resistance) + '</span></div>' +
-                            '</div>' +
-                            (reasons.length ? '<div style="margin-top:8px;font-size:12px;color:var(--m-text-secondary);line-height:1.55;">' + reasons.map(function (r) { return '· ' + esc(r); }).join('<br>') + '</div>' : '') +
-                        '</div>'
-                    );
-
-                    var techRows = [];
-                    if (tech.rsi != null || (tech.RSI && tech.RSI.value != null)) {
-                        techRows.push(['RSI', tech.rsi != null ? tech.rsi : tech.RSI.value]);
-                    }
-                    [['macd', 'MACD'], ['kdj', 'KDJ'], ['boll', '布林带'], ['ma', '均线']].forEach(function (pair) {
-                        var node = tech[pair[0]] || tech[pair[0].toUpperCase()];
-                        if (!node) return;
-                        if (typeof node === 'object') {
-                            var brief = Object.keys(node).slice(0, 3).map(function (k) {
-                                return k + ':' + (typeof node[k] === 'number' ? Number(node[k]).toFixed(2) : node[k]);
-                            }).join(' ');
-                            if (brief) techRows.push([pair[1], brief]);
-                        } else {
-                            techRows.push([pair[1], node]);
-                        }
-                    });
-                    if (techRows.length) {
-                        blocks.push(
-                            '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
-                                '<div class="m-card-title" style="margin-bottom:8px;">关键技术指标</div>' +
-                                '<div class="m-kv-list">' + techRows.map(function (row) {
-                                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(row[0]) + '</span><span class="m-kv-val m-num">' + esc(row[1]) + '</span></div>';
-                                }).join('') + '</div></div>'
-                        );
-                    }
-                }
-
-                var md = (multi && multi.data) ? multi.data : multi;
-                var stratList = [];
-                if (md) {
-                    if (Array.isArray(md.results)) stratList = md.results;
-                    else if (Array.isArray(md.strategies)) stratList = md.strategies;
-                    else if (Array.isArray(md.items)) stratList = md.items;
-                    else if (md.results && typeof md.results === 'object') {
-                        stratList = Object.keys(md.results).map(function (k) {
-                            var row = md.results[k] || {};
-                            return Object.assign({ strategy: k, name: k }, row);
-                        });
-                    }
-                }
-                if (stratList.length) {
-                    var nameMap = { gms: 'GMS', urt: 'URT', sbbr: 'SBBR', rpe: 'RPE', smc: 'SMC', csb: 'CSB' };
-                    blocks.push(
-                        '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
-                            '<div class="m-card-title" style="margin-bottom:8px;">多策略命中一览</div>' +
-                            '<div class="m-kv-list">' + stratList.map(function (s) {
-                                var sid = String(s.strategy || s.id || s.name || '').toLowerCase();
-                                var title = s.label || s.name || nameMap[sid] || sid || '策略';
-                                var hit = s.hit === true || s.is_hit === true || s.status === 'hit';
-                                var scoreText = s.score_display || (s.score != null ? win.MFormat.price(s.score, 1) : (s.total_score != null ? win.MFormat.price(s.total_score, 1) : '--'));
-                                var reason = s.reason || s.summary || s.signal || '';
-                                return '<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:4px;">' +
-                                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span style="font-weight:700">' + esc(title) +
-                                    '</span><span class="m-badge ' + (hit ? 'm-pill-gold' : 'm-pill-blue') + '">' + (hit ? '命中' : '未命中') + ' · ' + esc(scoreText) + '</span></div>' +
-                                    (reason ? '<div style="font-size:12px;color:var(--m-text-muted);line-height:1.45;">' + esc(reason) + '</div>' : '') +
-                                '</div>';
-                            }).join('') + '</div></div>'
-                    );
-                }
-
-                if (!blocks.length) {
-                    win.MUI.renderEmpty(body, '暂无诊断摘要', '可点击底部「策略追溯」查看各单策略详细得分');
-                } else {
-                    body.innerHTML = blocks.join('');
-                }
+                await renderDiagFromBundle(body);
                 return;
             }
 
             if (tab === 'flow') {
-                var fRes = await win.MApi.get('/api/stock_fund_flow/daily?code=' + encodeURIComponent(stockCode), { skipRedirect: true });
-                var fList = (fRes && Array.isArray(fRes.data)) ? fRes.data.slice(0, 10) : [];
-                if (!fList.length) {
-                    win.MUI.renderEmpty(body, '暂无资金流向数据');
-                    return;
-                }
-                body.innerHTML = '<div class="m-kv-list">' + fList.map(function (r) {
-                    var net = r.main_net_inflow != null ? r.main_net_inflow : (r.net_inflow != null ? r.net_inflow : r.main_force_net);
-                    return '<div class="m-kv-item"><span class="m-kv-key m-num">' + esc(r.date || r.trade_date || '--') + '</span>' +
-                        '<span class="m-kv-val m-num ' + win.MFormat.trendClass(net) + '">主力 ' + win.MFormat.amount(net) + '</span></div>';
-                }).join('') + '</div>';
+                await renderFlowTab(body);
                 return;
             }
 
@@ -354,9 +572,65 @@
                     win.MUI.renderEmpty(body, '暂无财务数据');
                     return;
                 }
-                var entries = Object.entries(fin).filter(function (kv) { return kv[1] != null && kv[1] !== ''; }).slice(0, 12);
-                body.innerHTML = '<div class="m-kv-list">' + entries.map(function (kv) {
-                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(kv[0]) + '</span><span class="m-kv-val m-num">' + esc(kv[1]) + '</span></div>';
+                var finLabels = {
+                    report_date: '报告期',
+                    pe: '市盈率(PE)',
+                    pe_ttm: '市盈率(TTM)',
+                    pe_dynamic: '动态市盈率',
+                    pb: '市净率(PB)',
+                    ps: '市销率(PS)',
+                    roe: '净资产收益率(%)',
+                    roa: '资产收益率(%)',
+                    gross_margin: '毛利率(%)',
+                    net_margin: '净利率(%)',
+                    debt_ratio: '资产负债率(%)',
+                    revenue: '营业收入',
+                    revenue_yoy: '营收同比(%)',
+                    profit: '净利润',
+                    net_profit: '净利润',
+                    profit_yoy: '净利同比(%)',
+                    operating_cash_flow: '经营现金流',
+                    eps: '每股收益',
+                    bps: '每股净资产',
+                    total_assets: '总资产',
+                    total_liabilities: '总负债',
+                    total_market_value: '总市值',
+                    circulating_market_value: '流通市值'
+                };
+                var finOrder = [
+                    'report_date', 'pe', 'pe_ttm', 'pb', 'roe', 'roa',
+                    'gross_margin', 'net_margin', 'debt_ratio',
+                    'revenue', 'revenue_yoy', 'profit', 'net_profit', 'profit_yoy',
+                    'operating_cash_flow', 'eps', 'bps'
+                ];
+                var seen = {};
+                var entries = [];
+                finOrder.forEach(function (k) {
+                    if (fin[k] != null && fin[k] !== '') {
+                        entries.push([k, fin[k]]);
+                        seen[k] = true;
+                    }
+                });
+                Object.keys(fin).forEach(function (k) {
+                    if (seen[k] || fin[k] == null || fin[k] === '' || typeof fin[k] === 'object') return;
+                    entries.push([k, fin[k]]);
+                });
+                if (!entries.length) {
+                    win.MUI.renderEmpty(body, '暂无财务数据');
+                    return;
+                }
+                body.innerHTML = '<div class="m-kv-list">' + entries.slice(0, 12).map(function (kv) {
+                    var key = kv[0];
+                    var val = kv[1];
+                    var text = val;
+                    if (key === 'revenue' || key === 'profit' || key === 'net_profit' || key === 'operating_cash_flow' || key === 'total_assets' || key === 'total_liabilities' || key === 'total_market_value' || key === 'circulating_market_value') {
+                        text = win.MFormat.amount(val);
+                    } else if (key === 'roe' || key === 'roa' || key === 'gross_margin' || key === 'net_margin' || key === 'debt_ratio' || key === 'revenue_yoy' || key === 'profit_yoy') {
+                        text = win.MFormat.price(val, 2) + '%';
+                    } else if (key === 'pe' || key === 'pe_ttm' || key === 'pe_dynamic' || key === 'pb' || key === 'ps' || key === 'eps' || key === 'bps') {
+                        text = win.MFormat.price(val, 2);
+                    }
+                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(finLabels[key] || key) + '</span><span class="m-kv-val m-num">' + esc(text) + '</span></div>';
                 }).join('') + '</div>';
                 return;
             }
@@ -407,7 +681,7 @@
             return;
         }
         try {
-            var res = await win.MApi.get('/api/watchlist/codes', { skipRedirect: true });
+            var res = await win.MApi.get('/api/watchlist', { skipRedirect: true });
             var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
             var hit = list.some(function (it) {
                 var c = (it && (it.code || it.stock_code)) || '';

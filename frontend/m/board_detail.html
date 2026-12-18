@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <script src="../js/viewport-router.js?v=20261217c"></script>
+    <script src="../js/viewport-router.js?v=20261218d"></script>
     <title>板块详情 - 冰枫堂手机版</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
-    <link rel="stylesheet" href="css/m-tokens.css?v=20261217c">
-    <link rel="stylesheet" href="css/m-shell.css?v=20261217c">
-    <link rel="stylesheet" href="css/m-pages.css?v=20261217c">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261218d">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261218d">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261218d">
 </head>
 <body>
     <main class="m-main">
@@ -20,9 +20,23 @@
             <div id="mBoardQuote"></div>
         </section>
         <section class="m-card">
+            <div class="m-card-header"><div class="m-card-title">短线角色</div></div>
+            <div id="mBoardRoles"></div>
+        </section>
+        <section class="m-card">
+            <div class="m-card-header"><div class="m-card-title">斜率走势</div></div>
+            <div id="mBoardSlopeChart"></div>
+        </section>
+        <section class="m-card">
             <div class="m-card-header"><div class="m-card-title">资金流向</div></div>
+            <div id="mBoardFlowChart"></div>
             <div id="mBoardFlow"></div>
         </section>
+        <section class="m-card">
+            <div class="m-card-header"><div class="m-card-title">入场闸门</div></div>
+            <div id="mBoardGate"></div>
+        </section>
+        <section id="mBoardPaBox"></section>
         <section class="m-card">
             <div class="m-card-header">
                 <div class="m-card-title">成分股列表</div>
@@ -32,13 +46,16 @@
         </section>
     </main>
 
-    <script src="../js/config.js?v=20261217c"></script>
-    <script src="../js/permission-registry.js?v=20261217c"></script>
-    <script src="../js/permission.js?v=20261217c"></script>
-    <script src="js/m-api.js?v=20261217c"></script>
-    <script src="components/m-ui.js?v=20261217c"></script>
-    <script src="components/m-drawer.js?v=20261217c"></script>
-    <script src="components/m-shell.js?v=20261217c"></script>
-    <script src="js/board_detail.js?v=20261217c"></script>
+    <script src="../js/config.js?v=20261218d"></script>
+    <script src="../js/permission-registry.js?v=20261218d"></script>
+    <script src="../js/permission.js?v=20261218d"></script>
+    <script src="../js/echarts.min.js?v=20261218d"></script>
+    <script src="js/m-api.js?v=20261218d"></script>
+    <script src="components/m-ui.js?v=20261218d"></script>
+    <script src="components/m-drawer.js?v=20261218d"></script>
+    <script src="components/m-chart.js?v=20261218d"></script>
+    <script src="components/m-shell.js?v=20261218d"></script>
+    <script src="components/m-pa-view.js?v=20261218d"></script>
+    <script src="js/board_detail.js?v=20261218d"></script>
 </body>
 </html>
