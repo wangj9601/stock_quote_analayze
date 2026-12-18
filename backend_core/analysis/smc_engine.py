@@ -43,6 +43,19 @@ DEFAULT_CONFIRM_RIGHT = 2
 ZONE_MERGE_OVERLAP_RATIO = 0.5
 # 区间 mid 距现价超过该百分比 → relevance=remote（历史残余，默认折叠）
 REMOTE_DISTANCE_PCT = 20.0
+# OB 超宽区提示阈值（区间高度 / 中轴 >= 8%）
+OB_WIDE_ZONE_PCT = 8.0
+# OB 防前视量能均线窗口与确认倍数
+OB_VOL_MA_WINDOW = 20
+OB_VOL_CONFIRM_RATIO = 1.2
+# A 股一字板最小涨跌幅门槛（兼容 ST 5%、主板 10%、创业/科创 20%、北交所 30%）
+LIMIT_LOCKED_MIN_PCT = 0.045
+# 个股无复权疑似除权向下断层门槛（仅 guard_ex_dividend_gap=True 时启用）
+EX_DIV_GAP_OPEN_MULT = 0.895
+EX_DIV_GAP_HIGH_MULT = 0.905
+# 波段折价/溢价区划分阈值（%）
+PD_DISCOUNT_MAX_PCT = 45.0
+PD_PREMIUM_MIN_PCT = 55.0
 
 STRUCTURE_BIAS_LABELS = {
     "bullish": "看涨",
@@ -312,6 +325,133 @@ def _classify_break(
     return "bos", direction, "structure_shift_unconfirmed"
 
 
+def _atr_at(
+    atr_series: Optional[Sequence[Optional[float]]],
+    idx: int,
+    fallback_atr: Optional[float],
+) -> Optional[float]:
+    if atr_series is not None and 0 <= idx < len(atr_series):
+        v = atr_series[idx]
+        if v is not None and float(v) > 0:
+            return float(v)
+    return fallback_atr
+
+
+def _is_limit_locked_bar(
+    bar: Dict[str, Any],
+    prev_close: Optional[float],
+) -> bool:
+    """识别 A 股一字涨跌停板：high == low 且相对前收涨跌幅 >= 4.5%。"""
+    h = _f(bar.get("high"))
+    lo = _f(bar.get("low"))
+    c = _f(bar.get("close"))
+    if h is None or lo is None or c is None:
+        return False
+    if abs(h - lo) > 1e-6:
+        return False
+    if prev_close is None or prev_close <= 0:
+        return False
+    return abs(c - prev_close) / prev_close >= LIMIT_LOCKED_MIN_PCT
+
+
+def _is_suspected_ex_dividend_gap(
+    bar: Dict[str, Any],
+    prev_close: Optional[float],
+    *,
+    price_adjust: Optional[str] = None,
+    is_index_or_board: bool = False,
+    enabled: bool = False,
+) -> bool:
+    """仅个股无复权（price_adjust='none' 且非指数/板块）且显式开启时，识别疑似除权断层。"""
+    if not enabled or is_index_or_board:
+        return False
+    if str(price_adjust or "").strip().lower() != "none":
+        return False
+    if prev_close is None or prev_close <= 0:
+        return False
+    o = _f(bar.get("open"))
+    h = _f(bar.get("high"))
+    if o is None or h is None:
+        return False
+    return o < prev_close * EX_DIV_GAP_OPEN_MULT and h < prev_close * EX_DIV_GAP_HIGH_MULT
+
+
+def _rolling_vol_ratios(
+    ohlc: Sequence[Dict[str, Any]],
+    window: int = OB_VOL_MA_WINDOW,
+) -> Dict[int, Optional[float]]:
+    """防前视逐日量比 vol[i] / mean(vol[max(0,i-window):i])；无量能返回 None。"""
+    out: Dict[int, Optional[float]] = {}
+    vols: List[Optional[float]] = [_f(b.get("volume")) for b in ohlc]
+    w = max(2, int(window))
+    for pos, b in enumerate(ohlc):
+        idx = int(b["index"])
+        v = vols[pos]
+        if v is None or v <= 0:
+            out[idx] = None
+            continue
+        hist = [x for x in vols[max(0, pos - w) : pos] if x is not None and x > 0]
+        if len(hist) < 3:
+            out[idx] = None
+            continue
+        avg_v = sum(hist) / len(hist)
+        out[idx] = round(v / avg_v, 3) if avg_v > 0 else None
+    return out
+
+
+def compute_premium_discount(
+    ohlc: Sequence[Dict[str, Any]],
+    labeled: Sequence[Dict[str, Any]],
+    last_close: Optional[float] = None,
+) -> Dict[str, Any]:
+    """计算当前收盘价在最近确认波段中的折价/溢价区（Premium / Discount）。"""
+    empty: Dict[str, Any] = {
+        "ok": False,
+        "zone": "unknown",
+        "zone_label": "未知",
+        "position_pct": None,
+        "range_low": None,
+        "range_high": None,
+        "equilibrium": None,
+        "anchor_basis": "none",
+    }
+    if not ohlc:
+        return empty
+    c = float(last_close) if last_close is not None else float(ohlc[-1]["close"])
+    last_h = _last_swing(labeled, "high")
+    last_l = _last_swing(labeled, "low")
+    anchor_basis = "zigzag_pair"
+    if last_h is not None and last_l is not None:
+        r_hi = float(last_h["price"])
+        r_lo = float(last_l["price"])
+    else:
+        anchor_basis = "window_extremes"
+        r_hi = max(float(b["high"]) for b in ohlc)
+        r_lo = min(float(b["low"]) for b in ohlc)
+    if r_hi <= r_lo:
+        return empty
+    eq = (r_hi + r_lo) / 2.0
+    pos_pct = (c - r_lo) / (r_hi - r_lo) * 100.0
+    if pos_pct <= PD_DISCOUNT_MAX_PCT:
+        zone, label = "discount", "折价区"
+    elif pos_pct >= PD_PREMIUM_MIN_PCT:
+        zone, label = "premium", "溢价区"
+    else:
+        zone, label = "equilibrium", "均衡区"
+    return {
+        "ok": True,
+        "zone": zone,
+        "zone_label": label,
+        "position_pct": round(pos_pct, 2),
+        "range_low": _round_px(r_lo),
+        "range_high": _round_px(r_hi),
+        "equilibrium": _round_px(eq),
+        "anchor_basis": anchor_basis,
+        "range_low_date": last_l.get("date") if last_l else None,
+        "range_high_date": last_h.get("date") if last_h else None,
+    }
+
+
 def detect_structure_events(
     ohlc: Sequence[Dict[str, Any]],
     labeled: Sequence[Dict[str, Any]],
@@ -320,6 +460,10 @@ def detect_structure_events(
     break_mult_up: float = BOS_BREAK_MULT_UP,
     break_mult_down: float = BOS_BREAK_MULT_DOWN,
     atr: Optional[float] = None,
+    atr_series: Optional[Sequence[Optional[float]]] = None,
+    price_adjust: Optional[str] = None,
+    is_index_or_board: bool = False,
+    guard_ex_dividend_gap: bool = False,
 ) -> List[Dict[str, Any]]:
     """沿 K 线扫描：用已确认摆动点判定 BOS/CHOCH。"""
     if len(ohlc) < 3 or len(labeled) < 2:
@@ -346,10 +490,21 @@ def detect_structure_events(
     bias = "neutral"
     last_high: Optional[Dict[str, Any]] = None
     last_low: Optional[Dict[str, Any]] = None
+    prev_close: Optional[float] = None
 
-    for bar in ohlc:
+    for pos, bar in enumerate(ohlc):
         i = int(bar["index"])
         close = float(bar["close"])
+        bar_atr = _atr_at(atr_series, pos, atr)
+        ex_div_gap = _is_suspected_ex_dividend_gap(
+            bar,
+            prev_close,
+            price_adjust=price_adjust,
+            is_index_or_board=is_index_or_board,
+            enabled=guard_ex_dividend_gap,
+        )
+        prev_close = close
+
         if is_monotonic:
             changed = False
             while ptr < len(indexed_labeled) and indexed_labeled[ptr][0] + cr < i:
@@ -378,7 +533,7 @@ def detect_structure_events(
             lvl = float(last_high["price"])
             key = (last_high.get("date"), round(lvl, PRICE_DECIMALS), "high")
             up_m, _down_m = adaptive_break_mults(
-                lvl, atr, break_mult_up=break_mult_up, break_mult_down=break_mult_down
+                lvl, bar_atr, break_mult_up=break_mult_up, break_mult_down=break_mult_down
             )
             thr = lvl * up_m
             if key not in broken_high_keys and close >= thr:
@@ -402,11 +557,11 @@ def detect_structure_events(
                     }
                 )
                 broken_high_keys.add(key)
-        if last_low is not None:
+        if last_low is not None and not ex_div_gap:
             lvl = float(last_low["price"])
             key = (last_low.get("date"), round(lvl, PRICE_DECIMALS), "low")
             _up_m, down_m = adaptive_break_mults(
-                lvl, atr, break_mult_up=break_mult_up, break_mult_down=break_mult_down
+                lvl, bar_atr, break_mult_up=break_mult_up, break_mult_down=break_mult_down
             )
             thr = lvl * down_m
             if key not in broken_low_keys and close <= thr:
@@ -499,10 +654,11 @@ def detect_order_blocks(
     *,
     max_blocks: int = MAX_ORDER_BLOCKS,
 ) -> List[Dict[str, Any]]:
-    """由结构事件回溯冲动腿内最后反向 K，生成 OB（原始列表；合并/降权在 analyze_smc）。"""
+    """由结构事件回溯冲动腿内最后反向 K，生成 OB（保持原定义，附加实体区、量比与一字板标记）。"""
     if not ohlc or not events:
         return []
     by_idx = {int(b["index"]): b for b in ohlc}
+    vol_ratios = _rolling_vol_ratios(ohlc)
     last_close = float(ohlc[-1]["close"])
     blocks: List[Dict[str, Any]] = []
 
@@ -539,18 +695,36 @@ def detect_order_blocks(
 
         lo = float(chosen["low"])
         hi = float(chosen["high"])
+        op = float(chosen.get("open") if chosen.get("open") is not None else chosen["close"])
+        cl = float(chosen["close"])
+        b_lo, b_hi = (op, cl) if op <= cl else (cl, op)
         # 从破位 K 线（若 OB 就是该根，则从其后一根）起逐根检查是否曾被收盘击穿
         chosen_idx = int(chosen.get("index") or 0)
+        prev_bar = by_idx.get(chosen_idx - 1)
+        prev_c = float(prev_bar["close"]) if prev_bar else None
+        limit_locked = _is_limit_locked_bar(chosen, prev_c)
+        v_ratio = vol_ratios.get(chosen_idx)
+        vol_confirmed = bool(v_ratio is not None and v_ratio >= OB_VOL_CONFIRM_RATIO)
+
         check_from = end_i if end_i > chosen_idx else chosen_idx + 1
         status = _ob_mitigation_status(ohlc, check_from, lo, hi, direction)
 
         mid = (lo + hi) / 2.0
+        height_pct = round((hi - lo) / mid * 100.0, 3) if mid > 0 else None
+        wide_zone = bool(height_pct is not None and height_pct >= OB_WIDE_ZONE_PCT)
         blocks.append(
             {
                 "direction": direction,
                 "low": _round_px(lo),
                 "high": _round_px(hi),
                 "mid": _round_px(mid),
+                "body_low": _round_px(b_lo),
+                "body_high": _round_px(b_hi),
+                "height_pct": height_pct,
+                "wide_zone": wide_zone,
+                "volume_ratio": v_ratio,
+                "volume_confirmed": vol_confirmed,
+                "limit_locked": limit_locked,
                 "status": status,
                 "source_event": ev.get("event_key") or ev.get("type"),
                 "event_type": ev.get("type"),
@@ -587,24 +761,47 @@ def detect_fvgs(
     ohlc: Sequence[Dict[str, Any]],
     *,
     atr: Optional[float] = None,
+    atr_series: Optional[Sequence[Optional[float]]] = None,
     max_fvgs: int = MAX_FVGS,
     atr_mult: float = FVG_ATR_MULT,
     min_pct: float = FVG_MIN_PCT,
+    price_adjust: Optional[str] = None,
+    is_index_or_board: bool = False,
+    guard_ex_dividend_gap: bool = False,
 ) -> List[Dict[str, Any]]:
-    """三连 K 线公允价值缺口（原始列表；合并/降权在 analyze_smc）。"""
+    """三连 K 线公允价值缺口（支持可选逐日滚动 ATR、一字板标注与个股除权断层开关）。"""
     n = len(ohlc)
     if n < 3:
         return []
     last_close = float(ohlc[-1]["close"])
-    min_gap = max(
-        (float(atr) * atr_mult) if atr and atr > 0 else 0.0,
-        last_close * float(min_pct),
-    )
     found: List[Dict[str, Any]] = []
 
     for i in range(2, n):
         a = ohlc[i - 2]
+        b = ohlc[i - 1]
         c = ohlc[i]
+        bar_atr = _atr_at(atr_series, i, atr)
+        ref_close = float(c["close"]) if atr_series is not None else last_close
+        min_gap = max(
+            (float(bar_atr) * atr_mult) if bar_atr and bar_atr > 0 else 0.0,
+            ref_close * float(min_pct),
+        )
+        limit_locked = _is_limit_locked_bar(b, float(a["close"])) or _is_limit_locked_bar(
+            c, float(b["close"])
+        )
+        ex_div_gap = _is_suspected_ex_dividend_gap(
+            b,
+            float(a["close"]),
+            price_adjust=price_adjust,
+            is_index_or_board=is_index_or_board,
+            enabled=guard_ex_dividend_gap,
+        ) or _is_suspected_ex_dividend_gap(
+            c,
+            float(b["close"]),
+            price_adjust=price_adjust,
+            is_index_or_board=is_index_or_board,
+            enabled=guard_ex_dividend_gap,
+        )
         # 看涨：i-2 高 < i 低
         if float(a["high"]) < float(c["low"]):
             gap_lo = float(a["high"])
@@ -621,6 +818,7 @@ def detect_fvgs(
                     "high": _round_px(gap_hi),
                     "mid": _round_px(mid),
                     "height": _round_px(height),
+                    "limit_locked": limit_locked,
                     "status": status,
                     "start_date": a.get("date"),
                     "end_date": c.get("date"),
@@ -631,7 +829,7 @@ def detect_fvgs(
                 }
             )
         # 看跌：i-2 低 > i 高
-        if float(a["low"]) > float(c["high"]):
+        if float(a["low"]) > float(c["high"]) and not ex_div_gap:
             gap_hi = float(a["low"])
             gap_lo = float(c["high"])
             height = gap_hi - gap_lo
@@ -646,6 +844,7 @@ def detect_fvgs(
                     "high": _round_px(gap_hi),
                     "mid": _round_px(mid),
                     "height": _round_px(height),
+                    "limit_locked": limit_locked,
                     "status": status,
                     "start_date": a.get("date"),
                     "end_date": c.get("date"),
@@ -824,18 +1023,31 @@ def _finalize_merged_ob(
         return dict(members[0])
     lo = min(float(m["low"]) for m in members)
     hi = max(float(m["high"]) for m in members)
+    mid = (lo + hi) / 2.0
     newest = max(members, key=_recency_key)
     merged = dict(newest)
     merged["low"] = _round_px(lo)
     merged["high"] = _round_px(hi)
-    merged["mid"] = _round_px((lo + hi) / 2.0)
+    merged["mid"] = _round_px(mid)
+    body_los = [_f(m.get("body_low")) for m in members if _f(m.get("body_low")) is not None]
+    body_his = [_f(m.get("body_high")) for m in members if _f(m.get("body_high")) is not None]
+    if body_los and body_his:
+        merged["body_low"] = _round_px(min(body_los))
+        merged["body_high"] = _round_px(max(body_his))
+    height_pct = round((hi - lo) / mid * 100.0, 3) if mid > 0 else None
+    merged["height_pct"] = height_pct
+    merged["wide_zone"] = bool(height_pct is not None and height_pct >= OB_WIDE_ZONE_PCT)
+    merged["limit_locked"] = all(bool(m.get("limit_locked")) for m in members)
+    merged["volume_confirmed"] = any(bool(m.get("volume_confirmed")) for m in members)
+    v_ratios = [_f(m.get("volume_ratio")) for m in members if _f(m.get("volume_ratio")) is not None]
+    merged["volume_ratio"] = round(max(v_ratios), 3) if v_ratios else None
     merged["status"] = "active" if any(m.get("status") == "active" for m in members) else "mitigated"
     src = _pick_source_event(members)
     if src:
         merged["source_event"] = src
     if last_close:
         merged["distance_pct"] = round(
-            abs(float(last_close) - (lo + hi) / 2.0) / float(last_close) * 100.0, 3
+            abs(float(last_close) - mid) / float(last_close) * 100.0, 3
         )
     merged["merged_count"] = len(members)
     merged["merged_from"] = sorted(
@@ -984,12 +1196,17 @@ def analyze_smc(
     *,
     confirm_right: int = DEFAULT_CONFIRM_RIGHT,
     atr: Optional[float] = None,
+    atr_series: Optional[Sequence[Optional[float]]] = None,
+    price_adjust: Optional[str] = None,
+    is_index_or_board: bool = False,
+    guard_ex_dividend_gap: bool = False,
+    max_events: Optional[int] = 12,
     max_order_blocks: int = MAX_ORDER_BLOCKS,
     max_fvgs: int = MAX_FVGS,
     zone_merge_ratio: float = ZONE_MERGE_OVERLAP_RATIO,
     remote_pct: float = REMOTE_DISTANCE_PCT,
 ) -> Dict[str, Any]:
-    """SMC 结构，外加扫单事件链的四个回答。"""
+    """SMC 结构，外加扫单事件链的四个回答与波段折价/溢价区。"""
     from backend_core.analysis.smc_price_action import build_price_action_chain
 
     ohlc = parse_ohlc_bars(bars)
@@ -999,6 +1216,7 @@ def analyze_smc(
         "last_event": None,
         "order_blocks": [],
         "fvgs": [],
+        "premium_discount": compute_premium_discount([], labeled_zigzag or []),
         "summary": "样本不足，暂无 SMC 结构事件。",
         "price_action": build_price_action_chain(
             [],
@@ -1015,14 +1233,21 @@ def analyze_smc(
         return empty
 
     if atr is None:
-        atr = wilder_atr(_parsed_hlc_for_atr(ohlc))
+        atr = atr_series[-1] if atr_series else wilder_atr(_parsed_hlc_for_atr(ohlc))
 
     trend, trend_meta = _trend_from_labels(labeled_zigzag)
     bias = trend_to_structure_bias(trend)
     break_bias = _break_context_bias(trend, trend_meta)
     bias_meta = structure_bias_meta(bias)
     events = detect_structure_events(
-        ohlc, labeled_zigzag, confirm_right=confirm_right, atr=atr
+        ohlc,
+        labeled_zigzag,
+        confirm_right=confirm_right,
+        atr=atr,
+        atr_series=atr_series,
+        price_adjust=price_adjust,
+        is_index_or_board=is_index_or_board,
+        guard_ex_dividend_gap=guard_ex_dividend_gap,
     )
     last_event = events[-1] if events else None
     # 若历史扫描无事件，用最新收盘对全链做一次即时判定（与旧 last_bos_like 对齐）
@@ -1033,13 +1258,22 @@ def analyze_smc(
             last_event = snap
 
     last_close = float(ohlc[-1]["close"])
+    premium_discount = compute_premium_discount(ohlc, labeled_zigzag, last_close=last_close)
     # 事件链要用全部 OB/FVG；展示列表仍只合并近端，避免把更早的缺口挤进面板。
     raw_obs_all = detect_order_blocks(
         ohlc,
         events,
         max_blocks=max(len(events), int(max_order_blocks) * 3, 1),
     )
-    raw_fvgs_all = detect_fvgs(ohlc, atr=atr, max_fvgs=max(len(ohlc), 1))
+    raw_fvgs_all = detect_fvgs(
+        ohlc,
+        atr=atr,
+        atr_series=atr_series,
+        max_fvgs=max(len(ohlc), 1),
+        price_adjust=price_adjust,
+        is_index_or_board=is_index_or_board,
+        guard_ex_dividend_gap=guard_ex_dividend_gap,
+    )
     price_action = build_price_action_chain(
         ohlc,
         labeled_zigzag,
@@ -1063,14 +1297,16 @@ def analyze_smc(
     order_blocks = _sort_zones_near_first(order_blocks)[: max(1, int(max_order_blocks))]
     fvgs = _sort_zones_near_first(fvgs)[: max(1, int(max_fvgs))]
     summary = build_smc_summary(last_event, order_blocks, fvgs)
+    out_events = events[-int(max_events) :] if (max_events is not None and int(max_events) > 0) else list(events)
 
     return {
         "ok": True,
         **bias_meta,
-        "events": events[-12:],
+        "events": out_events,
         "last_event": last_event,
         "order_blocks": order_blocks,
         "fvgs": fvgs,
+        "premium_discount": premium_discount,
         "summary": summary,
         "price_action": price_action,
         "params": {
@@ -1086,6 +1322,8 @@ def analyze_smc(
             "max_fvgs": int(max_fvgs),
             "zone_merge_ratio": float(zone_merge_ratio),
             "remote_distance_pct": float(remote_pct),
+            "rolling_atr": bool(atr_series is not None),
+            "guard_ex_dividend_gap": bool(guard_ex_dividend_gap),
             "displacement_bars": price_action["params"]["displacement_bars"],
             "structure_link_bars": price_action["params"]["structure_link_bars"],
         },

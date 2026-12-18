@@ -35,6 +35,12 @@ def _as_date(v: Any) -> Optional[date]:
 def row_to_dict(row: Any) -> Dict[str, Any]:
     sig_type = str(row.signal_type or "")
     detail = row.detail if isinstance(row.detail, dict) else {}
+    sb = detail.get("score_breakdown") if isinstance(detail.get("score_breakdown"), dict) else {}
+    factors = sb.get("factors") if isinstance(sb.get("factors"), dict) else {}
+    pd_meta = detail.get("premium_discount") if isinstance(detail.get("premium_discount"), dict) else {}
+    weekly_bear = detail.get("weekly_bear")
+    if weekly_bear is None:
+        weekly_bear = factors.get("weekly_bear")
     return {
         "id": int(row.id) if row.id is not None else None,
         "code": str(row.code or ""),
@@ -61,6 +67,11 @@ def row_to_dict(row: Any) -> Dict[str, Any]:
         "tp2": row.tp2,
         "rr_tp2": row.rr_tp2,
         "risk_pct": row.risk_pct,
+        "weekly_bear": bool(weekly_bear),
+        "pd_zone": pd_meta.get("zone") or factors.get("pd_zone"),
+        "pd_position_pct": pd_meta.get("position_pct")
+        if pd_meta.get("position_pct") is not None
+        else factors.get("pd_position_pct"),
         "detail": detail,
         "updated_at": row.updated_at.isoformat(timespec="seconds") if row.updated_at else None,
     }

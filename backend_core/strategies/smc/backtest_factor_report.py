@@ -110,4 +110,24 @@ def build_factor_report(
             trades,
             lambda t: str((t.get("detail") or {}).get("rr_grade") or "unknown"),
         ),
+        "by_displacement_kind": _group_by(
+            trades,
+            lambda t: str((t.get("detail") or {}).get("displacement_kind") or "none"),
+        ),
+        "by_pd_zone": _group_by(
+            trades,
+            lambda t: str((t.get("detail") or {}).get("pd_zone") or "unknown"),
+        ),
+        "by_weekly_bear": _group_by(
+            trades,
+            lambda t: "weekly_bear" if (t.get("detail") or {}).get("weekly_bear") else "weekly_non_bear",
+        ),
+        "by_ob_volume": _group_by(
+            trades,
+            lambda t: "vol_confirmed" if (t.get("detail") or {}).get("ob_volume_confirmed") else "vol_normal",
+        ),
+        "by_market_regime": _group_by(
+            trades,
+            lambda t: str((t.get("detail") or {}).get("market_regime") or "unknown"),
+        ),
     }
