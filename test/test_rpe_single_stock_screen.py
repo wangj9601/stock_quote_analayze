@@ -66,7 +66,7 @@ class _FakeLoader:
             return list(self._concept.get(c) or [])
         return list(self._industry.get(c) or [])
 
-    def resolve_primary_board(self, code: str, board_kind: str = "industry", *, allow_fallback: bool = True):
+    def resolve_primary_board(self, code: str, board_kind: str = "industry", *, allow_fallback: bool = True, **kwargs):
         """与生产规则一致：优先行业；多板块取成分最多，并列取 board_code 升序。"""
         kind = "concept" if board_kind == "concept" else "industry"
         found = self.find_boards_for_code(code, board_kind=kind)

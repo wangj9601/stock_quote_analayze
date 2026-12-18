@@ -4725,11 +4725,11 @@ async def get_rpe_strategy(
     ),
     code: Optional[List[str]] = Query(
         None,
-        description="限定重算的 A 股代码列表；全市场+adjust=qfq 时必传当前列表代码",
+        description="限定重算的 A 股代码列表；全市场跨口径对照时必传当前列表代码",
     ),
-    adjust: str = Query(
-        "none",
-        description="价格口径：none=不复权（可写 trace）；qfq=整策略前复权现算（不写 trace）",
+    adjust: Optional[str] = Query(
+        None,
+        description="价格口径：未传则跟随当前配置 price_adjust；none / qfq",
     ),
     factor_source: str = Query(
         "auto",
@@ -4748,7 +4748,7 @@ async def get_rpe_strategy(
     scope=industry_board|concept_board|index_board：返回所选板块成分股策略结果，默认包含未出现信号的股票；
     勾选「仅入场信号」或指定 signal_type 时仍按条件过滤。
     scope=watchlist：按自选股代码列表解析所属板块后计算信号。
-    adjust=qfq：对板块成分与标的统一前复权后重算 Z/KDE/结构/入场等，结果不落库污染 rpe_signal_trace。
+    adjust 未传时跟随配置 price_adjust；跨口径对照现算不回写 rpe_signal_trace。
     """
     try:
         from backend_core.strategies.rpe.frontend_interface import RPEFrontendInterface
@@ -4763,9 +4763,24 @@ async def get_rpe_strategy(
     if scope_raw == "all":
         scope_raw = "cn"
 
-    adjust_n = str(adjust or "none").strip().lower() or "none"
-    if adjust_n not in ("none", "qfq"):
-        raise HTTPException(status_code=400, detail="adjust 仅支持 none 或 qfq")
+    try:
+        from backend_core.strategies.rpe.config import RPEConfigManager
+
+        _rpe_cfg = RPEConfigManager().get_config(config_id)
+    except Exception:
+        _rpe_cfg = {}
+    cfg_adjust = str((_rpe_cfg or {}).get("price_adjust") or "none").strip().lower() or "none"
+    if cfg_adjust not in ("none", "qfq"):
+        cfg_adjust = "none"
+    if adjust in (None, ""):
+        adjust_n = cfg_adjust
+    else:
+        adjust_n = str(adjust).strip().lower()
+        if adjust_n not in ("none", "qfq"):
+            raise HTTPException(status_code=400, detail="adjust 仅支持 none 或 qfq")
+    cfg_scan_kind = str(((_rpe_cfg or {}).get("scan") or {}).get("board_kind") or "concept").strip().lower()
+    if cfg_scan_kind not in ("industry", "concept", "index"):
+        cfg_scan_kind = "concept"
 
     codes = None
     board_codes = None
@@ -4882,25 +4897,25 @@ async def get_rpe_strategy(
             raise HTTPException(status_code=400, detail="未找到有效的指数板块代码")
         include_no_signal = True
     elif scope_raw == "cn":
-        # 全市场现算与日终预计算一致：按同花顺概念板块扫描（读预计算仍走 rpe_signal_trace）
-        board_kind = "concept"
+        # 全市场扫描口径跟随配置 scan.board_kind（旧 default=concept，rpe_v2=industry）
+        board_kind = cfg_scan_kind
     else:
         raise HTTPException(
             status_code=400,
             detail="scope 仅支持 cn|watchlist|industry_board|concept_board|index_board|single",
         )
 
-    # 全市场 + 前复权：必须带当前列表 code，避免扫全市场板块超时/误写对照结果
-    if scope_raw == "cn" and adjust_n == "qfq":
+    # 全市场且口径与配置一致：允许读预计算，不要求 codes。
+    # 仅跨口径全市场对照时，保留分批 codes 现算。
+    if scope_raw == "cn" and adjust_n != cfg_adjust:
         if not qfq_codes:
             raise HTTPException(
                 status_code=400,
-                detail="全市场前复权重算请先刷新筛选，再对当前列表执行（需传 code）",
+                detail="全市场跨口径对照请先刷新筛选，再对当前列表执行（需传 code）",
             )
         codes = qfq_codes
         include_no_signal = True
-    elif qfq_codes and scope_raw == "cn" and adjust_n == "none":
-        # 允许用 code 限定不复权子集现算（仍可写 trace）
+    elif qfq_codes and scope_raw == "cn" and adjust_n == cfg_adjust:
         codes = qfq_codes
         include_no_signal = True
 
@@ -4936,7 +4951,7 @@ async def get_rpe_strategy(
     _signal_type = None if scope_raw == "single" else signal_type
     _trace_only = (
         trace_only
-        and adjust_n == "none"
+        and adjust_n == cfg_adjust
         and scope_raw == "cn"
         and not board_codes
         and not codes
@@ -5050,9 +5065,11 @@ async def get_rpe_strategy(
             "price_adjust": result.get("price_adjust") or adjust_n,
             "message": result.get("message"),
             "need_precompute": result.get("need_precompute"),
-            "board_kind": board_kind
-            if scope_raw in ("industry_board", "concept_board", "index_board", "cn")
-            else None,
+            "board_kind": result.get("board_kind") or (
+                board_kind
+                if scope_raw in ("industry_board", "concept_board", "index_board", "cn")
+                else None
+            ),
             "board_codes": board_codes,
             **extra_meta,
         }

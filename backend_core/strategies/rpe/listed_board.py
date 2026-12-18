@@ -51,6 +51,19 @@ def board_segment_label(segment: str) -> str:
     return _BOARD_LABELS.get(str(segment or "").upper(), str(segment or "默认"))
 
 
+def resolve_limit_pct(code: object, name: Optional[str] = None) -> float:
+    """A 股涨跌停幅度：主板 10%，创业/科创 20%，北证 30%，ST 5%。"""
+    nm = str(name or "").upper()
+    if "ST" in nm:
+        return 0.05
+    segment = resolve_listed_board_segment(code)
+    if segment in ("CYB", "KCB"):
+        return 0.20
+    if segment == "BJ":
+        return 0.30
+    return 0.10
+
+
 def resolve_min_avg_amount(
     code: object,
     liq_cfg: Optional[Dict[str, Any]] = None,

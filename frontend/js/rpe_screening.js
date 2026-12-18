@@ -402,7 +402,9 @@
     alert('交易分析组件未加载，请刷新页面后重试');
   }
 
-  function buildRpeQuery({ adjust = 'none', extraCodes = null } = {}) {
+  let rpeCfgAdjust = null;
+
+  function buildRpeQuery({ adjust = null, extraCodes = null } = {}) {
     const scope = document.getElementById('rpeScope').value || 'cn';
     const date = document.getElementById('rpeDate').value || '';
     const entryOnly = document.getElementById('rpeEntryOnly').checked;
@@ -426,19 +428,21 @@
       throw new Error('单股范围需要填写股票代码');
     }
 
-    const adjustN = adjust === 'qfq' ? 'qfq' : 'none';
+    const adjustN = adjust == null ? null : (adjust === 'qfq' ? 'qfq' : 'none');
     const q = new URLSearchParams({
       scope,
       entry_only: String(entryOnly),
       max_results: '2000',
-      adjust: adjustN,
     });
+    if (adjustN) q.set('adjust', adjustN);
     if (date) q.set('date', date);
     if (signalType) q.set('signal_type', signalType);
     if (stockCode) q.set('stock_code', stockCode);
     if (adjustN === 'qfq') {
       q.set('factor_source', 'auto');
-    } else if (traceOnly && scope === 'cn') {
+    }
+    const followCfg = !adjustN || (rpeCfgAdjust && adjustN === rpeCfgAdjust);
+    if (traceOnly && scope === 'cn' && followCfg) {
       q.set('trace_only', 'true');
     }
     industryCodes.forEach((c) => q.append('industry_board_code', c));
@@ -477,9 +481,13 @@
       `来源 ${data.source || 'live'}`,
       `config ${data.config_id || ''}`,
     ];
-    if (data.price_adjust === 'qfq' || data.source === 'live_qfq') {
-      metaParts.push('价格口径 前复权(不落库)');
+    if (data.price_adjust === 'qfq') {
+      metaParts.push(data.source === 'trace' ? '价格口径 前复权' : '价格口径 前复权(对照/现算)');
+    } else if (data.price_adjust === 'none') {
+      metaParts.push('价格口径 不复权');
     }
+    if (data.board_kind) metaParts.push(`板块 ${data.board_kind}`);
+    if (data.benchmark_mode) metaParts.push(`基准 ${data.benchmark_mode}`);
     if (data.stock_code) metaParts.push(`个股 ${data.stock_code}`);
     const metaEl = document.getElementById('rpeSearchMeta');
     if (metaEl) metaEl.textContent = metaParts.join(' · ');
@@ -551,9 +559,14 @@
     if (loading) loading.style.display = 'flex';
     try {
       await loadObserveMap();
-      const { q } = buildRpeQuery({ adjust: 'none' });
+      const { q } = buildRpeQuery();
       // 全市场 + 优先读预计算：空结果也不回退全市场现算（与 URT 一致，避免买点为 0 时卡数分钟）
       const data = await api(`/api/screening/rpe-strategy?${q}`);
+      if (data && data.price_adjust) rpeCfgAdjust = data.price_adjust;
+      const btn = document.getElementById('rpeQfqLevelsBtn');
+      if (btn) {
+        btn.textContent = rpeCfgAdjust === 'qfq' ? '对照不复权' : '对照前复权';
+      }
       renderSignalRows(data);
     } catch (e) {
       showErr(e.message || String(e));
@@ -579,8 +592,9 @@
 
     const scope = document.getElementById('rpeScope')?.value || 'cn';
     const listCodes = collectResultCodes();
+    const contrastAdjust = rpeCfgAdjust === 'qfq' ? 'none' : 'qfq';
     if (scope === 'cn' && !listCodes.length) {
-      showErr('请先「刷新筛选」得到股票列表，再按前复权重算整策略');
+      showErr('请先「刷新筛选」得到股票列表，再做口径对照');
       if (typeof CommonUtils !== 'undefined' && CommonUtils.showToast) {
         CommonUtils.showToast('请先刷新筛选得到列表', 'warning');
       }
@@ -590,7 +604,7 @@
     const prevBtnText = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '前复权重算中…';
+      btn.textContent = '口径对照中…';
     }
     if (loading) {
       loading.style.display = 'flex';
@@ -615,7 +629,7 @@
           if (btn) {
             btn.textContent = `前复权 ${Math.min(i + chunk.length, listCodes.length)}/${listCodes.length}`;
           }
-          const { q } = buildRpeQuery({ adjust: 'qfq', extraCodes: chunk });
+          const { q } = buildRpeQuery({ adjust: contrastAdjust, extraCodes: chunk });
           const data = await api(`/api/screening/rpe-strategy?${q}`);
           lastMeta = data;
           merged = merged.concat(data.data || []);
@@ -636,18 +650,18 @@
           ...lastMeta,
           data: rows,
           total: rows.length,
-          source: 'live_qfq',
-          price_adjust: 'qfq',
+          source: contrastAdjust === 'qfq' ? 'live_qfq' : 'live',
+          price_adjust: contrastAdjust,
         });
       } else {
-        const { q } = buildRpeQuery({ adjust: 'qfq' });
+        const { q } = buildRpeQuery({ adjust: contrastAdjust });
         const data = await api(`/api/screening/rpe-strategy?${q}`);
         renderSignalRows(data);
         merged = data.data || [];
       }
 
       const n = (document.getElementById('rpeResultsBody')?.querySelectorAll('tr[data-code]:not(.rpe-score-detail-row)') || []).length;
-      const toastMsg = `前复权整策略重算完成：${n} 只（未写入预计算）`;
+      const toastMsg = `口径对照完成：${n} 只（未写入预计算）`;
       if (typeof CommonUtils !== 'undefined' && CommonUtils.showToast) {
         CommonUtils.showToast(toastMsg, 'success');
       }
@@ -659,7 +673,7 @@
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = prevBtnText || '按前复权计算';
+        btn.textContent = prevBtnText || (rpeCfgAdjust === 'qfq' ? '对照不复权' : '对照前复权');
       }
       if (loading) {
         loading.style.display = 'none';

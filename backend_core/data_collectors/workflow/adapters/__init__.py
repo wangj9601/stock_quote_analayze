@@ -575,6 +575,12 @@ def _sbbr_cn() -> Any:
     return scheduled_sbbr_signals_cn()
 
 
+def _adj_factor_cn_daily() -> Any:
+    from backend_core.strategies.rpe.adj_factor_gate import scheduled_adj_factor_cn_daily
+
+    return scheduled_adj_factor_cn_daily()
+
+
 def _rpe_cn() -> Any:
     from backend_core.strategies.rpe.scheduled_precompute import scheduled_rpe_signals_cn
 
@@ -1049,6 +1055,7 @@ exec_weekly_mf_cn = _wrap_plain(_weekly_mf_cn, "A股周频MF")
 exec_urt_cn = _wrap_signal(_urt_cn, "URT信号预计算(A股)")
 exec_urt_hk = _wrap_signal(_urt_hk, "URT信号预计算(港股)")
 exec_sbbr_cn = _wrap_signal(_sbbr_cn, "SBBR信号预计算")
+exec_adj_factor_cn_daily = _wrap_signal(_adj_factor_cn_daily, "A股复权因子日更")
 exec_rpe_cn = _wrap_signal(_rpe_cn, "RPE信号预计算")
 # exec_csb_cn 在上方定义为 ctx 感知执行器（支持 trade_date / start_date / end_date）
 exec_cupb_cn = _wrap_signal(_cupb_cn, "CUPB信号预计算")

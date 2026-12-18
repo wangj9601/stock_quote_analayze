@@ -51,14 +51,82 @@ def get_default_rpe_config() -> Dict[str, Any]:
             "max_results": 200,
             "min_sector_members": 5,
             "max_boards": None,
+            "board_kind": "concept",
+            "max_members_by_kind": {"industry": None, "concept": None, "index": None},
+            "primary_board_pick": "most",
+            "dedupe_rule": "abs_z",
         },
         "backtest": {
             "horizon_days": 40,
             "target_relative_pct": 0.08,
             "commission_bps": 5.0,
             "slippage_bps": 5.0,
+            "stamp_duty_bps": 5.0,
+            "max_positions": 10,
+            "max_exit_delay_days": 5,
+            "date_step": 1,
+        },
+        # 旧行为安全值：深合并不得把存量 default 静默升级为优化口径
+        "price_adjust": "none",
+        "benchmark_mode": "vwap_legacy",
+        "sector_slope_short_window": 20,
+        "enable_short_slope_veto": False,
+        "min_sector_slope_60": 0.0,
+        "min_sector_slope_r2": 0.0,
+        "veto_on_missing_slope": False,
+        "catch_up_quality": {
+            "enabled": False,
+            "corr_window": 60,
+            "corr_min_obs": 40,
+            "min_sector_corr": 0.35,
+            "self_return_window": 20,
+            "min_self_return_20d": -0.12,
+            "min_self_return_5d": -0.08,
+            "min_daily_return": -0.05,
+            "exclude_st": True,
+        },
+        "min_upside_pct": 0.0,
+        "min_downside_pct": 0.0,
+        "max_downside_pct": 0.0,
+        "kde_price_field": "close",
+        "kde_weight_field": "volume",
+        "exit_rules": {
+            "z_reversion_target": 0.0,
+            "require_positive_pnl_for_z_exit": True,
+            "max_hold_days": 15,
+            "time_stop_min_return": 0.03,
+            "time_stop_max_z": -1.0,
+            "auto_close_on_hint": False,
         },
     }
+
+
+def get_optimized_rpe_config() -> Dict[str, Any]:
+    """优化配置 rpe_v2 模板。不得写入 get_default_rpe_config()。"""
+    base = get_default_rpe_config()
+    overlay = {
+        "price_adjust": "qfq",
+        "benchmark_mode": "index_or_ew",
+        "enable_short_slope_veto": True,
+        "min_sector_slope_60": 0.0005,
+        "min_sector_slope_r2": 0.15,
+        "veto_on_missing_slope": True,
+        "catch_up_quality": {
+            **(base.get("catch_up_quality") or {}),
+            "enabled": True,
+        },
+        "min_upside_pct": 0.06,
+        "min_downside_pct": 0.015,
+        "max_downside_pct": 0.10,
+        "scan": {
+            **(base.get("scan") or {}),
+            "board_kind": "industry",
+            "max_members_by_kind": {"industry": None, "concept": 500, "index": None},
+            "primary_board_pick": "fewest",
+            "dedupe_rule": "rank",
+        },
+    }
+    return RPEConfigManager()._deep_merge(base, overlay)
 
 
 class RPEConfigManager:
@@ -109,6 +177,30 @@ class RPEConfigManager:
         db.refresh(row)
         return int(row.id)
 
+    def _ensure_optimized_row_exists(self, db) -> Optional[int]:
+        """新建 rpe_v2，不覆盖、不切换旧 default。"""
+        from backend_api.models import RPEStrategyConfig
+
+        row = (
+            db.query(RPEStrategyConfig)
+            .filter(RPEStrategyConfig.name == "rpe_v2")
+            .first()
+        )
+        if row:
+            return int(row.id)
+        row = RPEStrategyConfig(
+            name="rpe_v2",
+            description="RPE 优化配置（qfq / 指数基准 / 质量过滤）；不自动切为系统默认",
+            config_params=get_optimized_rpe_config(),
+            is_default=False,
+            is_active=True,
+            precompute_enabled=False,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return int(row.id)
+
     def get_config(self, config_id: Optional[int] = None) -> Dict:
         if config_id is not None and config_id in _CACHE:
             return copy.deepcopy(_CACHE[config_id])
@@ -146,6 +238,7 @@ class RPEConfigManager:
             from backend_api.models import RPEStrategyConfig
 
             self._ensure_default_row_exists(db)
+            self._ensure_optimized_row_exists(db)
             q = db.query(RPEStrategyConfig)
             if active_only:
                 q = q.filter(RPEStrategyConfig.is_active.is_(True))

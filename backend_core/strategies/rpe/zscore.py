@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 
 def relative_ratio_series(
@@ -56,6 +56,8 @@ def latest_zscore(
     last_ratio = None
     last_price = None
     last_i = None
+    first_date = None
+    first_ratio = None
     n = 0
     for b in benchmark:
         d = b["date"]
@@ -74,6 +76,9 @@ def latest_zscore(
             continue
         n += 1
         ratio = p / i_t
+        if first_date is None:
+            first_date = d
+            first_ratio = ratio
         buf.append(ratio)
         if len(buf) > w:
             buf.popleft()
@@ -93,4 +98,28 @@ def latest_zscore(
         "ratio": float(last_ratio),
         "price": float(last_price),
         "i_t": float(last_i),
+        "raw_ratio": float(last_ratio),
+        "ratio_base_date": first_date,
+        "ratio_base": None if first_ratio is None else float(first_ratio),
+    }
+
+
+def apply_normalized_ratio(
+    series: List[Dict[str, float]],
+) -> Optional[Dict[str, Any]]:
+    """窗口内首个双边有效日为 t0，将 ratio 改为 R_norm；Z 仍应对 raw P/I 计算。"""
+    if not series:
+        return None
+    base = series[0]
+    base_ratio = float(base.get("ratio") or 0)
+    if base_ratio <= 0:
+        return None
+    t0 = str(base.get("date") or "")
+    last = series[-1]
+    raw = float(last.get("ratio") or 0)
+    return {
+        "ratio_base_date": t0,
+        "raw_ratio": raw,
+        "ratio": raw / base_ratio,
+        "base_ratio": base_ratio,
     }

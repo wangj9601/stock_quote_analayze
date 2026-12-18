@@ -80,8 +80,8 @@ class BacktestCreateReq(BaseModel):
     horizon_days: int = 40
     strategy_config_id: Optional[int] = None
     board_code: Optional[str] = None
-    max_boards: int = 10
-    date_step: int = 5
+    max_boards: Optional[int] = None
+    date_step: int = 1
 
 
 @router.get("/strategy-configs")

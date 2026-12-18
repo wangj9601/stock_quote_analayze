@@ -44,7 +44,7 @@ class _FakeLoader:
     def load_board_members(self, board_code, board_kind="industry"):
         return list(self._members.get((board_code, board_kind)) or [])
 
-    def resolve_primary_board(self, code, board_kind="industry", *, allow_fallback=True):
+    def resolve_primary_board(self, code, board_kind="industry", *, allow_fallback=True, **kwargs):
         return {"board_code": "BK1", "board_name": "测试板", "board_kind": "industry", "member_count": 7}
 
     def find_boards_for_code(self, code, board_kind="industry"):

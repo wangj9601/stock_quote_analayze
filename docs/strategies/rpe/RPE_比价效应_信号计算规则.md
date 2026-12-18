@@ -31,9 +31,9 @@ flowchart TD
 | 步骤 | 做什么 | 代码入口 |
 |------|--------|----------|
 | 1 | 确定板块（单股/自选用**主板块**） | `resolve_primary_board` / `screen_board` |
-| 2 | 算板块量权基准 \(I_t\) | `compute_vwap_benchmark` |
-| 3 | 算比价 \(R=P/I\) 与滚动 \(Z\) | `latest_zscore` |
-| 4 | 算 \(I_t\) 斜率，趋势否决 | `sector_slope` / `trend_veto` |
+| 2 | 算板块基准 \(I_t\)（旧配置量权；优化配置指数/收益链） | `compute_vwap_benchmark` / `index_closes_to_benchmark` |
+| 3 | 算比价与滚动 \(Z\) | `latest_zscore` |
+| 4 | 读入库板块斜率，趋势否决 | `sector_slope_store` / `trend_veto_ex` |
 | 5 | KDE 取支撑/阻力 | `extract_kde_levels` |
 | 6 | 结构 RR + 流动性 | `structure_filter` / `liquidity_ok` |
 | 7 | 组装信号与入场 | `detect_signal` |
@@ -48,8 +48,8 @@ flowchart TD
 |-------------|------|----------------|
 | **板块簇** | 同一行业或概念成分股集合；单股追溯固定一个主板块 | 「板块」行：名称 + `board_code` |
 | **收盘价 \(P\)** | 评估日个股收盘价 | 「收盘价」 |
-| **板块基准 \(I_t\)** | 该日板块成分股**成交量加权收盘价**（自建，非外部指数） | 「板块基准 \(I_t\)」 |
-| **比价 \(R\)** | \(R = P / I\)，个股相对板块的价格比 | 「比价 \(R=P/I\)」 |
+| **板块基准 \(I_t\)** | 旧配置：成分量权收盘价；优化配置：官方指数优先，否则前复权收益链 | 「板块基准 \(I_t\)」 |
+| **比价 \(R\)** | 旧配置 \(R=P/I\)；优化配置存相对净值比 \(R^{norm}\) | 「比价」 |
 | **Z-Score \(Z\)** | 对 \(R\) 序列做滚动标准化后的偏离 | 「Z-Score」+ 窗口（默认 40） |
 | **补涨 catch_up** | \(Z\) 过低：相对板块落后 | 信号类型 |
 | **领涨 lead** | \(Z\) 过高：相对板块强势 | 默认仅观察 |
@@ -68,7 +68,9 @@ flowchart TD
 
 ## 3. 分子、分母与对应取值
 
-### 3.1 板块基准 \(I_t\)（量权均价）
+### 3.1 板块基准 \(I_t\)
+
+旧配置 `benchmark_mode=vwap_legacy` 仍用量权均价：
 
 \[
 I_t = \frac{\sum_i P_{i,t}\, V_{i,t}}{\sum_i V_{i,t}}
@@ -83,7 +85,15 @@ I_t = \frac{\sum_i P_{i,t}\, V_{i,t}}{\sum_i V_{i,t}}
 
 实现：`sector_benchmark.compute_vwap_benchmark`；输出 `[{date, i_t, volume_sum}, ...]`。
 
-> **与板块斜率拆开**：比价 / Z-Score 继续用本量权价位 \(I_t\)。趋势否决用的「板块斜率」读 `industry_board_daily_metrics` / `concept_board_daily_metrics`（官方指数优先，否则前复权等权收益链），**不再**用 VWAP 顺手回归。
+> **与板块斜率拆开**：趋势否决读入库板斜率（官方指数优先，否则前复权等权收益链），并可叠加 \(R^2\) 与 20 日短窗。优化配置 `index_or_ew` 的比价基准与斜率同源；`vwap_legacy` 仍用量权价位做比价。
+
+优化配置归一化（同一评估日 lookback 窗口）：
+
+\[
+R_t^{\mathrm{norm}}=\frac{P_t/P_{t_0}}{I_t/I_{t_0}}
+\]
+
+\(t_0\) 为窗口内首个 \(P>0\) 且 \(I_t>0\) 的交易日。`ratio` 存 \(R^{norm}\)，`detail.raw_ratio` 存 \(P/I\)，`detail.ratio_base_date` 为 \(t_0\)。Z 对 \(P/I\) 或 \(R^{norm}\) 等价。
 
 ### 3.2 比价 \(R_t\)（个股相对基准）
 
@@ -232,9 +242,9 @@ D = P - S,\quad U = R_{res} - P,\quad
 
 ## 8. 主板块与去重
 
-- **日终预计算**：以同花顺**概念板块**为处理单位。逐个概念用其成分股做量权基准 \(I_t\)，只落库该概念上的 `catch_up` / `lead`。同一股票属于多个概念时各写一行（唯一键含 `sector_id`），落库时不跨概念去重，也不按 `scan.max_results` 截成 200 条。全量重跑会先清掉该日该配置的旧 trace。`max_boards` 有值时只重写被扫到的概念。  
-- **选股页读预计算 / live `screen()`**：展示与返回结果时按 `code` 去重，同日同股只保留 `|Z|` 最大的一条（并列保留排序更靠前的），再截断 `max_results`。管理端信号列表仍可查看各概念明细行。  
-- **单股 / 自选 / 强制重算**：每只股票固定**一个主板块**——优先同花顺行业成分（`board_code_source=tonghuashun`）；同 kind 取成分最多，并列 `board_code` 升序；无同花顺行业则回退同花顺概念。追溯全历史同一板块。  
+- **日终预计算**：扫描口径读 `scan.board_kind`（旧 default=`concept`，`rpe_v2`=`industry`）。逐板计算并只落库 `catch_up` / `lead`。同一股票多板块各写一行（唯一键含 `sector_id`），落库时不跨板去重。`price_adjust` 写入列。qfq 配置须先完成 `adj_factor_cn_daily`。  
+- **选股页读预计算 / live `screen()`**：按 `code` 去重。旧规则保留 `|Z|` 最大；`rpe_v2` 行业扫描按成分最少 → `rpe_rank_score` → `|Z|` → `board_code`。  
+- **单股 / 自选 / 强制重算**：固定一个主板块。旧配置同 kind 取成分最多；`rpe_v2` 取成分最少（更细分），并列 `board_code` 升序。
 - **列表「板块」列**：与建簇/选板一致；无同花顺行业映射时回退 `stock_basic_info.industry` 并标注「（基础信息）」，再无则 `--`。  
 
 排序（降序）：`entry_signal` → `catch_up` → `|z_score|`。
@@ -272,9 +282,9 @@ D = P - S,\quad U = R_{res} - P,\quad
 | 行情 | `historical_quotes` |
 | 成分 | `industry_board_constituents` / 概念成分 |
 | 信号表 | `rpe_signal_trace`（按 `config_id`） |
-| 日终 | `rpe_signals_cn`，约 19:40，`ENABLE_RPE_PRECOMPUTE`；按同花顺概念板块逐板预计算 |
-| 强制重算 | 追溯页 → 按主板块逐日回写；每日 Z/KDE 仍截断为 `lookback_days` |
-| `signal_hit_rate` | N 日内是否触及目标相对涨幅且未先破位 |
-| `trade_simulation` | T+1 开盘入；离场：破位 / 触及阻力 / horizon |
+| 日终 | `adj_factor_cn_daily` 约 19:10；`rpe_signals_cn` 约 19:40；扫描口径跟随配置 |
+| 强制重算 | 追溯页 → 按主板块逐日回写；斜率与 `screen_board` 同源 |
+| `signal_hit_rate` | 按信号日取未来窗口；仅当先达标且未先破位才算命中 |
+| `trade_simulation` | T+1 开盘入；费用/涨跌停/T+1；组合净值；提示离场与仅硬止损对照 |
 
 实现：`backtest_runner.py`。

@@ -1,4 +1,7 @@
-"""迁移：创建 RPE（比价效应）相关表。"""
+"""迁移：创建 RPE（比价效应）相关表。
+
+price_adjust 列对应 Alembic revision: 0020_rpe_trace_adj
+"""
 
 import json
 import os
@@ -52,6 +55,7 @@ DDL = [
         liquidity_ok BOOLEAN,
         close_price DOUBLE PRECISION,
         detail JSONB,
+        price_adjust VARCHAR(8) NOT NULL DEFAULT 'none',
         created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
         CONSTRAINT uq_rpe_signal_trace_code_date_mkt_cfg_sector

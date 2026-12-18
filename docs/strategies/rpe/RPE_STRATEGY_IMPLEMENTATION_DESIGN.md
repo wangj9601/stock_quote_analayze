@@ -33,7 +33,7 @@
 
 ### 1.1 名称与目标
 
-**RPE（比价效应 / Relative Price Effect）**：在同一行业（或概念）板块内，用成分股成交量加权合成「簇基准」\(I_t\)，衡量个股相对基准的偏离（滚动 Z-Score），再叠加 KDE 筹码结构与流动性过滤，捕捉**向板块补涨靠拢**的机会。
+**RPE（比价效应 / Relative Price Effect）**：在同一行业（或概念）板块内合成簇基准 \(I_t\)（旧配置量权均价，优化配置指数/收益链），衡量个股相对基准的偏离（滚动 Z-Score），再叠加 KDE 筹码结构与流动性过滤，捕捉**向板块补涨靠拢**的机会。配置隔离：`default` 保持旧口径，`rpe_v2` 承载优化参数，不自动切默认。
 
 主交易目标是 **补涨（catch_up）**，不是追已大幅领涨的股票。领涨（lead）默认仅观察。
 
@@ -102,12 +102,12 @@ flowchart TD
 
 | scope | 行为 |
 |-------|------|
-| `cn` | 全市场现算默认扫**概念**板块（与日终预计算一致）；`trace_only` 只读预计算，空结果不回退全市场现算 |
+| `cn` | 全市场扫描口径读配置 `scan.board_kind`（旧 default=概念，`rpe_v2`=行业）；`trace_only` 在请求口径等于配置口径时只读预计算 |
 | `industry_board` / `concept_board` | 指定板块成分；默认可含无信号票 |
 | `watchlist` | 自选股 → 解析所属板块后评估 |
 | `single` | 单股固定主板块建簇；始终返回策略明细（含区间内） |
 
-个股主板块规则：优先**同花顺行业**（`board_code_source=tonghuashun`）；同 kind 多板块取成分最多（并列 `board_code` 升序）；无同花顺行业时回退同花顺概念。追溯重算全程只用该主板块。显式多选板块撞车时仍可按 **|Z| 最大** 去重。列表「板块」展示与选板一致；无同花顺行业映射时回退基础信息行业并标注，再无则 `--`。
+个股主板块规则：优先**同花顺行业**。旧配置同 kind 取成分最多；`rpe_v2` 取成分最少（更细分），并列 `board_code` 升序。无同花顺行业时回退同花顺概念。追溯重算全程只用该主板块。`rpe_signal_trace` 唯一键已含 `sector_id`，并新增 `price_adjust` 列。列表「板块」展示与选板一致；无同花顺行业映射时回退基础信息行业并标注，再无则 `--`。
 
 ---
 
@@ -369,7 +369,7 @@ PostgreSQL 表（迁移：`migrations/add_rpe_tables.py` 等）：
 - 调度：`backend_core/data_collectors/main.py` 任务 `rpe_signals_cn`  
 - 默认工作日约 **19:40**（避开 GMS/SBBR 高峰）  
 - 开关：环境变量 `ENABLE_RPE_PRECOMPUTE`  
-- 流程：`run_rpe_precompute` → 逐个同花顺概念板块 `engine.screen_board(board_kind=concept)` → `upsert_signal_traces`（同一股票可多概念各一行）→ 写 `rpe_precompute_runs`
+- 流程：`run_rpe_precompute` → 按配置 `scan.board_kind` 逐板 `engine.screen_board` → `upsert_signal_traces`（同一股票可多板块各一行）→ 写 `rpe_precompute_runs`。qfq 配置启动前校验 `adj_factor_cn_daily`。
 
 选股勾选「优先读预计算」时走 `trace_only`，全市场浏览更快。
 
@@ -381,8 +381,8 @@ PostgreSQL 表（迁移：`migrations/add_rpe_tables.py` 等）：
 
 | `backtest_type` | 行为 |
 |-----------------|------|
-| `signal_hit_rate` | 入场样本后 N 日内是否触及目标价且未先破位 |
-| `trade_simulation` | T+1 开盘入场；离场优先结构破位，其次触及阻力，否则持有到期 |
+| `signal_hit_rate` | 按信号日取未来窗口；先达标且未先破位才算命中 |
+| `trade_simulation` | T+1 开盘入场；费用、涨跌停、组合净值；提示离场，并给出仅硬止损对照 |
 
 采样可按 `date_step`、`max_boards`、`board_code` 控制计算量。
 

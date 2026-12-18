@@ -5,7 +5,7 @@
                     <button type="button" class="gms-sub-tab" data-rpe-sub="observe">交易观察</button>
                     <button type="button" class="gms-sub-tab" data-rpe-sub="formal">正式交易</button>
                 </div>
-                <p class="gms-integrated-hint">比价效应：板块量权基准 → 滚动 Z-Score → KDE 支撑/阻力过滤；主抓补涨（catch_up），离场仅看结构破位。</p>
+                <p class="gms-integrated-hint">比价效应：板块基准 → 滚动 Z-Score → KDE 支撑/阻力过滤；主抓补涨（catch_up）。硬离场看结构破位，另给比价回归/阻力/时间提示。</p>
             </div>
 
             <div id="rpe-sub-signals" class="rpe-sub-panel" style="display:block;">
@@ -13,7 +13,7 @@
                     <div class="param-group">
                         <label for="rpeScope">范围</label>
                         <select id="rpeScope" class="param-input">
-                            <option value="cn">全市场（读预计算·概念）</option>
+                            <option value="cn">全市场（读预计算）</option>
                             <option value="watchlist">自选股</option>
                             <option value="industry_board">行业板块</option>
                             <option value="concept_board">概念板块</option>
@@ -46,7 +46,7 @@
                     </div>
                     <div class="param-actions">
                         <button type="button" id="rpeRefreshBtn" class="refresh-btn" data-strategy="rpe" data-perm="channel.screening.tab.rpe.btn.refresh">刷新筛选</button>
-                        <button type="button" id="rpeQfqLevelsBtn" class="gms-btn-outline" title="整策略前复权现算：优先读 stock_adj_factor，无因子再拉外网并入库；重算 Z/信号/支撑/阻力/结构（不写预计算 trace）">按前复权计算</button>
+                        <button type="button" id="rpeQfqLevelsBtn" class="gms-btn-outline" title="口径对照：与当前配置 price_adjust 相反的口径现算，不回写预计算">口径对照</button>
                         <a class="gms-btn-outline" href="stock_rpe_trace.html" target="_blank" rel="noopener">信号追溯</a>
                     </div>
                     <div id="rpeSingleSkipFilterHint" class="params-section-hint" style="display:none;">

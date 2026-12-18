@@ -298,6 +298,19 @@ def list_trade_observe(
                 above_support = float(px) >= float(support)
         except Exception:
             above_support = None
+        live_eval = None
+        try:
+            live_eval = RPEStrategyEngine().evaluate_position(
+                r.code,
+                structure_support=support,
+                entry_price=snap.get("close"),
+                entry_date=r.signal_date.isoformat() if r.signal_date else None,
+                sector_id=snap.get("sector_id"),
+                structure_resistance=snap.get("nearest_resistance"),
+                allow_live_z=False,
+            )
+        except Exception:
+            live_eval = None
         items.append(
             {
                 "id": r.id,
@@ -319,6 +332,7 @@ def list_trade_observe(
                 "ratio": snap.get("ratio"),
                 "sector_slope": snap.get("sector_slope"),
                 "above_support": above_support,
+                "live_eval": live_eval,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
             }
         )
@@ -427,8 +441,17 @@ def list_formal_trades(
         }
         if r.status == "open":
             try:
+                snap = r.signal_snapshot_json or r.last_eval_json or {}
                 item["live_eval"] = engine.evaluate_position(
-                    r.code, structure_support=r.structure_support
+                    r.code,
+                    structure_support=r.structure_support,
+                    entry_price=r.entry_price,
+                    entry_date=r.entry_at.isoformat()[:10] if r.entry_at else (
+                        r.signal_date.isoformat() if r.signal_date else None
+                    ),
+                    sector_id=(snap.get("sector_id") if isinstance(snap, dict) else None),
+                    structure_resistance=r.structure_resistance,
+                    allow_live_z=False,
                 )
             except Exception:
                 item["live_eval"] = None

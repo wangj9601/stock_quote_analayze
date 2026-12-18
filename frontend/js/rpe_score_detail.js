@@ -88,7 +88,9 @@ const RpeScoreDetail = {
     )}</p>`;
     html += `<p class="urt-buy-logic-detail">${this._esc(
       judgment.formula_detail ||
-        '比价 R=P/I（分子=个股收盘，分母=板块量权基准）；补涨主路径看 Z 偏低；领涨默认仅观察；离场仅认结构破位。'
+        ((detail.benchmark_mode && detail.benchmark_mode !== 'vwap_legacy')
+          ? '比价为相对净值比；分母=板块基准指数/收益链；补涨主路径看 Z 偏低；领涨默认仅观察；硬离场认结构破位，另给提示。'
+          : '比价 R=P/I（分子=个股收盘，分母=板块量权基准）；补涨主路径看 Z 偏低；领涨默认仅观察；离场仅认结构破位。')
     )}</p>`;
 
     if (steps.length) {
@@ -144,8 +146,14 @@ const RpeScoreDetail = {
     const params = [
       ['板块', `${src.sector_name || '--'}（${src.sector_id || '--'}）`, '主板块簇（基准所属板块）'],
       ['收盘价 P', pClose, '分子（比价 R=P/I）：评估日个股收盘'],
-      ['板块基准 I_t', iT, '分母（比价）：板块成分量权收盘价 ∑(P·V)/∑V'],
-      ['比价 R=P/I', this._fmt(src.ratio, 4), `分子 P=${pClose}，分母 I=${iT}；个股相对板块`],
+      ['板块基准 I_t', iT, (detail.benchmark_mode && detail.benchmark_mode !== 'vwap_legacy')
+        ? `分母：板块基准指数/收益链（source=${detail.benchmark_source || '--'}），不是量权均价`
+        : '分母（比价）：板块成分量权收盘价 ∑(P·V)/∑V'],
+      [(detail.benchmark_mode && detail.benchmark_mode !== 'vwap_legacy') ? '相对净值比 R_norm' : '比价 R=P/I',
+        this._fmt(src.ratio, 4),
+        (detail.benchmark_mode && detail.benchmark_mode !== 'vwap_legacy')
+          ? `t0=${detail.ratio_base_date || '--'}；raw=${this._fmt(detail.raw_ratio, 4)}；1.0000 表示与 t0 同步`
+          : `分子 P=${pClose}，分母 I=${iT}；个股相对板块`],
       [
         'Z-Score',
         this._fmt(src.z_score, 3),

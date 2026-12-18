@@ -2613,6 +2613,7 @@ class RPESignalTrace(Base):
     liquidity_ok = Column(Boolean, nullable=True)
     close_price = Column(Float, nullable=True)
     detail = Column(JSON, nullable=True)
+    price_adjust = Column(String(8), nullable=False, default="none", server_default="none")
     created_at = Column(DateTime, default=datetime.now, nullable=False)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
 

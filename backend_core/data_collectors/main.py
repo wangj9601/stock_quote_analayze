@@ -1008,10 +1008,21 @@ def _register_rpe_signal_precompute_jobs():
         logging.info("RPE 信号预计算已禁用（ENABLE_RPE_PRECOMPUTE=false）")
         return
     try:
+        from backend_core.strategies.rpe.adj_factor_gate import scheduled_adj_factor_cn_daily
         from backend_core.strategies.rpe.scheduled_precompute import scheduled_rpe_signals_cn
     except Exception as e:
         logging.error("导入 RPE 预计算任务失败，跳过注册: %s", e)
         return
+
+    scheduler.add_job(
+        scheduled_adj_factor_cn_daily,
+        "cron",
+        day_of_week=_cron("SCHED_ADJ_FACTOR_CN_DAILY_DOW", "mon-fri"),
+        hour=_cron_int("SCHED_ADJ_FACTOR_CN_DAILY_HOUR", 19),
+        minute=_cron_int("SCHED_ADJ_FACTOR_CN_DAILY_MINUTE", 10),
+        id="adj_factor_cn_daily",
+    )
+    logging.info("已注册 A 股复权因子日更任务 adj_factor_cn_daily 19:10")
 
     scheduler.add_job(
         scheduled_rpe_signals_cn,

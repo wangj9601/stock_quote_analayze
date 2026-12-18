@@ -35,6 +35,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_hk_semiannual,
     exec_hk_weekly,
     exec_market_news,
+    exec_adj_factor_cn_daily,
     exec_rpe_cn,
     exec_csb_cn,
     exec_csb_backtest_cn,
@@ -416,11 +417,18 @@ NODE_DEFS: List[CollectionNodeDef] = [
     _n("urt_signals_hk", "URT信号预计算(港股)", "strategy", exec_urt_hk),
     _n("sbbr_signals_cn", "SBBR信号预计算(A股)", "strategy", exec_sbbr_cn),
     _n(
+        "adj_factor_cn_daily",
+        "A股复权因子日更",
+        "collect",
+        exec_adj_factor_cn_daily,
+        description="增量补齐 stock_adj_factor；作为 rpe_signals_cn（qfq 配置）的前置门禁",
+    ),
+    _n(
         "rpe_signals_cn",
         "RPE信号预计算(A股)",
         "strategy",
         exec_rpe_cn,
-        description="按同花顺概念板块逐板量权比价，写入 rpe_signal_trace；同一股票可对应多个概念",
+        description="按配置 scan.board_kind 逐板比价，写入 rpe_signal_trace；qfq 配置须先完成 adj_factor_cn_daily",
     ),
     _n(
         "csb_signals_cn",

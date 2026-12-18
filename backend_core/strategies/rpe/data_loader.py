@@ -81,9 +81,14 @@ class RPEDataLoader:
         self.board_code_source = _resolve_source(board_code_source)
         # 同一次选股/重算内缓存 ensure_adj_factors 结果，避免成分股重复读库/拉因子
         self._qfq_factor_cache: Dict[str, Dict[str, Any]] = {}
+        # 因缺因子被 _apply_qfq_bars 剔除的代码（不得混入不复权价）
+        self._qfq_dropped_codes: set[str] = set()
         # 同一次预计算/选股内跨概念板复用日线。有上限，避免全市场日线常驻。
         self._bars_cache: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
         self._bars_cache_max = _RPE_BARS_CACHE_MAX
+
+    def qfq_dropped_codes(self) -> set[str]:
+        return set(self._qfq_dropped_codes)
 
     def _source_params(self) -> Dict[str, str]:
         return {
@@ -350,8 +355,17 @@ class RPEDataLoader:
                     m["name"] = filled[m["code"]]
         return members
 
-    def load_concept_members_grouped(self) -> Dict[str, List[Dict[str, str]]]:
-        """一次取出同花顺概念成分，按 board_code 分组。失败返回空字典。"""
+    def load_board_members_grouped(
+        self, board_kind: str = "concept"
+    ) -> Dict[str, List[Dict[str, str]]]:
+        """一次取出指定口径成分，按 board_code 分组。失败返回空字典。"""
+        kind = str(board_kind or "concept").strip().lower()
+        tables = {
+            "concept": ("concept_board_constituents", "concept_board_basic_info"),
+            "industry": ("industry_board_constituents", "industry_board_basic_info"),
+            "index": ("index_board_constituents", "index_board_basic_info"),
+        }
+        cons, basic = tables.get(kind, tables["concept"])
         db = self._session()
         own = self._db is None
         grouped: Dict[str, List[Dict[str, str]]] = {}
@@ -359,8 +373,8 @@ class RPEDataLoader:
             sql = text(
                 f"""
                 SELECT c.board_code, c.stock_code, c.stock_name
-                FROM concept_board_constituents c
-                INNER JOIN concept_board_basic_info b ON b.board_code = c.board_code
+                FROM {cons} c
+                INNER JOIN {basic} b ON b.board_code = c.board_code
                 WHERE b.board_code IS NOT NULL AND TRIM(b.board_code) <> ''
                   AND {self._source_sql("b")}
                 """
@@ -383,11 +397,15 @@ class RPEDataLoader:
                             m["name"] = filled[m["code"]]
             return grouped
         except Exception as e:
-            logger.warning("load_concept_members_grouped failed: %s", e)
+            logger.warning("load_board_members_grouped %s failed: %s", kind, e)
             return {}
         finally:
             if own:
                 db.close()
+
+    def load_concept_members_grouped(self) -> Dict[str, List[Dict[str, str]]]:
+        """一次取出同花顺概念成分，按 board_code 分组。失败返回空字典。"""
+        return self.load_board_members_grouped("concept")
 
     def _code_variants(self, code: str) -> List[str]:
         code_n = _norm_code(code)
@@ -433,6 +451,9 @@ class RPEDataLoader:
         board_kind: str = "industry",
         *,
         allow_fallback: bool = True,
+        pick: str = "most",
+        min_members: int = 5,
+        max_members_by_kind: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, str]]:
         """
         固定个股主板块（用于选股/追溯，避免同股多板块按日跳变）。
@@ -440,18 +461,39 @@ class RPEDataLoader:
         规则：
         1. 优先指定 kind（默认 industry）；行业/概念/指数均仅取 ``board_code_source``（默认同花顺）
         2. 无同花顺行业归属且 allow_fallback 时回退同花顺概念（指数不回退）
-        3. 同 kind 多板块时取成分股数量最多者
+        3. pick=most：同 kind 取成分最多；pick=fewest：取成分最少（更细分）
         4. 成分数并列时按 board_code 升序，保证稳定可复现
         """
         kind = str(board_kind or "industry").strip().lower()
         if kind not in ("industry", "concept", "index"):
             kind = "industry"
-        picked = self._pick_primary_board_among(code, kind)
+        caps = max_members_by_kind or {}
+        picked = self._pick_primary_board_among(
+            code,
+            kind,
+            pick=pick,
+            min_members=min_members,
+            max_members=caps.get(kind),
+        )
         if picked is None and allow_fallback and kind == "industry":
-            picked = self._pick_primary_board_among(code, "concept")
+            picked = self._pick_primary_board_among(
+                code,
+                "concept",
+                pick=pick,
+                min_members=min_members,
+                max_members=caps.get("concept"),
+            )
         return picked
 
-    def _pick_primary_board_among(self, code: str, board_kind: str) -> Optional[Dict[str, str]]:
+    def _pick_primary_board_among(
+        self,
+        code: str,
+        board_kind: str,
+        *,
+        pick: str = "most",
+        min_members: int = 5,
+        max_members: Optional[Any] = None,
+    ) -> Optional[Dict[str, str]]:
         db = self._session()
         own = self._db is None
         try:
@@ -467,6 +509,16 @@ class RPEDataLoader:
             else:
                 cons, basic = "industry_board_constituents", "industry_board_basic_info"
                 kind = "industry"
+            order_sql = "cnt.n ASC, c.board_code ASC" if str(pick).lower() == "fewest" else "cnt.n DESC, c.board_code ASC"
+            cap_sql = ""
+            qparams = dict(params)
+            qparams["min_n"] = int(min_members or 1)
+            if max_members is not None:
+                try:
+                    qparams["max_n"] = int(max_members)
+                    cap_sql = "AND cnt.n <= :max_n"
+                except (TypeError, ValueError):
+                    cap_sql = ""
             sql = text(
                 f"""
                 SELECT c.board_code,
@@ -483,11 +535,13 @@ class RPEDataLoader:
                 INNER JOIN {basic} b ON b.board_code = c.board_code
                 WHERE c.stock_code IN :codes
                   AND {src_filter}
-                ORDER BY cnt.n DESC, c.board_code ASC
+                  AND cnt.n >= :min_n
+                  {cap_sql}
+                ORDER BY {order_sql}
                 LIMIT 1
                 """
             ).bindparams(bindparam("codes", expanding=True))
-            row = db.execute(sql, params).fetchone()
+            row = db.execute(sql, qparams).fetchone()
             if not row:
                 return None
             return {
@@ -845,12 +899,20 @@ class RPEDataLoader:
                         ensured.get("source"),
                         ensured.get("adj_factor_asof"),
                     )
-            return apply_qfq_to_bars(bars, ensured["factors"])
+            qfq_bars = apply_qfq_to_bars(bars, ensured["factors"])
+            if qfq_bars:
+                self._qfq_dropped_codes.discard(_norm_code(code))
+                return qfq_bars
+            self._qfq_dropped_codes.add(_norm_code(code))
+            logger.warning("RPE qfq bars skip %s: 前复权结果为空", code)
+            return []
         except AdjQuotesError as e:
             logger.warning("RPE qfq bars skip %s: %s", code, e)
+            self._qfq_dropped_codes.add(_norm_code(code))
             return []
         except Exception as e:
             logger.warning("RPE qfq bars failed %s: %s", code, e)
+            self._qfq_dropped_codes.add(_norm_code(code))
             return []
 
     def load_sector_panel(
@@ -875,6 +937,35 @@ class RPEDataLoader:
             factor_source=factor_source,
             refresh_factor=refresh_factor,
         )
+
+    def filter_boards_by_member_cap(
+        self,
+        boards: List[Dict[str, str]],
+        board_kind: str,
+        scan: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, str]]:
+        """按 scan.max_members_by_kind 剔除超大板块；上限为空则不过滤。"""
+        scan = scan or {}
+        caps = scan.get("max_members_by_kind") or {}
+        kind = str(board_kind or "industry").strip().lower()
+        cap = caps.get(kind) if isinstance(caps, dict) else None
+        if cap is None:
+            return list(boards or [])
+        try:
+            cap_n = int(cap)
+        except (TypeError, ValueError):
+            return list(boards or [])
+        if cap_n <= 0:
+            return list(boards or [])
+        out = []
+        for b in boards or []:
+            bc = str(b.get("board_code") or "").strip()
+            if not bc:
+                continue
+            members = self.load_board_members(bc, board_kind=kind)
+            if len(members) <= cap_n:
+                out.append(b)
+        return out
 
     def build_date_members(
         self, panel: Dict[str, List[Dict[str, Any]]]

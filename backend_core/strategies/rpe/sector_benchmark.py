@@ -11,6 +11,13 @@ import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
 
+def resolve_benchmark_mode(raw: Optional[str]) -> str:
+    mode = str(raw or "vwap_legacy").strip().lower()
+    if mode in ("index_or_ew", "amount_weight_return", "vwap_legacy"):
+        return mode
+    return "vwap_legacy"
+
+
 def compute_vwap_benchmark(
     date_to_members: Dict[str, List[Tuple[float, float]]],
 ) -> List[Dict[str, float]]:
@@ -95,6 +102,75 @@ def compute_equal_weight_return_benchmark(
                 "date": d,
                 "i_t": float(level),
                 "member_count": float(len(rets)),
+                "r_t": float(r_t),
+            }
+        )
+    return out
+
+
+def compute_amount_weighted_return_benchmark(
+    panel: Dict[str, List[Dict]],
+    *,
+    min_members: int = 5,
+    start_level: float = 1000.0,
+) -> List[Dict[str, float]]:
+    """前一日成交额加权日收益链。close 须已前复权；权重用 t-1 成交额避免当日放量前视。"""
+    by_code: Dict[str, Dict[str, Dict[str, float]]] = {}
+    all_dates: set = set()
+    for code, bars in (panel or {}).items():
+        if not bars:
+            continue
+        m: Dict[str, Dict[str, float]] = {}
+        for b in bars:
+            d = str(b.get("date") or "")[:10]
+            try:
+                c = float(b.get("close") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not d or c <= 0:
+                continue
+            try:
+                amt = float(b.get("amount") or 0)
+            except (TypeError, ValueError):
+                amt = 0.0
+            m[d] = {"close": c, "amount": amt}
+            all_dates.add(d)
+        if m:
+            by_code[str(code)] = m
+    if not by_code or not all_dates:
+        return []
+
+    dates = sorted(all_dates)
+    out: List[Dict[str, float]] = []
+    level = float(start_level)
+    for i, d in enumerate(dates):
+        if i == 0:
+            continue
+        prev = dates[i - 1]
+        weights: List[Tuple[float, float]] = []
+        for series in by_code.values():
+            a = series.get(prev) or {}
+            b = series.get(d) or {}
+            p0 = float(a.get("close") or 0)
+            p1 = float(b.get("close") or 0)
+            w = float(a.get("amount") or 0)
+            if p0 <= 0 or p1 <= 0 or w <= 0:
+                continue
+            weights.append((w, p1 / p0 - 1.0))
+        if len(weights) < int(min_members):
+            continue
+        wsum = sum(w for w, _ in weights)
+        if wsum <= 0:
+            continue
+        r_t = sum(w * r for w, r in weights) / wsum
+        level = level * (1.0 + r_t)
+        if level <= 0:
+            return out
+        out.append(
+            {
+                "date": d,
+                "i_t": float(level),
+                "member_count": float(len(weights)),
                 "r_t": float(r_t),
             }
         )
