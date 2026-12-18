@@ -92,15 +92,26 @@
     if (traceWrap) traceWrap.style.display = scope === 'market' ? '' : 'none';
   }
 
-  async function loadObserveCodesOnce() {
-    if (observeCodesLoaded) return;
-    observeCodesLoaded = true;
+  function observeKey(code) {
+    const c = String(code || '').trim().toUpperCase();
+    return c ? `CN:${c}` : '';
+  }
+
+  function isObserved(code) {
+    const key = observeKey(code);
+    return key ? observeCodeSet.has(key) : false;
+  }
+
+  async function loadObserveCodes(force) {
+    if (observeCodesLoaded && !force) return;
     try {
-      const res = await api('/api/stock/urt-trade-observe/codes');
-      const items = (res && (res.codes || res.data || [])) || [];
-      observeCodeSet = new Set(items.map((x) => String(x || '').toUpperCase()));
+      const res = await api('/api/stock/trade-observe/codes?source=smc');
+      const items = Array.isArray(res) ? res : (res && (res.codes || res.data || [])) || [];
+      observeCodeSet = new Set(items.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean));
+      observeCodesLoaded = true;
     } catch (_) {
-      // 未登录或接口不可用时静默跳过
+      // 未登录或接口不可用时静默跳过，允许后续重试
+      observeCodesLoaded = false;
     }
   }
 
@@ -211,7 +222,7 @@
     showErr('');
     if (loadingEl) loadingEl.style.display = 'block';
     try {
-      await loadObserveCodesOnce();
+      await loadObserveCodes();
       const scope = (document.getElementById('smcScope') || {}).value || 'market';
       const tradeDate = (document.getElementById('smcDate') || {}).value || '';
       const signalType = (document.getElementById('smcSignalType') || {}).value || '';
@@ -248,7 +259,10 @@
       const res = await api(`/api/stock/smc-strategy/screen?${q.toString()}`);
       renderTable(res.items || []);
       if (metaEl) {
-        metaEl.textContent = `共 ${res.total || 0} 条 · 来源：${res.source === 'trace_cache' ? '预计算缓存' : '实时计算'}`;
+        const verTxt = res.config_name
+          ? `${res.config_name}${res.config_id != null ? ` (#${res.config_id})` : ''}`
+          : (res.config_id != null ? `ID=${res.config_id}` : '--');
+        metaEl.textContent = `共 ${res.total || 0} 条 · 版本：${verTxt} · 来源：${res.source === 'trace_cache' ? '预计算缓存' : '实时计算'}`;
       }
       if (hintEl) {
         hintEl.textContent = res.hint || (res.trade_date ? `基准日：${res.trade_date}` : '');
@@ -284,34 +298,102 @@
     return `stock_smc_trace.html${qs ? `?${qs}` : ''}`;
   }
 
+  function resolveSignalDate(row) {
+    const raw = row && (row.signal_date || row.trade_date || row.date);
+    if (!raw) return null;
+    const s = String(raw).trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  }
+
+  function buildObserveSnapshot(row) {
+    return {
+      source: 'smc',
+      signal_type: row.signal_type || null,
+      signal_type_label: row.signal_type_label || null,
+      trade_grade: row.trade_grade || null,
+      score: row.score != null ? Number(row.score) : null,
+      close: row.close != null ? Number(row.close) : null,
+      zone_kind: row.zone_kind || null,
+      zone_low: row.zone_low != null ? Number(row.zone_low) : null,
+      zone_high: row.zone_high != null ? Number(row.zone_high) : null,
+      retest_pattern: row.retest_pattern || null,
+      idm_detected: !!row.idm_detected,
+      stop_loss: row.stop_loss != null ? Number(row.stop_loss) : null,
+      risk_pct: row.risk_pct != null ? Number(row.risk_pct) : null,
+      tp1: row.tp1 != null ? Number(row.tp1) : null,
+      tp2: row.tp2 != null ? Number(row.tp2) : null,
+      rr_tp2: row.rr_tp2 != null ? Number(row.rr_tp2) : null,
+      signal_date: resolveSignalDate(row),
+    };
+  }
+
   async function addToObserve(idx, btn) {
     const row = lastSignalRows[idx];
-    if (!row) return;
-    try {
-      await api('/api/stock/urt-trade-observe', {
-        method: 'POST',
-        body: JSON.stringify({
-          code: row.code,
-          name: row.name,
-          market: 'CN',
-          source: 'smc_strategy',
-          source_label: '聪明钱结构',
-          signal_date: row.trade_date,
-          signal_type: row.signal_type,
-          score: row.score,
-          close_price: row.close,
-          stop_loss: row.stop_loss,
-        }),
-      });
-      observeCodeSet.add(`CN:${String(row.code || '').toUpperCase()}`);
+    if (!row || !row.code) {
+      toast('未找到该行信号数据，请刷新筛选后重试', 'warning');
+      return;
+    }
+    const user = (window.CommonUtils && CommonUtils.auth) ? CommonUtils.auth.getUserInfo() : null;
+    if (!user || !user.id) {
+      toast('请先登录后再加入交易观察', 'warning');
+      window.location.href = 'login.html';
+      return;
+    }
+    const code = String(row.code || '').trim();
+    const key = observeKey(code);
+    if (isObserved(code)) {
+      toast('已在交易观察列表中', 'info');
       if (btn) {
         btn.disabled = true;
         btn.textContent = '已观察';
         btn.classList.add('is-added');
       }
+      return;
+    }
+    try {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '加入中...';
+      }
+      await api('/api/stock/trade-observe/add', {
+        method: 'POST',
+        body: JSON.stringify({
+          code,
+          market: 'CN',
+          name: row.name || code,
+          source: 'smc',
+          signal_date: resolveSignalDate(row),
+          snapshot: buildObserveSnapshot(row),
+          extra: {
+            source: 'smc',
+            signal_type: row.signal_type || null,
+            trade_grade: row.trade_grade || null,
+          },
+        }),
+      });
+      if (key) observeCodeSet.add(key);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '已观察';
+        btn.classList.add('is-added');
+        btn.title = '已在交易观察列表（聪明钱结构）';
+      }
       toast(`已加入交易观察：${row.code} ${row.name || ''}`, 'success');
     } catch (e) {
       toast(e && e.message ? e.message : '加入观察失败', 'error');
+      await loadObserveCodes(true);
+      const still = isObserved(code);
+      if (btn) {
+        if (still) {
+          btn.disabled = true;
+          btn.textContent = '已观察';
+          btn.classList.add('is-added');
+        } else {
+          btn.disabled = false;
+          btn.textContent = '观察';
+          btn.classList.remove('is-added');
+        }
+      }
     }
   }
 

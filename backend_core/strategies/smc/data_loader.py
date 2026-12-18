@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend_core.analysis.smc_events.batch_engine import (
@@ -121,3 +122,52 @@ class SMCDataLoader:
         asof_date: date,
     ) -> Tuple[List[Dict[str, Any]], str]:
         return apply_local_qfq_point_in_time(bars, factors, asof_date)
+
+    def index_gate_pass_dates(
+        self,
+        db: Session,
+        *,
+        start_date: str,
+        end_date: str,
+        index_code: str = "000001",
+        ma_period: int = 20,
+    ) -> Optional[Set[str]]:
+        """返回宽基指数收盘价站上 MA(ma_period) 的交易日集合；若指数表不可用则返回 None（不拦截）。"""
+        s_str = str(start_date)[:10]
+        e_str = str(end_date)[:10]
+        ma_n = max(2, int(ma_period or 20))
+        buf_days = max(120, ma_n * 4)
+        min_load = (date.fromisoformat(s_str) - timedelta(days=buf_days)).isoformat()
+        code_clean = str(index_code or "000001").strip()
+        try:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT trade_date, close
+                    FROM index_historical_quotes
+                    WHERE code = :code
+                      AND trade_date >= :min_d
+                      AND trade_date <= :max_d
+                      AND close IS NOT NULL
+                    ORDER BY trade_date ASC
+                    """
+                ),
+                {"code": code_clean, "min_d": min_load, "max_d": e_str},
+            ).fetchall()
+        except Exception:
+            return None
+
+        if not rows:
+            return None
+
+        pass_dates: Set[str] = set()
+        closes: List[float] = []
+        for dt_val, cl_val in rows:
+            ds = dt_val.isoformat()[:10] if hasattr(dt_val, "isoformat") else str(dt_val)[:10]
+            c = float(cl_val)
+            closes.append(c)
+            if len(closes) >= ma_n:
+                ma = sum(closes[-ma_n:]) / ma_n
+                if c > ma and s_str <= ds <= e_str:
+                    pass_dates.add(ds)
+        return pass_dates

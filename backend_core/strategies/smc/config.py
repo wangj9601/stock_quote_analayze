@@ -54,6 +54,53 @@ SIGNAL_TYPE_LABELS_ZH: Dict[str, str] = {
     SMC_TRAIL: "均线跟踪止盈",
 }
 
+RETEST_PATTERN_LABELS_ZH: Dict[str, str] = {
+    "pin_bar_bull": "看涨长下影（Pin Bar）",
+    "pin_bar_bear": "看跌长上影（Pin Bar）",
+    "engulfing_bull": "看涨吞没",
+    "engulfing_bear": "看跌吞没",
+    "shrink_hold_bull": "缩量止跌阳线",
+    "shrink_hold_bear": "缩量滞涨阴线",
+    "none": "无",
+    "unknown": "未知",
+}
+
+EXIT_REASON_LABELS_ZH: Dict[str, str] = {
+    "structure_stop": "结构止损",
+    "breakeven_stop": "保本止损",
+    "horizon_exit": "到期平仓",
+    "tp2_liquidity": "TP2流动性止盈",
+    "ma_trail": "均线跟踪止盈",
+    "bearish_choch": "看跌CHOCH离场",
+    "target_hit": "触及目标止盈",
+    "stop_loss": "止损离场",
+    "no_future_bars": "无后续K线",
+    "none": "无",
+    "unknown": "未知",
+}
+
+
+def signal_type_label_zh(value: Any) -> str:
+    key = str(value or "").strip()
+    if not key:
+        return ""
+    return SIGNAL_TYPE_LABELS_ZH.get(key, key)
+
+
+def retest_pattern_label_zh(value: Any) -> str:
+    key = str(value or "").strip()
+    if not key:
+        return ""
+    return RETEST_PATTERN_LABELS_ZH.get(key, key)
+
+
+def exit_reason_label_zh(value: Any) -> str:
+    key = str(value or "").strip()
+    if not key:
+        return ""
+    return EXIT_REASON_LABELS_ZH.get(key, key)
+
+
 DEFAULT_SMC_CONFIG: Dict[str, Any] = {
     "lookback_bars": 180,
     "fractal": 2,
@@ -61,15 +108,25 @@ DEFAULT_SMC_CONFIG: Dict[str, Any] = {
     "max_zone_distance_pct": 10.0,
     "sweep_lookback_days": 14,
     "min_rr_tp2": 1.5,
+    "max_rr_tp2": None,
+    "min_risk_pct": 0.0,
     "max_risk_pct": 12.0,
     "idm_max_chase_pct": 8.0,
+    "enable_idm_reversal": True,
     "enable_bos_pullback": False,
     "require_retest_confirmation": True,
+    "allowed_retest_patterns": ["shrink_hold_bull", "engulfing_bull", "pin_bar_bull"],
+    "allowed_zone_kinds": ["ob_fvg_overlap", "ob", "fvg"],
     "weekly_bear_penalty": 8.0,
     "min_score": 70.0,
     "precompute_min_score": 50.0,
     "watch_setup_cap": 30,
     "exclude_st": True,
+    "index_gate": {
+        "enabled": False,
+        "index_code": "000001",
+        "ma_period": 20,
+    },
     "exit": {
         "trail_ma_period": 10,
         "move_sl_to_breakeven_on_tp1": True,
@@ -77,6 +134,58 @@ DEFAULT_SMC_CONFIG: Dict[str, Any] = {
         "max_hold_days": 20,
     },
 }
+
+
+def filter_signal_row_by_config(row: Dict[str, Any], cfg: Dict[str, Any]) -> bool:
+    """按参数版本的质量收紧规则过滤已缓存/已生成的买点记录（保证 trace 缓存与现算口径一致）。"""
+    if not isinstance(row, dict) or not isinstance(cfg, dict):
+        return True
+    sig_type = str(row.get("signal_type") or "")
+    if not bool(cfg.get("enable_idm_reversal", True)) and sig_type == SMC_IDM_REVERSAL:
+        return False
+    if not bool(cfg.get("enable_bos_pullback", False)) and sig_type == SMC_BOS_PULLBACK:
+        return False
+
+    rr_val = row.get("rr_tp2")
+    min_rr = cfg.get("min_rr_tp2")
+    max_rr = cfg.get("max_rr_tp2")
+    if rr_val is not None:
+        try:
+            rr_f = float(rr_val)
+            if min_rr is not None and rr_f < float(min_rr):
+                return False
+            if max_rr is not None and float(max_rr) > 0 and rr_f > float(max_rr):
+                return False
+        except (TypeError, ValueError):
+            pass
+
+    risk_val = row.get("risk_pct")
+    min_risk = cfg.get("min_risk_pct")
+    max_risk = cfg.get("max_risk_pct")
+    if risk_val is not None:
+        try:
+            rk_f = float(risk_val)
+            if min_risk is not None and float(min_risk) > 0 and rk_f < float(min_risk):
+                return False
+            if max_risk is not None and float(max_risk) > 0 and rk_f > float(max_risk):
+                return False
+        except (TypeError, ValueError):
+            pass
+
+    allowed_patterns = cfg.get("allowed_retest_patterns")
+    if isinstance(allowed_patterns, (list, tuple, set)) and len(allowed_patterns) > 0:
+        if sig_type in (SMC_RETEST_CONFIRM, SMC_BOS_PULLBACK):
+            pat = str(row.get("retest_pattern") or "").strip()
+            if pat and pat not in set(str(x) for x in allowed_patterns):
+                return False
+
+    allowed_zones = cfg.get("allowed_zone_kinds")
+    if isinstance(allowed_zones, (list, tuple, set)) and len(allowed_zones) > 0:
+        zk = str(row.get("zone_kind") or "").strip().lower()
+        if zk and zk not in set(str(x).lower() for x in allowed_zones):
+            return False
+
+    return True
 
 
 def deep_merge_config(base: Dict[str, Any], override: Optional[Dict[str, Any]]) -> Dict[str, Any]:

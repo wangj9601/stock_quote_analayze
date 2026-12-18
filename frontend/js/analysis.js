@@ -63,7 +63,7 @@ const AnalysisPage = {
         ],
         'trade-observe': [
             'js/margin_ui.js?v=20261031-margin-read',
-            'js/trade_observe.js?v=20261213-desk',
+            'js/trade_observe.js?v=20261217-smc',
             'js/trade_desk.js?v=20261213-desk',
         ],
         recommend: [

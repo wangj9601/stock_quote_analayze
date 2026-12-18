@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from .config import SMCConfigManager
+from .config import SMCConfigManager, filter_signal_row_by_config
 from .data_loader import SMCDataLoader, norm_stock_code
 from .scheduled_precompute import resolve_smc_storage_min_score
 from .signal_storage import (
@@ -87,9 +87,24 @@ class SMCFrontendInterface:
                     it
                     for it in items
                     if (it.get("rr_tp2") is None or float(it["rr_tp2"]) >= min_rr)
+                    and filter_signal_row_by_config(it, cfg)
                 ]
             hint = None
-            if not scanned and not items:
+            idx_gate_cfg = cfg.get("index_gate") if isinstance(cfg.get("index_gate"), dict) else {}
+            if strict_quality and entry_only and bool(idx_gate_cfg.get("enabled")):
+                idx_code = str(idx_gate_cfg.get("index_code") or "000001").strip()
+                idx_ma = int(idx_gate_cfg.get("ma_period") or 20)
+                pass_dates = loader.index_gate_pass_dates(
+                    db,
+                    start_date=td,
+                    end_date=td,
+                    index_code=idx_code,
+                    ma_period=idx_ma,
+                )
+                if pass_dates is not None and td not in pass_dates:
+                    items = []
+                    hint = f"大盘环境闸门未开启：指数 {idx_code} 当日收盘低于 MA{idx_ma}，已自动屏蔽左侧买点（取消「严选过滤」可查看宽池）。"
+            if not scanned and not items and not hint:
                 hint = "该交易日尚未完成 SMC 策略全市场预计算，请先在管理端触发预计算，或切换自选/板块/个股现算。"
             return {
                 "success": True,

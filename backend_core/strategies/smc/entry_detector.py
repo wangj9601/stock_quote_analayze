@@ -164,16 +164,41 @@ def detect_entry(
     z_dist = _f(setup.get("zone_distance_pct"))
 
     min_rr = float(cfg.get("min_rr_tp2") or 1.5)
+    max_rr_raw = cfg.get("max_rr_tp2")
+    max_rr = float(max_rr_raw) if (max_rr_raw is not None and float(max_rr_raw) > 0) else None
+    min_risk = float(cfg.get("min_risk_pct") or 0.0)
     max_risk = float(cfg.get("max_risk_pct") or 12.0)
     max_chase = float(cfg.get("idm_max_chase_pct") or 8.0)
     req_conf = bool(cfg.get("require_retest_confirmation", True))
+    enable_idm = bool(cfg.get("enable_idm_reversal", True))
     enable_bos = bool(cfg.get("enable_bos_pullback", False))
+    allowed_patterns_raw = cfg.get("allowed_retest_patterns")
+    allowed_patterns = (
+        {str(x) for x in allowed_patterns_raw if x}
+        if isinstance(allowed_patterns_raw, (list, tuple, set)) and len(allowed_patterns_raw) > 0
+        else None
+    )
+    allowed_zones_raw = cfg.get("allowed_zone_kinds")
+    allowed_zones = (
+        {str(x).lower() for x in allowed_zones_raw if x}
+        if isinstance(allowed_zones_raw, (list, tuple, set)) and len(allowed_zones_raw) > 0
+        else None
+    )
 
+    rr_val = _f(plan.get("rr_tp2"))
+    risk_val = _f(plan.get("risk_pct"))
     plan_ok = bool(
         plan.get("valid")
-        and (_f(plan.get("rr_tp2")) or 0.0) >= min_rr
-        and (_f(plan.get("risk_pct")) or 999.0) <= max_risk
+        and rr_val is not None
+        and rr_val >= min_rr
+        and (max_rr is None or rr_val <= max_rr)
+        and risk_val is not None
+        and risk_val >= min_risk
+        and risk_val <= max_risk
+        and (allowed_zones is None or not z_kind or z_kind in allowed_zones)
     )
+    conf_pattern = str(conf.get("pattern") or "").strip()
+    pattern_ok = allowed_patterns is None or (not conf_pattern) or (conf_pattern in allowed_patterns)
 
     signal_type: Optional[str] = None
     entry_signal = False
@@ -182,14 +207,15 @@ def detect_entry(
     if (
         ev_key == "choch_bullish"
         and retest_val == "held"
-        and (conf_ok or not req_conf)
+        and ((conf_ok and pattern_ok) or not req_conf)
         and plan_ok
     ):
         signal_type = SMC_RETEST_CONFIRM
         entry_signal = True
     # 买点 2：SMC_IDM_REVERSAL（二次诱盘反转：Sweep + post_sweep_idm + 看涨 CHOCH + 距价区不远 + 盈亏比达标）
     elif (
-        ev_key == "choch_bullish"
+        enable_idm
+        and ev_key == "choch_bullish"
         and bool(setup.get("sweep_resonance"))
         and idm_ok
         and (z_dist is None or z_dist <= max_chase)
@@ -203,7 +229,7 @@ def detect_entry(
         and ev_key == "bos_bullish"
         and retest_val == "held"
         and z_kind in ("ob", "ob_fvg_overlap")
-        and (conf_ok or not req_conf)
+        and ((conf_ok and pattern_ok) or not req_conf)
         and plan_ok
     ):
         signal_type = SMC_BOS_PULLBACK

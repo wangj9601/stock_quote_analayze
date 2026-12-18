@@ -145,8 +145,20 @@
             }
             if (tab === 'recommend') {
                 var recRes = await win.MApi.get('/api/recommend/brief?horizon=daily', { skipRedirect: true });
-                var recList = (recRes && Array.isArray(recRes.data)) ? recRes.data : (Array.isArray(recRes && recRes.items) ? recRes.items : []);
+                var brief = (recRes && recRes.data && !Array.isArray(recRes.data)) ? recRes.data : null;
+                var recList = brief && Array.isArray(brief.items)
+                    ? brief.items
+                    : ((recRes && Array.isArray(recRes.data)) ? recRes.data : (Array.isArray(recRes && recRes.items) ? recRes.items : []));
                 renderStockCards(box, recList, '今日暂无策略推荐');
+                if (brief && (brief.asof_date || brief.summary)) {
+                    var head = doc.createElement('div');
+                    head.className = 'm-card';
+                    head.style.marginBottom = '10px';
+                    head.innerHTML =
+                        '<div style="font-size:12px;color:var(--m-gold);font-weight:600;">每日策略推荐简报' + (brief.asof_date ? (' · ' + esc(brief.asof_date)) : '') + '</div>' +
+                        (brief.summary ? '<div style="font-size:12px;color:var(--m-text-secondary);margin-top:6px;line-height:1.55;">' + esc(brief.summary) + '</div>' : '');
+                    box.insertBefore(head, box.firstChild);
+                }
             }
         } catch (err) {
             win.MUI.renderError(box, err.message, function () { loadTab(tab); });

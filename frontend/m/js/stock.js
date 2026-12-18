@@ -224,20 +224,106 @@
 
         try {
             if (tab === 'diag') {
-                var [ana, urt] = await Promise.all([
+                var [ana, urt, multi] = await Promise.all([
                     win.MApi.get('/api/analysis/stock/' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; }),
-                    win.MApi.get('/api/stock/urt-score-detail?code=' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; })
+                    win.MApi.get('/api/stock/urt-score-detail?code=' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; }),
+                    win.MApi.get('/api/analysis/multi-strategy-check?code=' + encodeURIComponent(stockCode), { skipRedirect: true }).catch(function () { return null; })
                 ]);
                 var blocks = [];
-                if (urt && (urt.data || urt.score != null)) {
+                if (urt && (urt.data || urt.score != null || urt.total_score != null)) {
                     var u = urt.data || urt;
-                    blocks.push('<div class="m-score-hero"><div><div style="font-size:12px;color:var(--m-text-secondary)">URT 上升趋势综合评分</div><div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;">' + esc(u.signal || u.grade || '可点击下方策略追溯查看详情') + '</div></div><div class="m-score-big m-num">' + win.MFormat.price(u.total_score != null ? u.total_score : u.score, 1) + '</div></div>');
+                    blocks.push(
+                        '<div class="m-score-hero"><div><div style="font-size:12px;color:var(--m-text-secondary)">URT 上升趋势综合评分</div>' +
+                        '<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;">' + esc(u.signal || u.grade || u.signal_label || '可点底部策略追溯查看明细') + '</div></div>' +
+                        '<div class="m-score-big m-num">' + win.MFormat.price(u.total_score != null ? u.total_score : u.score, 1) + '</div></div>'
+                    );
                 }
-                if (ana && (ana.data || ana.summary || ana.analysis)) {
-                    var a = ana.data || ana;
-                    var summary = a.summary || a.recommendation || a.conclusion || a.trend || '已获取个股技术面分析数据';
-                    blocks.push('<div style="font-size:13px;line-height:1.6;color:var(--m-text);margin-bottom:10px;">' + esc(typeof summary === 'string' ? summary : JSON.stringify(summary)) + '</div>');
+
+                var a = (ana && ana.data) ? ana.data : (ana || null);
+                if (a && typeof a === 'object') {
+                    var rec = a.trading_recommendation || {};
+                    var pred = a.price_prediction || {};
+                    var tech = a.technical_indicators || {};
+                    var levels = a.key_levels || {};
+                    var actionMap = { buy: '买入', sell: '卖出', hold: '持有', strong_buy: '强买', strong_sell: '强卖' };
+                    var action = actionMap[String(rec.action || '').toLowerCase()] || (rec.action || '--');
+                    var reasons = Array.isArray(rec.reasons) ? rec.reasons.filter(Boolean) : [];
+                    blocks.push(
+                        '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
+                            '<div class="m-card-title" style="margin-bottom:8px;">技术面与交易建议</div>' +
+                            '<div class="m-kv-list">' +
+                                '<div class="m-kv-item"><span class="m-kv-key">现价</span><span class="m-kv-val m-num">' + win.MFormat.price(a.current_price != null ? a.current_price : levels.current_price) + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">建议动作</span><span class="m-kv-val">' + esc(action) + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">风险等级</span><span class="m-kv-val">' + esc(rec.risk_level || '--') + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">目标价</span><span class="m-kv-val m-num">' + win.MFormat.price(pred.target_price) + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">预测涨跌</span><span class="m-kv-val m-num ' + win.MFormat.trendClass(pred.change_percent) + '">' + win.MFormat.pct(pred.change_percent) + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">近支撑</span><span class="m-kv-val m-num">' + win.MFormat.price(levels.nearest_support) + '</span></div>' +
+                                '<div class="m-kv-item"><span class="m-kv-key">近阻力</span><span class="m-kv-val m-num">' + win.MFormat.price(levels.nearest_resistance) + '</span></div>' +
+                            '</div>' +
+                            (reasons.length ? '<div style="margin-top:8px;font-size:12px;color:var(--m-text-secondary);line-height:1.55;">' + reasons.map(function (r) { return '· ' + esc(r); }).join('<br>') + '</div>' : '') +
+                        '</div>'
+                    );
+
+                    var techRows = [];
+                    if (tech.rsi != null || (tech.RSI && tech.RSI.value != null)) {
+                        techRows.push(['RSI', tech.rsi != null ? tech.rsi : tech.RSI.value]);
+                    }
+                    [['macd', 'MACD'], ['kdj', 'KDJ'], ['boll', '布林带'], ['ma', '均线']].forEach(function (pair) {
+                        var node = tech[pair[0]] || tech[pair[0].toUpperCase()];
+                        if (!node) return;
+                        if (typeof node === 'object') {
+                            var brief = Object.keys(node).slice(0, 3).map(function (k) {
+                                return k + ':' + (typeof node[k] === 'number' ? Number(node[k]).toFixed(2) : node[k]);
+                            }).join(' ');
+                            if (brief) techRows.push([pair[1], brief]);
+                        } else {
+                            techRows.push([pair[1], node]);
+                        }
+                    });
+                    if (techRows.length) {
+                        blocks.push(
+                            '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
+                                '<div class="m-card-title" style="margin-bottom:8px;">关键技术指标</div>' +
+                                '<div class="m-kv-list">' + techRows.map(function (row) {
+                                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(row[0]) + '</span><span class="m-kv-val m-num">' + esc(row[1]) + '</span></div>';
+                                }).join('') + '</div></div>'
+                        );
+                    }
                 }
+
+                var md = (multi && multi.data) ? multi.data : multi;
+                var stratList = [];
+                if (md) {
+                    if (Array.isArray(md.results)) stratList = md.results;
+                    else if (Array.isArray(md.strategies)) stratList = md.strategies;
+                    else if (Array.isArray(md.items)) stratList = md.items;
+                    else if (md.results && typeof md.results === 'object') {
+                        stratList = Object.keys(md.results).map(function (k) {
+                            var row = md.results[k] || {};
+                            return Object.assign({ strategy: k, name: k }, row);
+                        });
+                    }
+                }
+                if (stratList.length) {
+                    var nameMap = { gms: 'GMS', urt: 'URT', sbbr: 'SBBR', rpe: 'RPE', smc: 'SMC', csb: 'CSB' };
+                    blocks.push(
+                        '<div class="m-card" style="padding:12px;margin-bottom:10px;">' +
+                            '<div class="m-card-title" style="margin-bottom:8px;">多策略命中一览</div>' +
+                            '<div class="m-kv-list">' + stratList.map(function (s) {
+                                var sid = String(s.strategy || s.id || s.name || '').toLowerCase();
+                                var title = s.label || s.name || nameMap[sid] || sid || '策略';
+                                var hit = s.hit === true || s.is_hit === true || s.status === 'hit';
+                                var scoreText = s.score_display || (s.score != null ? win.MFormat.price(s.score, 1) : (s.total_score != null ? win.MFormat.price(s.total_score, 1) : '--'));
+                                var reason = s.reason || s.summary || s.signal || '';
+                                return '<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:4px;">' +
+                                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span style="font-weight:700">' + esc(title) +
+                                    '</span><span class="m-badge ' + (hit ? 'm-pill-gold' : 'm-pill-blue') + '">' + (hit ? '命中' : '未命中') + ' · ' + esc(scoreText) + '</span></div>' +
+                                    (reason ? '<div style="font-size:12px;color:var(--m-text-muted);line-height:1.45;">' + esc(reason) + '</div>' : '') +
+                                '</div>';
+                            }).join('') + '</div></div>'
+                    );
+                }
+
                 if (!blocks.length) {
                     win.MUI.renderEmpty(body, '暂无诊断摘要', '可点击底部「策略追溯」查看各单策略详细得分');
                 } else {
@@ -304,13 +390,42 @@
         });
     }
 
+    function renderWatchlistBtn() {
+        var btn = doc.getElementById('mActWatchlist');
+        if (!btn) return;
+        if (state.inWatchlist) {
+            btn.innerHTML = '<span class="m-gold">★</span><span>已自选</span>';
+        } else {
+            btn.innerHTML = '<span>☆</span><span>加自选</span>';
+        }
+    }
+
+    async function syncWatchlistState() {
+        if (!stockCode || !win.MApi.isLoggedIn()) {
+            state.inWatchlist = false;
+            renderWatchlistBtn();
+            return;
+        }
+        try {
+            var res = await win.MApi.get('/api/watchlist/codes', { skipRedirect: true });
+            var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+            var hit = list.some(function (it) {
+                var c = (it && (it.code || it.stock_code)) || '';
+                return String(c).replace(/\.(SH|SZ|BJ)$/i, '') === String(stockCode).replace(/\.(SH|SZ|BJ)$/i, '');
+            });
+            state.inWatchlist = !!hit;
+        } catch (_) {
+            state.inWatchlist = false;
+        }
+        renderWatchlistBtn();
+    }
+
     async function toggleWatchlist() {
         if (!win.MApi.isLoggedIn()) {
             win.MUI.toast('请先登录后管理自选', 'warn');
             win.MApi.redirectToLogin();
             return;
         }
-        var btn = doc.getElementById('mActWatchlist');
         try {
             if (!state.inWatchlist) {
                 await win.MApi.post('/api/watchlist', {
@@ -319,7 +434,7 @@
                     group_name: '默认分组'
                 });
                 state.inWatchlist = true;
-                if (btn) btn.innerHTML = '<span class="m-gold">★</span><span>已自选</span>';
+                renderWatchlistBtn();
                 win.MUI.toast('已加入自选', 'success');
             } else {
                 var u = win.MApi.getUserInfo();
@@ -328,7 +443,7 @@
                     stock_code: stockCode
                 });
                 state.inWatchlist = false;
-                if (btn) btn.innerHTML = '<span>☆</span><span>加自选</span>';
+                renderWatchlistBtn();
                 win.MUI.toast('已移出自选', 'info');
             }
         } catch (err) {
@@ -392,5 +507,6 @@
         loadQuote();
         loadChart();
         loadDeepTab('diag');
+        syncWatchlistState();
     });
 })(window, document);

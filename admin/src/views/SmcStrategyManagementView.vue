@@ -454,8 +454,12 @@ async function openTaskDetail(row: any) {
   reportDrawer.value = true
 }
 
-function downloadCsv(taskId: string) {
-  window.open(smcStrategyApiService.backtestExportUrl(taskId), '_blank')
+async function downloadCsv(taskId: string) {
+  try {
+    await smcStrategyApiService.downloadBacktestCsv(taskId)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '导出 CSV 失败')
+  }
 }
 
 async function handleCancelBt(taskId: string) {

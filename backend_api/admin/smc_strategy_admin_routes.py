@@ -90,7 +90,7 @@ class BacktestCreateBody(BaseModel):
     horizon_days: int = 20
     min_score: Optional[float] = None
     use_trace: bool = True
-    entry_price_mode: str = "signal_close"
+    entry_price_mode: str = "next_open"
     market_type: str = "CN"
     stock_codes: Optional[List[str]] = None
     cn_board_segments: Optional[List[str]] = None

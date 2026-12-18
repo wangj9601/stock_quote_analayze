@@ -82,11 +82,11 @@ def test_backtest_factor_report_metrics_and_groupings():
     assert rep["win_rate"] == 50.0
     assert rep["avg_return_pct"] == 4.0
     assert rep["profit_factor"] == 3.0
-    assert rep["by_signal_type"][SMC_RETEST_CONFIRM]["win_rate"] == 100.0
+    assert rep["by_signal_type"]["回踩确认买点"]["win_rate"] == 100.0
     assert rep["by_trade_grade"]["S"]["avg_return_pct"] == 12.0
-    assert rep["by_idm"]["post_sweep_idm"]["win_rate"] == 100.0
-    assert rep["by_retest_pattern"]["pin_bar_bull"]["count"] == 1
-    assert rep["by_exit_reason"]["tp2_liquidity"]["count"] == 1
+    assert rep["by_idm"]["扫单后二次诱盘"]["win_rate"] == 100.0
+    assert rep["by_retest_pattern"]["看涨长下影（Pin Bar）"]["count"] == 1
+    assert rep["by_exit_reason"]["TP2流动性止盈"]["count"] == 1
 
 
 def test_backtest_runner_from_trace_cache_three_modes_and_storage_roundtrip():
@@ -188,20 +188,28 @@ def test_backtest_runner_from_trace_cache_three_modes_and_storage_roundtrip():
         trades_page = storage.list_trades(db, tid)
         assert trades_page["total"] == 2
         by_code = {t["code"]: t for t in trades_page["items"]}
+        assert by_code["600001"]["entry_date"] > by_code["600001"]["signal_date"]
+        assert by_code["600001"]["exit_date"] > by_code["600001"]["entry_date"]
         assert by_code["600001"]["exit_reason"] == "tp2_liquidity"
-        assert by_code["600001"]["return_pct"] == 20.0
+        assert by_code["600001"]["return_pct"] == 15.94
+        assert by_code["600002"]["entry_date"] > by_code["600002"]["signal_date"]
+        assert by_code["600002"]["exit_date"] > by_code["600002"]["entry_date"]
         assert by_code["600002"]["exit_reason"] == "structure_stop"
         assert by_code["600002"]["is_win"] is False
 
         csv_bytes = storage.get_csv_bytes(db, tid)
-        assert csv_bytes is not None and "上涨股" in csv_bytes.decode("utf-8")
+        csv_text = csv_bytes.decode("utf-8-sig") if csv_bytes else ""
+        assert "上涨股" in csv_text
+        assert "回踩确认买点" in csv_text
+        assert "TP2流动性止盈" in csv_text or "结构止损" in csv_text
+        assert "\u2060600001" in csv_text  # 代码列文本前缀，避免 Excel 丢前导零
 
         # 命中率模式对照
         hr_cfg = {**bt_cfg, "exit_mode": "hit_rate", "target_pct": 0.10}
         tid_hr = storage.create_task(db, name="M3命中率对照", config=hr_cfg)
         res_hr = run_backtest_task_sync(tid_hr, hr_cfg, db=db)
         assert res_hr["ok"] is True
-        assert res_hr["summary"]["by_exit_reason"]["target_hit"]["count"] == 1
+        assert res_hr["summary"]["by_exit_reason"]["触及目标止盈"]["count"] == 1
 
         listed = storage.list_tasks(db)
         assert listed["total"] == 2

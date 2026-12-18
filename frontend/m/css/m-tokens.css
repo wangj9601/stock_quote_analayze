@@ -80,7 +80,7 @@ html {
     font-size: var(--m-fs-base);
     line-height: 1.45;
     -webkit-text-size-adjust: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
 }
 
 body {
@@ -90,7 +90,7 @@ body {
     color: var(--m-text);
     min-height: 100vh;
     min-height: 100dvh;
-    overflow-x: hidden;
+    overflow-x: clip;
 }
 
 a {

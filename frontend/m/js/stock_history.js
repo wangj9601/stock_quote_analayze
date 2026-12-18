@@ -1,5 +1,6 @@
 /**
  * 移动端历史行情页控制器（m/js/stock_history.js）
+ * 分页：后端 size 上限 100，支持「加载更多」
  */
 (function (win, doc) {
     'use strict';
@@ -9,6 +10,11 @@
     var code = (params.get('code') || params.get('symbol') || '').trim();
     var name = (params.get('name') || '').trim();
     var days = 30;
+    var page = 1;
+    var pageSize = 50;
+    var total = 0;
+    var items = [];
+    var loading = false;
 
     function fmtDate(d) {
         return d.toISOString().split('T')[0];
@@ -36,43 +42,95 @@
         });
     }
 
-    async function loadHistory() {
+    function appendRows(list) {
+        var tbody = doc.getElementById('mHistTbody');
+        if (!tbody) return;
+        list.forEach(function (r) {
+            var pct = r.change_percent != null ? r.change_percent : r.pct_chg;
+            var tr = doc.createElement('tr');
+            tr.innerHTML =
+                '<td class="m-num">' + esc(r.date || r.trade_date || '--') + '</td>' +
+                '<td class="m-num" style="font-weight:600">' + win.MFormat.price(r.close) + '</td>' +
+                '<td class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-weight:600">' + win.MFormat.pct(pct) + '</td>' +
+                '<td class="m-num" style="color:var(--m-text-secondary)">' + win.MFormat.amount(r.amount != null ? r.amount : r.turnover) + '</td>';
+            tr.addEventListener('click', function () { openRowDrawer(r); });
+            tbody.appendChild(tr);
+        });
+    }
+
+    function renderMoreBtn(box) {
+        var old = doc.getElementById('mHistLoadMore');
+        if (old) old.remove();
+        if (items.length >= total) return;
+        var btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.id = 'mHistLoadMore';
+        btn.className = 'm-btn m-btn-ghost m-btn-block';
+        btn.textContent = '加载更多 (' + items.length + '/' + total + ')';
+        btn.addEventListener('click', function () {
+            page += 1;
+            loadHistory(true);
+        });
+        box.appendChild(btn);
+    }
+
+    async function loadHistory(append) {
         var box = doc.getElementById('mHistContainer');
         if (!code) {
             win.MUI.renderEmpty(box, '缺少股票代码', '请从个股详情页进入历史行情');
             return;
         }
-        win.MUI.renderSkeleton(box, 6, 'lines');
+        if (loading) return;
+        loading = true;
+        if (!append) {
+            page = 1;
+            items = [];
+            total = 0;
+            win.MUI.renderSkeleton(box, 6, 'lines');
+        } else {
+            var more = doc.getElementById('mHistLoadMore');
+            if (more) {
+                more.disabled = true;
+                more.textContent = '加载中...';
+            }
+        }
         var end = new Date();
         var start = new Date(end.getTime() - days * 86400000);
         try {
             var url = '/api/stock/history?code=' + encodeURIComponent(code) +
-                '&start_date=' + fmtDate(start) + '&end_date=' + fmtDate(end) + '&page=1&size=200';
+                '&start_date=' + fmtDate(start) + '&end_date=' + fmtDate(end) +
+                '&page=' + page + '&size=' + pageSize;
             var res = await win.MApi.get(url, { skipRedirect: true });
-            var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res && res.items) ? res.items : []);
-            if (!list.length) {
-                win.MUI.renderEmpty(box, '该区间暂无历史行情数据');
-                return;
+            var list = (res && Array.isArray(res.items)) ? res.items
+                : (res && Array.isArray(res.data) ? res.data : []);
+            total = (res && typeof res.total === 'number') ? res.total : (append ? items.length + list.length : list.length);
+            if (!append) {
+                if (!list.length) {
+                    win.MUI.renderEmpty(box, '该区间暂无历史行情数据');
+                    return;
+                }
+                box.innerHTML =
+                    '<table class="m-table-4">' +
+                        '<thead><tr><th>日期</th><th>收盘</th><th>涨跌幅</th><th>成交额</th></tr></thead>' +
+                        '<tbody id="mHistTbody"></tbody>' +
+                    '</table>';
+                items = list.slice();
+                appendRows(list);
+            } else {
+                items = items.concat(list);
+                appendRows(list);
             }
-            box.innerHTML =
-                '<table class="m-table-4">' +
-                    '<thead><tr><th>日期</th><th>收盘</th><th>涨跌幅</th><th>成交额</th></tr></thead>' +
-                    '<tbody id="mHistTbody"></tbody>' +
-                '</table>';
-            var tbody = doc.getElementById('mHistTbody');
-            list.forEach(function (r) {
-                var pct = r.change_percent != null ? r.change_percent : r.pct_chg;
-                var tr = doc.createElement('tr');
-                tr.innerHTML =
-                    '<td class="m-num">' + esc(r.date || r.trade_date || '--') + '</td>' +
-                    '<td class="m-num" style="font-weight:600">' + win.MFormat.price(r.close) + '</td>' +
-                    '<td class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-weight:600">' + win.MFormat.pct(pct) + '</td>' +
-                    '<td class="m-num" style="color:var(--m-text-secondary)">' + win.MFormat.amount(r.amount != null ? r.amount : r.turnover) + '</td>';
-                tr.addEventListener('click', function () { openRowDrawer(r); });
-                tbody.appendChild(tr);
-            });
+            renderMoreBtn(box);
         } catch (err) {
-            win.MUI.renderError(box, err.message, loadHistory);
+            if (!append) {
+                win.MUI.renderError(box, err.message, function () { loadHistory(false); });
+            } else {
+                win.MUI.toast('加载更多失败：' + err.message, 'error');
+                page = Math.max(1, page - 1);
+                renderMoreBtn(box);
+            }
+        } finally {
+            loading = false;
         }
     }
 
@@ -86,9 +144,9 @@
                 doc.querySelectorAll('#mHistRangeBar [data-days]').forEach(function (b) { b.classList.remove('active'); });
                 btn.classList.add('active');
                 days = Number(btn.dataset.days) || 30;
-                loadHistory();
+                loadHistory(false);
             });
         });
-        loadHistory();
+        loadHistory(false);
     });
 })(window, document);

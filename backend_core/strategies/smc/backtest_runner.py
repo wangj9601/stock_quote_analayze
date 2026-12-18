@@ -16,7 +16,13 @@ from backend_core.analysis.market_structure import analyze_market_structure
 
 from .backtest_factor_report import build_factor_report
 from .backtest_storage import export_trades_csv_bytes
-from .config import DEFAULT_SMC_CONFIG, SMC_TRACE_SCANNED_MARKER, SMCConfigManager, deep_merge_config
+from .config import (
+    DEFAULT_SMC_CONFIG,
+    SMC_TRACE_SCANNED_MARKER,
+    SMCConfigManager,
+    deep_merge_config,
+    filter_signal_row_by_config,
+)
 from .data_loader import SMCDataLoader, filter_codes_by_cn_segments
 from .defense_exit import simulate_trade_exit
 from .strategy_engine import evaluate_range
@@ -108,7 +114,7 @@ class SMCBacktestRunner:
         horizon_days: int = 20,
         min_score: Optional[float] = None,
         use_trace: bool = True,
-        entry_price_mode: str = "signal_close",
+        entry_price_mode: str = "next_open",
         market_type: str = "CN",
         stock_codes: Optional[Sequence[str]] = None,
         cn_board_segments: Optional[Sequence[str]] = None,
@@ -155,7 +161,7 @@ class SMCBacktestRunner:
                 signal_types=signal_types,
             )
             if cached:
-                signals = cached
+                signals = [r for r in cached if filter_signal_row_by_config(r, cfg)]
                 signal_source = "trace_cache"
 
         if not signals:
@@ -210,6 +216,26 @@ class SMCBacktestRunner:
             if progress_cb:
                 progress_cb(55, f"从预计算缓存加载 {len(signals)} 条买点信号")
 
+        # 1.5) 大盘指数环境闸门（如配置 index_gate.enabled=True：仅允许指数站上 MA_N 的交易日开仓）
+        idx_gate_cfg = cfg.get("index_gate") if isinstance(cfg.get("index_gate"), dict) else {}
+        skipped_index_gate = 0
+        if bool(idx_gate_cfg.get("enabled")):
+            idx_code = str(idx_gate_cfg.get("index_code") or "000001").strip()
+            idx_ma = int(idx_gate_cfg.get("ma_period") or 20)
+            pass_dates = loader.index_gate_pass_dates(
+                db,
+                start_date=s_date,
+                end_date=e_date,
+                index_code=idx_code,
+                ma_period=idx_ma,
+            )
+            if pass_dates is not None:
+                before_n = len(signals)
+                signals = [
+                    s for s in signals if str(s.get("trade_date") or "")[:10] in pass_dates
+                ]
+                skipped_index_gate = before_n - len(signals)
+
         # 2) 按股票分批加载未来持仓 K 线并模拟出场
         signals_by_code: Dict[str, List[Dict[str, Any]]] = {}
         for sig in signals:
@@ -220,6 +246,7 @@ class SMCBacktestRunner:
         hit_codes = sorted(signals_by_code.keys())
         future_end = (date.fromisoformat(e_date) + timedelta(days=max(45, int(horizon_days) * 2 + 15))).isoformat()
         trades: List[Dict[str, Any]] = []
+        skipped_overlap = 0
         bs = max(20, int(batch_size or 150))
         total_hit = len(hit_codes)
         fractal = int(cfg.get("fractal") or 2)
@@ -248,7 +275,13 @@ class SMCBacktestRunner:
                     else set()
                 )
 
-                for sig in signals_by_code.get(code) or []:
+                code_signals = sorted(
+                    signals_by_code.get(code) or [],
+                    key=lambda s: (str(s.get("trade_date") or "")[:10], -float(s.get("score") or 0.0)),
+                )
+                active_exit_date: Optional[str] = None
+
+                for sig in code_signals:
                     sd = str(sig.get("trade_date") or "")[:10]
                     idx = bisect.bisect_left(qfq_dates, sd)
                     if idx >= len(qfq_bars) or qfq_dates[idx] != sd:
@@ -256,15 +289,26 @@ class SMCBacktestRunner:
                     if idx + 1 >= len(qfq_bars):
                         continue
 
-                    if entry_price_mode == "next_open" and qfq_bars[idx + 1].get("open"):
-                        entry_px = float(qfq_bars[idx + 1]["open"])
+                    if entry_price_mode == "next_open":
+                        # A股盘后出信号、次日(T+1)开盘买入，且买入当日不可卖出，最早于 T+2 起检查出场
+                        if idx + 2 >= len(qfq_bars):
+                            continue
+                        next_bar = qfq_bars[idx + 1]
+                        entry_px = float(next_bar.get("open") or next_bar.get("close") or 0.0)
                         entry_dt = qfq_dates[idx + 1]
-                        future = qfq_bars[idx + 1 :]
+                        future = qfq_bars[idx + 2 :]
+                        closes_before = [float(b["close"]) for b in qfq_bars[max(0, idx - 24) : idx + 2]]
                     else:
                         entry_px = float(qfq_bars[idx]["close"])
                         entry_dt = sd
                         future = qfq_bars[idx + 1 :]
+                        closes_before = [float(b["close"]) for b in qfq_bars[max(0, idx - 25) : idx + 1]]
                     if entry_px <= 0:
+                        continue
+
+                    # 持仓周期内禁止同标的重复开新仓（新入场日须严格晚于上一笔出场日）
+                    if active_exit_date is not None and entry_dt <= active_exit_date:
+                        skipped_overlap += 1
                         continue
 
                     # 若前复权锚点与信号日存在微小比例差异，同步缩放 stop_loss / tp1 / tp2
@@ -273,7 +317,6 @@ class SMCBacktestRunner:
                     sl = (float(sig["stop_loss"]) * ratio) if sig.get("stop_loss") is not None else None
                     tp1 = (float(sig["tp1"]) * ratio) if sig.get("tp1") is not None else None
                     tp2 = (float(sig["tp2"]) * ratio) if sig.get("tp2") is not None else None
-                    closes_before = [float(b["close"]) for b in qfq_bars[max(0, idx - 25) : idx + 1]]
 
                     sim = simulate_trade_exit(
                         future,
@@ -290,6 +333,10 @@ class SMCBacktestRunner:
                     )
                     if not sim.get("closed"):
                         continue
+
+                    exit_dt_str = str(sim.get("exit_date") or "")[:10]
+                    if exit_dt_str:
+                        active_exit_date = exit_dt_str
 
                     trades.append(
                         {
@@ -334,11 +381,15 @@ class SMCBacktestRunner:
                 "start_date": s_date,
                 "end_date": e_date,
                 "exit_mode": exit_mode,
+                "entry_price_mode": entry_price_mode,
                 "target_pct": float(target_pct),
                 "horizon_days": int(horizon_days),
                 "min_score": score_floor,
                 "signal_source": signal_source,
                 "signal_count": len(signals),
+                "skipped_overlap_signals": skipped_overlap,
+                "skipped_index_gate_signals": skipped_index_gate,
+                "index_gate": idx_gate_cfg if bool(idx_gate_cfg.get("enabled")) else None,
                 "elapsed_sec": elapsed,
             },
         )

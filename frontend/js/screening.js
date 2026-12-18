@@ -96,7 +96,7 @@ const ScreeningPage = {
         rpe: ['js/rpe_score_detail.js', 'js/rpe_screening.js?v=20261123-no-fallback', 'js/board_roles_panel.js'],
         sbbr: ['js/sbbr_score_detail.js', 'js/sbbr_screening.js?v=20261129-single-calc', 'js/board_roles_panel.js'],
         csb: ['js/csb_score_detail.js?v=20261007-csb', 'js/csb_screening.js?v=20261017-lazy-panels', 'js/board_roles_panel.js'],
-        smc: ['js/smc_score_detail.js?v=20261216-pattern-zh', 'js/smc_screening.js?v=20261216-pattern-zh', 'js/board_roles_panel.js'],
+        smc: ['js/smc_score_detail.js?v=20261216-pattern-zh', 'js/smc_screening.js?v=20261217-cfgname', 'js/board_roles_panel.js'],
         sepa: ['js/sepa_screening.js?v=20261031-sepa'],
         cupb: ['js/cupb_screening.js?v=20261115-cupb-nolimit'],
     },

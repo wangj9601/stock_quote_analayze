@@ -14,8 +14,13 @@
             tracePage: 'stock_urt_trace.html',
             slow: true,
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope, min_score: f.minScore || 0 });
-                if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                var q = new URLSearchParams({
+                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
+                    prefer_cache: 'true',
+                    force_realtime: 'false'
+                });
+                if (f.minScore !== '' && isFinite(Number(f.minScore))) q.set('min_score', f.minScore);
+                if (f.tradeDate) q.set('date', f.tradeDate);
                 return '/api/screening/urt-strategy?' + q.toString();
             }
         },
@@ -23,17 +28,32 @@
             name: 'CSB 通道突破',
             tracePage: 'stock_csb_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope, limit: f.limit || 100 });
-                if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                var q = new URLSearchParams({
+                    scope: f.scope === 'watchlist' ? 'watchlist' : 'market',
+                    entry_only: 'true',
+                    trace_only: 'true',
+                    max_results: String(f.limit || 200)
+                });
+                if (f.tradeDate) q.set('date', f.tradeDate);
                 return '/api/screening/csb-strategy?' + q.toString();
             }
         },
         smc: {
             name: 'SMC 结构事件',
             tracePage: 'stock_smc_trace.html',
-            buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope, limit: f.limit || 100 });
+            needWatchlistCodes: true,
+            buildUrl: function (f, extraCodes) {
+                var scope = f.scope === 'watchlist' ? 'watchlist' : 'market';
+                var q = new URLSearchParams({
+                    scope: scope,
+                    entry_only: 'false',
+                    strict_quality: 'false',
+                    trace_only: 'true'
+                });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                if (scope === 'watchlist' && extraCodes && extraCodes.length) {
+                    q.set('stock_codes', extraCodes.join(','));
+                }
                 return '/api/stock/smc-strategy/screen?' + q.toString();
             }
         },
@@ -42,8 +62,12 @@
             tracePage: 'stock_gms_trace.html',
             slow: true,
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope, trace_only: 'true' });
-                if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                var q = new URLSearchParams({
+                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
+                    trace_only: 'true'
+                });
+                if (f.minScore !== '' && isFinite(Number(f.minScore))) q.set('min_score', f.minScore);
+                if (f.tradeDate) q.set('date', f.tradeDate);
                 return '/api/screening/gms-strategy?' + q.toString();
             }
         },
@@ -51,8 +75,15 @@
             name: 'SBBR 做小做底',
             tracePage: 'stock_sbbr_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope });
-                if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                var q = new URLSearchParams({
+                    scope: f.scope === 'watchlist' ? 'watchlist' : 'market',
+                    entry_only: 'true',
+                    require_bottom: 'true',
+                    require_size: 'true',
+                    trace_only: 'true',
+                    max_results: String(f.limit || 200)
+                });
+                if (f.tradeDate) q.set('date', f.tradeDate);
                 return '/api/screening/sbbr-strategy?' + q.toString();
             }
         },
@@ -60,8 +91,14 @@
             name: 'RPE 策略',
             tracePage: 'stock_rpe_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope });
-                if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                var q = new URLSearchParams({
+                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
+                    entry_only: 'false',
+                    adjust: 'none',
+                    trace_only: 'true',
+                    max_results: String(f.limit || 200)
+                });
+                if (f.tradeDate) q.set('date', f.tradeDate);
                 return '/api/screening/rpe-strategy?' + q.toString();
             }
         },
@@ -69,7 +106,7 @@
             name: 'CUPB 杯柄形态',
             tracePage: 'stock_cupb_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ limit: f.limit || 100 });
+                var q = new URLSearchParams({ page: '1', page_size: String(f.limit || 100) });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
                 return '/api/stock/cupb/signals?' + q.toString();
             }
@@ -77,8 +114,10 @@
         sepa: {
             name: 'SEPA 趋势模板',
             tracePage: 'stock_rs_trace.html',
+            slow: true,
             buildUrl: function (f) {
-                var q = new URLSearchParams({ scope: f.scope, limit: f.limit || 100 });
+                var q = new URLSearchParams({ limit_codes: '300' });
+                if (f.tradeDate) q.set('trade_date', f.tradeDate);
                 return '/api/stock/sepa/screen?' + q.toString();
             }
         },
@@ -86,7 +125,7 @@
             name: '三倍量观察',
             tracePage: 'stock_vsb_trace.html',
             buildUrl: function (f) {
-                var q = new URLSearchParams({ page: 1, page_size: f.limit || 100 });
+                var q = new URLSearchParams({ page: '1', page_size: String(f.limit || 100) });
                 if (f.keyword) q.set('keyword', f.keyword);
                 return '/api/stock/triple-volume-observe/list?' + q.toString();
             }
@@ -95,7 +134,7 @@
             name: 'PVFRS 策略',
             tracePage: 'stock_urt_trace.html',
             buildUrl: function (f) {
-                return '/api/screening/pvfrs-strategy?scope=' + encodeURIComponent(f.scope);
+                return '/api/screening/pvfrs-strategy?scope=' + encodeURIComponent(f.scope === 'watchlist' ? 'watchlist' : 'all');
             }
         }
     };
@@ -110,14 +149,15 @@
     var state = {
         strategy: 'urt',
         filters: {
-            scope: 'watchlist',
+            scope: 'all',
             minScore: '',
             tradeDate: '',
             keyword: '',
-            limit: 100
+            limit: 200
         },
         sortKey: 'score',
         rawItems: [],
+        lastMeta: '',
         abortCtrl: null,
         batchCtrl: null
     };
@@ -175,6 +215,12 @@
         var entries = Object.entries(item.raw || {}).filter(function (kv) {
             return kv[1] != null && typeof kv[1] !== 'object';
         }).slice(0, 18);
+        var labelOf = (win.MTraceShell && win.MTraceShell.formatKey)
+            ? win.MTraceShell.formatKey
+            : function (k) { return k; };
+        var valOf = (win.MTraceShell && win.MTraceShell.formatVal)
+            ? win.MTraceShell.formatVal
+            : function (v) { return String(v); };
 
         win.MDrawer.open({
             title: item.name + ' (' + item.code + ')',
@@ -184,7 +230,7 @@
                     '<a class="m-btn m-btn-gold" href="/m/' + cfg.tracePage + '?' + qs + '">策略追溯</a>' +
                 '</div>' +
                 '<div class="m-kv-list">' + entries.map(function (kv) {
-                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(kv[0]) + '</span><span class="m-kv-val m-num">' + esc(kv[1]) + '</span></div>';
+                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(labelOf(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(valOf(kv[1])) + '</span></div>';
                 }).join('') + '</div>'
         });
     }
@@ -197,7 +243,9 @@
             state.batchCtrl = null;
         }
         var items = getDisplayItems();
-        if (countEl) countEl.textContent = (STRATEGIES[state.strategy].name) + ' · 共 ' + items.length + ' 只标的';
+        if (countEl) {
+            countEl.textContent = (STRATEGIES[state.strategy].name) + ' · 共 ' + items.length + ' 只' + (state.lastMeta ? (' · ' + state.lastMeta) : '');
+        }
 
         state.batchCtrl = win.MUI.createBatchList({
             container: container,
@@ -266,13 +314,27 @@
         }
 
         try {
-            var url = cfg.buildUrl(state.filters);
+            var extraCodes = null;
+            if (cfg.needWatchlistCodes && state.filters.scope === 'watchlist') {
+                var wlRes = await win.MApi.get('/api/watchlist', { skipRedirect: true });
+                var wlList = (wlRes && Array.isArray(wlRes.data)) ? wlRes.data : [];
+                extraCodes = wlList.map(function (w) { return String(w.stock_code || w.code || '').trim(); }).filter(Boolean);
+                if (!extraCodes.length) {
+                    state.rawItems = [];
+                    state.lastMeta = '自选股为空';
+                    renderList();
+                    return;
+                }
+            }
+            var url = cfg.buildUrl(state.filters, extraCodes);
             var res = await win.MApi.get(url, {
                 signal: state.abortCtrl ? state.abortCtrl.signal : undefined,
-                timeoutMs: cfg.slow ? 120000 : 35000,
+                timeoutMs: cfg.slow ? 120000 : 45000,
                 retries: 0,
                 skipRedirect: true
             });
+            var asof = (res && (res.asof_date || res.search_date || res.trade_date || (res.data && res.data.trade_date))) || '';
+            state.lastMeta = asof ? ('基准日 ' + asof) : '';
             state.rawItems = extractItems(res).map(normalizeItem);
             renderList();
         } catch (err) {
@@ -289,8 +351,8 @@
                 '<div class="m-field">' +
                     '<label class="m-label">选股范围</label>' +
                     '<select class="m-select" id="mFScope">' +
-                        '<option value="watchlist"' + (f.scope === 'watchlist' ? ' selected' : '') + '>我的自选股（推荐，速度快）</option>' +
-                        '<option value="all"' + (f.scope === 'all' ? ' selected' : '') + '>全市场 A 股</option>' +
+                        '<option value="all"' + (f.scope === 'all' ? ' selected' : '') + '>全市场 A 股（预计算秒出）</option>' +
+                        '<option value="watchlist"' + (f.scope === 'watchlist' ? ' selected' : '') + '>我的自选股</option>' +
                     '</select>' +
                 '</div>' +
                 '<div class="m-field">' +
@@ -311,7 +373,7 @@
         });
 
         drawer.footerEl.querySelector('[data-act="reset"]').addEventListener('click', function () {
-            state.filters = { scope: 'watchlist', minScore: '', tradeDate: '', keyword: '', limit: 100 };
+            state.filters = { scope: 'all', minScore: '', tradeDate: '', keyword: '', limit: 200 };
             drawer.close();
             runScreening();
         });

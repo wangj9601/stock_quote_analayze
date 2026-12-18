@@ -42,6 +42,150 @@
         return obj.signal || obj.signal_label || obj.grade || obj.action || obj.event_type || obj.stage || obj.status || '';
     }
 
+    var FIELD_LABELS = {
+        code: '股票代码',
+        stock_code: '股票代码',
+        name: '股票名称',
+        stock_name: '股票名称',
+        trade_date: '交易日期',
+        date: '日期',
+        signal_date: '信号日期',
+        asof_date: '基准日',
+        search_date: '筛选日期',
+        open: '开盘价',
+        high: '最高价',
+        low: '最低价',
+        close: '收盘价',
+        price: '现价',
+        current_price: '现价',
+        change: '涨跌额',
+        change_percent: '涨跌幅(%)',
+        pct_chg: '涨跌幅(%)',
+        volume: '成交量',
+        amount: '成交额',
+        turnover: '成交额',
+        turnover_rate: '换手率(%)',
+        volume_ratio: '量比',
+        total_score: '综合评分',
+        score: '评分',
+        composite_score: '综合分',
+        final_score: '最终评分',
+        grade_score: '评级分',
+        rs_rating: 'RS 强度评级',
+        signal: '信号',
+        signal_type: '信号类型',
+        signal_label: '信号标签',
+        grade: '评级',
+        stage: '阶段',
+        status: '状态',
+        action: '建议动作',
+        entry_signal: '入场信号',
+        buy_signal: '买点信号',
+        buy_type: '买点类型',
+        z_score: 'Z-Score 偏离度',
+        nearest_support: '最近支撑位',
+        nearest_resistance: '最近阻力位',
+        stop_loss: '止损参考价',
+        target_price: '目标参考价',
+        structure_valid: '结构有效',
+        liquidity_ok: '流动性达标',
+        sector_name: '所属板块',
+        board_name: '所属板块',
+        reason: '触发原因',
+        note: '备注',
+        summary: '结论摘要',
+        event_type: '事件类型',
+        structure_type: '结构类型',
+        liquidity_score: '流动性评分',
+        swing_high: '摆动高点',
+        swing_low: '摆动低点',
+        bos: '结构突破(BOS)',
+        choch: '结构转换(CHOCH)',
+        fvg: '公允价值缺口(FVG)',
+        ob: '订单块(OB)',
+        bias: '乖离率',
+        ma5: 'MA5',
+        ma10: 'MA10',
+        ma20: 'MA20',
+        ma30: 'MA30',
+        ma60: 'MA60',
+        ma120: 'MA120',
+        ma200: 'MA200',
+        dif: 'DIF',
+        dea: 'DEA',
+        macd: 'MACD柱',
+        k: 'KDJ-K',
+        d: 'KDJ-D',
+        j: 'KDJ-J',
+        rsi6: 'RSI6',
+        rsi12: 'RSI12',
+        rsi24: 'RSI24',
+        upper: '布林上轨',
+        mid: '布林中轨',
+        lower: '布林下轨',
+        mavol5: '成交量MA5',
+        mavol10: '成交量MA10',
+        mavol20: '成交量MA20',
+        mavol30: '成交量MA30',
+        mavol60: '成交量MA60',
+        pattern: '形态',
+        horizon: '持仓周期',
+        strategy: '策略',
+        strategy_code: '策略代码',
+        strategy_name: '策略名称',
+        market_type: '市场类型',
+        rs_rating_20: 'RS20',
+        rs_rating_60: 'RS60',
+        rs_rating_120: 'RS120',
+        support: '支撑位',
+        resistance: '阻力位',
+        atr: 'ATR',
+        risk_reward: '盈亏比',
+        hit_count: '命中次数',
+        consecutive_days: '连续天数',
+        volume_shrink_ratio: '缩量比',
+        breakout_pct: '突破幅度(%)',
+        cup_depth: '杯深(%)',
+        handle_depth: '柄深(%)',
+        channel_upper: '通道上轨',
+        channel_lower: '通道下轨',
+        channel_mid: '通道中轨',
+        relative_strength: '相对强度',
+        peer_avg_pct: '同行均涨幅(%)',
+        factor: '因子名',
+        factor_value: '因子值',
+        weight: '权重',
+        contribution: '贡献分'
+    };
+
+    function formatKey(k) {
+        if (!k) return '';
+        if (FIELD_LABELS[k]) return FIELD_LABELS[k];
+        // 常见 snake_case 兜底：去掉无意义前后缀，保留可读性
+        return String(k)
+            .replace(/_/g, ' ')
+            .replace(/\bma(\d+)\b/gi, 'MA$1')
+            .replace(/\brsi(\d+)\b/gi, 'RSI$1')
+            .replace(/\bmavol(\d+)\b/gi, '成交量MA$1');
+    }
+
+    function formatVal(v) {
+        if (typeof v === 'boolean') return v ? '是' : '否';
+        if (typeof v === 'number' && isFinite(v)) {
+            return Number.isInteger(v) ? String(v) : v.toFixed(2);
+        }
+        return String(v);
+    }
+
+    function calcDateRange(days) {
+        var end = new Date();
+        var start = new Date(end.getTime() - (Number(days) || 90) * 86400000);
+        return {
+            start: start.toISOString().split('T')[0],
+            end: end.toISOString().split('T')[0]
+        };
+    }
+
     function openFactorDrawer(title, raw) {
         var entries = Object.entries(raw || {}).filter(function (kv) {
             return kv[1] != null && typeof kv[1] !== 'object';
@@ -50,7 +194,7 @@
             title: title || '原始因子明细',
             content: entries.length
                 ? '<div class="m-kv-list">' + entries.map(function (kv) {
-                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(kv[0]) + '</span><span class="m-kv-val m-num">' + esc(kv[1]) + '</span></div>';
+                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(formatKey(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(formatVal(kv[1])) + '</span></div>';
                 }).join('') + '</div>'
                 : '<div class="m-state-desc">无更多原始字段</div>'
         });
@@ -100,7 +244,8 @@
             win.MUI.renderSkeleton(listEl, 4, 'lines');
 
             try {
-                var url = cfg.buildUrl(code, days);
+                var range = calcDateRange(days);
+                var url = cfg.buildUrl(code, days, range);
                 var res = await win.MApi.get(url, { skipRedirect: true, timeoutMs: 40000 });
                 var rows = extractRows(res);
                 var summaryObj = (res && res.summary) || (res && res.data && !Array.isArray(res.data) ? res.data : (rows[0] || res || {}));
@@ -208,7 +353,7 @@
                     var entries = Object.entries(summaryObj).filter(function (kv) { return kv[1] != null && typeof kv[1] !== 'object'; });
                     countEl.textContent = entries.length + ' 项因子';
                     listEl.innerHTML = '<div class="m-kv-list">' + entries.map(function (kv) {
-                        return '<div class="m-kv-item"><span class="m-kv-key">' + esc(kv[0]) + '</span><span class="m-kv-val m-num">' + esc(kv[1]) + '</span></div>';
+                        return '<div class="m-kv-item"><span class="m-kv-key">' + esc(formatKey(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(formatVal(kv[1])) + '</span></div>';
                     }).join('') + '</div>';
                 } else {
                     countEl.textContent = '0 条';
@@ -236,6 +381,9 @@
     }
 
     win.MTraceShell = {
-        mount: mount
+        mount: mount,
+        formatKey: formatKey,
+        formatVal: formatVal,
+        FIELD_LABELS: FIELD_LABELS
     };
 })(window, document);

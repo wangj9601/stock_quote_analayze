@@ -6,6 +6,12 @@ from __future__ import annotations
 import statistics
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from .config import (
+    exit_reason_label_zh,
+    retest_pattern_label_zh,
+    signal_type_label_zh,
+)
+
 
 def _bucket_stats(trades: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     valid = [t for t in trades if t.get("return_pct") is not None]
@@ -77,16 +83,28 @@ def build_factor_report(
         "median_return_pct": overall["median_return_pct"],
         "profit_factor": overall["profit_factor"],
         "avg_hold_days": overall["avg_hold_days"],
-        "by_signal_type": _group_by(trades, lambda t: str(t.get("signal_type") or "unknown")),
+        "by_signal_type": _group_by(
+            trades,
+            lambda t: signal_type_label_zh(t.get("signal_type") or "unknown"),
+        ),
         "by_trade_grade": _group_by(trades, lambda t: str(t.get("trade_grade") or "none")),
-        "by_exit_reason": _group_by(trades, lambda t: str(t.get("exit_reason") or "unknown")),
+        "by_exit_reason": _group_by(
+            trades,
+            lambda t: exit_reason_label_zh(t.get("exit_reason") or "unknown"),
+        ),
         "by_idm": _group_by(
             trades,
-            lambda t: "post_sweep_idm" if (t.get("detail") or {}).get("idm_detected") else "no_idm",
+            lambda t: (
+                "扫单后二次诱盘"
+                if (t.get("detail") or {}).get("idm_detected")
+                else "无二次诱盘"
+            ),
         ),
         "by_retest_pattern": _group_by(
             trades,
-            lambda t: str((t.get("detail") or {}).get("retest_pattern") or "none"),
+            lambda t: retest_pattern_label_zh(
+                (t.get("detail") or {}).get("retest_pattern") or "none"
+            ),
         ),
         "by_rr_grade": _group_by(
             trades,

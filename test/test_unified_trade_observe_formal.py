@@ -259,3 +259,36 @@ def test_batch_remove_observe(client, memory_db):
     left = client.delete(f"/api/stock/trade-observe/{ids[2]}")
     assert left.status_code == 200
     assert client.get("/api/stock/trade-observe/list?source=recommend").json()["total"] == 0
+
+
+def test_add_smc_source(client):
+    r = client.post(
+        "/api/stock/trade-observe/add",
+        json={
+            "source": "smc",
+            "code": "002470",
+            "market": "CN",
+            "name": "金正大",
+            "signal_date": "2026-12-16",
+            "snapshot": {
+                "source": "smc",
+                "signal_type": "SMC_RETEST_CONFIRM",
+                "trade_grade": "S",
+                "score": 87.0,
+                "close": 1.57,
+                "stop_loss": 1.48,
+            },
+            "extra": {"source": "smc", "signal_type": "SMC_RETEST_CONFIRM", "trade_grade": "S"},
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["source"] == "smc"
+
+    codes = client.get("/api/stock/trade-observe/codes?source=smc")
+    assert codes.status_code == 200
+    assert "CN:002470" in codes.json()
+
+    lst = client.get("/api/stock/trade-observe/list?source=smc")
+    assert lst.status_code == 200
+    assert lst.json()["total"] == 1
+    assert lst.json()["items"][0]["code"] == "002470"

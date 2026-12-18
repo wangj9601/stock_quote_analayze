@@ -9,6 +9,7 @@ const UnifiedTradeObserve = {
         sbbr: 'SBBR',
         rpe: 'RPE',
         csb: '通道突破',
+        smc: '聪明钱结构',
         triple_volume: '3倍量',
         stock_analysis: '个股分析',
         gann_trend: '江恩趋势',

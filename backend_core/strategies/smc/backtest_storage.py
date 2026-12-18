@@ -11,7 +11,15 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from .config import (
+    exit_reason_label_zh,
+    retest_pattern_label_zh,
+    signal_type_label_zh,
+)
 from .json_safe import sanitize_for_pg_json
+
+# Excel 打开 CSV 时强制文本，避免代码列丢前导零（与 CSB 导出一致）
+_EXCEL_TEXT_PREFIX = "\u2060"
 
 
 def _as_date(v: Any) -> Optional[date]:
@@ -28,6 +36,15 @@ def _as_date(v: Any) -> Optional[date]:
         return date.fromisoformat(s)
     except ValueError:
         return None
+
+
+def _format_code_for_excel(value: Any) -> str:
+    raw = str(value or "").replace(_EXCEL_TEXT_PREFIX, "").strip()
+    if not raw:
+        return ""
+    if raw.isdigit() and len(raw) <= 6:
+        raw = raw.zfill(6)
+    return f"{_EXCEL_TEXT_PREFIX}{raw}"
 
 
 def export_trades_csv_bytes(trades: Sequence[Dict[str, Any]]) -> bytes:
@@ -61,19 +78,19 @@ def export_trades_csv_bytes(trades: Sequence[Dict[str, Any]]) -> bytes:
         w.writerow(
             [
                 t.get("signal_date") or "",
-                t.get("code") or "",
+                _format_code_for_excel(t.get("code")),
                 t.get("name") or "",
-                t.get("signal_type") or "",
+                signal_type_label_zh(t.get("signal_type")),
                 t.get("score") if t.get("score") is not None else "",
                 t.get("trade_grade") or "",
                 "是" if det.get("sweep_resonance") else "否",
                 "是" if det.get("idm_detected") else "否",
-                det.get("retest_pattern") or "",
+                retest_pattern_label_zh(det.get("retest_pattern")),
                 t.get("entry_date") or "",
                 t.get("entry_price") if t.get("entry_price") is not None else "",
                 t.get("exit_date") or "",
                 t.get("exit_price") if t.get("exit_price") is not None else "",
-                t.get("exit_reason") or "",
+                exit_reason_label_zh(t.get("exit_reason")),
                 t.get("return_pct") if t.get("return_pct") is not None else "",
                 t.get("max_up_pct") if t.get("max_up_pct") is not None else "",
                 t.get("max_drawdown_pct") if t.get("max_drawdown_pct") is not None else "",
@@ -81,7 +98,7 @@ def export_trades_csv_bytes(trades: Sequence[Dict[str, Any]]) -> bytes:
                 "是" if t.get("is_win") else "否",
             ]
         )
-    return buf.getvalue().encode("utf-8")
+    return buf.getvalue().encode("utf-8-sig")
 
 
 class SMCBacktestStorage:
@@ -224,7 +241,39 @@ class SMCBacktestStorage:
         return self.task_to_dict(row, include_logs=include_logs) if row else None
 
     def get_csv_bytes(self, db: Session, task_id: str) -> Optional[bytes]:
-        from backend_api.models import SMCBacktestTask
+        """优先按成交明细现算 CSV（中文标签+代码文本列）；无明细时回退任务内固化字节。"""
+        from backend_api.models import SMCBacktestTask, SMCBacktestTrade
+
+        rows = (
+            db.query(SMCBacktestTrade)
+            .filter(SMCBacktestTrade.task_id == task_id)
+            .order_by(SMCBacktestTrade.signal_date.desc(), SMCBacktestTrade.score.desc())
+            .all()
+        )
+        if rows:
+            items = [
+                {
+                    "code": r.code,
+                    "name": r.name or "",
+                    "signal_date": r.signal_date.isoformat() if r.signal_date else None,
+                    "signal_type": r.signal_type,
+                    "score": r.score,
+                    "trade_grade": r.trade_grade,
+                    "entry_date": r.entry_date.isoformat() if r.entry_date else None,
+                    "entry_price": r.entry_price,
+                    "exit_date": r.exit_date.isoformat() if r.exit_date else None,
+                    "exit_price": r.exit_price,
+                    "exit_reason": r.exit_reason,
+                    "return_pct": r.return_pct,
+                    "max_up_pct": r.max_up_pct,
+                    "max_drawdown_pct": r.max_drawdown_pct,
+                    "hold_days": r.hold_days,
+                    "is_win": r.is_win,
+                    "detail": r.detail if isinstance(r.detail, dict) else {},
+                }
+                for r in rows
+            ]
+            return export_trades_csv_bytes(items)
 
         row = db.query(SMCBacktestTask).filter(SMCBacktestTask.task_id == task_id).first()
         return bytes(row.details_csv_bytes) if (row and row.details_csv_bytes) else None

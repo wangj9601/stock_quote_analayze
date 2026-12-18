@@ -64,36 +64,55 @@
     }
 
     async function openOtherIndicesDrawer() {
+        var mktParam = currentMarket === 'hk' ? 'hk' : 'a';
         var drawer = win.MDrawer.open({
-            title: '其他指数目录',
-            content: '<div id="mIdxCatBody"></div>'
+            title: '其他指数目录（' + (mktParam === 'hk' ? '港股' : 'A股') + '）',
+            content:
+                '<div class="m-field" style="margin-bottom:10px;">' +
+                    '<input type="search" class="m-input" id="mIdxCatSearch" placeholder="输入指数代码或名称过滤" autocomplete="off">' +
+                '</div>' +
+                '<div id="mIdxCatBody"></div>'
         });
         var body = drawer.bodyEl.querySelector('#mIdxCatBody');
-        win.MUI.renderSkeleton(body, 5, 'lines');
-        try {
-            var res = await win.MApi.get('/api/market/index-catalog?market=' + encodeURIComponent(currentMarket), { skipRedirect: true });
-            var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
-            if (!list.length) {
-                var extra = (cachedIndices[currentMarket] || []).slice(4);
-                list = extra;
+        var searchInp = drawer.bodyEl.querySelector('#mIdxCatSearch');
+        var timer = null;
+
+        async function fetchCatalog(kw) {
+            win.MUI.renderSkeleton(body, 5, 'lines');
+            try {
+                var q = new URLSearchParams({ market: mktParam, page: '1', page_size: '60' });
+                if (kw) q.set('keyword', kw);
+                var res = await win.MApi.get('/api/market/index-catalog?' + q.toString(), { skipRedirect: true });
+                var list = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+                if (!list.length && !kw) {
+                    list = (cachedIndices[currentMarket] || []).slice(4);
+                }
+                if (!list.length) {
+                    win.MUI.renderEmpty(body, kw ? '未找到匹配指数' : '暂无更多指数');
+                    return;
+                }
+                body.innerHTML = list.slice(0, 60).map(function (item) {
+                    var code = item.code || item.ts_code || '';
+                    var name = item.name || code;
+                    var pct = item.change_percent != null ? item.change_percent : item.pct_chg;
+                    var href = '/m/index_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&market=' + encodeURIComponent(currentMarket);
+                    return '<a class="m-search-row" href="' + href + '">' +
+                        '<div><div style="font-size:14px;font-weight:600">' + esc(name) + '</div><div class="m-num" style="font-size:11px;color:var(--m-text-muted)">' + esc(code) + '</div></div>' +
+                        '<div class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-weight:600">' + (pct != null ? win.MFormat.pct(pct) : '›') + '</div>' +
+                    '</a>';
+                }).join('');
+            } catch (err) {
+                win.MUI.renderError(body, err.message, function () { fetchCatalog(kw); });
             }
-            if (!list.length) {
-                win.MUI.renderEmpty(body, '暂无更多指数');
-                return;
-            }
-            body.innerHTML = list.slice(0, 60).map(function (item) {
-                var code = item.ts_code || item.code || '';
-                var name = item.name || code;
-                var pct = item.change_percent != null ? item.change_percent : item.pct_chg;
-                var href = '/m/index_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
-                return '<a class="m-search-row" href="' + href + '">' +
-                    '<div><div style="font-size:14px;font-weight:600">' + esc(name) + '</div><div class="m-num" style="font-size:11px;color:var(--m-text-muted)">' + esc(code) + '</div></div>' +
-                    '<div class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-weight:600">' + (pct != null ? win.MFormat.pct(pct) : '›') + '</div>' +
-                '</a>';
-            }).join('');
-        } catch (err) {
-            win.MUI.renderError(body, err.message, openOtherIndicesDrawer);
         }
+
+        if (searchInp) {
+            searchInp.addEventListener('input', function () {
+                if (timer) win.clearTimeout(timer);
+                timer = win.setTimeout(function () { fetchCatalog(searchInp.value.trim()); }, 250);
+            });
+        }
+        fetchCatalog('');
     }
 
     function renderMiniStockList(container, items) {

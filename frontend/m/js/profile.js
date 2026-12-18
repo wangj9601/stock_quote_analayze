@@ -47,8 +47,22 @@
         }
         var channels = perms.filter(function (p) { return /^channel\.[^.]+$/.test(p); });
         var showList = channels.length ? channels : perms.slice(0, 12);
+        var registry = win.PERMISSION_REGISTRY || [];
+        var nameByCode = {};
+        registry.forEach(function (r) {
+            if (r && r.code) nameByCode[r.code] = r.name || r.code;
+        });
+        function permLabel(code) {
+            if (nameByCode[code]) return nameByCode[code];
+            // 未注册时做可读兜底：channel.home → 首页频道
+            var parts = String(code || '').split('.');
+            if (parts[0] === 'channel' && parts.length === 2) {
+                return parts[1] + ' 频道';
+            }
+            return code;
+        }
         permTags.innerHTML = showList.map(function (code) {
-            return '<span class="m-chip" style="height:26px;font-size:11px;">' + esc(code) + '</span>';
+            return '<span class="m-chip" style="height:26px;font-size:11px;" title="' + esc(code) + '">' + esc(permLabel(code)) + '</span>';
         }).join('') + (perms.length > showList.length ? '<span style="font-size:11px;color:var(--m-text-muted);align-self:center;">共 ' + perms.length + ' 项</span>' : '');
     }
 

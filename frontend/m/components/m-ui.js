@@ -150,9 +150,8 @@
             }
         }
 
-        if (items.length) {
-            setItems(items);
-        }
+        // 空数组也必须走 setItems，否则会残留骨架屏/旧列表，永远不出现空态
+        setItems(items);
 
         return {
             setItems: setItems,

@@ -11,6 +11,42 @@
     var curCat = 'ma';
     var cachedRows = [];
 
+    var FIELD_LABELS = {
+        date: '日期',
+        trade_date: '交易日期',
+        ma5: 'MA5', ma10: 'MA10', ma20: 'MA20', ma30: 'MA30',
+        ma60: 'MA60', ma120: 'MA120', ma200: 'MA200',
+        dif: 'DIF', dea: 'DEA', macd: 'MACD柱', ema12: 'EMA12', ema26: 'EMA26',
+        k: 'K', d: 'D', j: 'J', rsv: 'RSV',
+        rsi6: 'RSI6', rsi12: 'RSI12', rsi24: 'RSI24',
+        upper: '布林上轨', mid: '布林中轨', lower: '布林下轨',
+        mavol5: '成交量MA5', mavol10: '成交量MA10', mavol20: '成交量MA20',
+        mavol30: '成交量MA30', mavol60: '成交量MA60', mavol120: '成交量MA120', mavol200: '成交量MA200',
+        macro_displacement_delta: '宏观位移Δ',
+        instant_deviation: '即时偏离度',
+        rising_days_z: '上涨天数Z',
+        falling_days_f: '下跌天数F',
+        efficiency_m20_minus_m: '进出效率',
+        bias: '乖离率',
+        ma20_d: 'MA20',
+        mavol20_m: '成交量MA20'
+    };
+
+    function labelOf(k) {
+        if (FIELD_LABELS[k]) return FIELD_LABELS[k];
+        if (win.MTraceShell && typeof win.MTraceShell.formatKey === 'function') {
+            return win.MTraceShell.formatKey(k);
+        }
+        return k;
+    }
+
+    function fmtVal(v) {
+        if (typeof v === 'number' && isFinite(v)) {
+            return Number.isInteger(v) ? String(v) : Number(v).toFixed(3);
+        }
+        return String(v);
+    }
+
     function renderRows() {
         var box = doc.getElementById('mIndDataBody');
         if (!cachedRows.length) {
@@ -29,14 +65,18 @@
                 var keys = Object.keys(r).filter(function (k) {
                     return k.toLowerCase().indexOf(curCat) !== -1 && r[k] != null;
                 }).slice(0, 4);
-                if (!keys.length) keys = Object.keys(r).filter(function (k) { return k !== 'date' && k !== 'trade_date' && r[k] != null; }).slice(0, 4);
+                if (!keys.length) {
+                    keys = Object.keys(r).filter(function (k) {
+                        return k !== 'date' && k !== 'trade_date' && r[k] != null;
+                    }).slice(0, 4);
+                }
                 card.innerHTML =
                     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
                         '<span class="m-num" style="font-weight:700">' + esc(d) + '</span>' +
                         '<a class="m-chip" style="height:26px;" href="/m/indicator_details.html?code=' + encodeURIComponent(code) + '&date=' + encodeURIComponent(d) + '">当日详情 ›</a>' +
                     '</div>' +
                     '<div class="m-grid-2">' + keys.map(function (k) {
-                        return '<div style="font-size:12px;"><span style="color:var(--m-text-muted)">' + esc(k) + '：</span><span class="m-num">' + esc(r[k]) + '</span></div>';
+                        return '<div style="font-size:12px;"><span style="color:var(--m-text-muted)">' + esc(labelOf(k)) + '：</span><span class="m-num">' + esc(fmtVal(r[k])) + '</span></div>';
                     }).join('') + '</div>';
                 return card;
             }

@@ -203,6 +203,26 @@ class SMCStrategyApiService {
   backtestExportUrl(taskId: string) {
     return `${API_BASE}${PREFIX}/backtests/${taskId}/export`
   }
+
+  async downloadBacktestCsv(taskId: string): Promise<void> {
+    const response = await fetch(this.backtestExportUrl(taskId), {
+      method: 'GET',
+      headers: this.getAuthHeaders(),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: `导出失败 (${response.status})` }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : err.message || '导出失败')
+    }
+    const blob = await response.blob()
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `smc_backtest_${taskId}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.URL.revokeObjectURL(url)
+  }
 }
 
 export const smcStrategyApiService = new SMCStrategyApiService()
