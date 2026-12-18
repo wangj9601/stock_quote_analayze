@@ -5083,6 +5083,12 @@ html.analysis-popup-window .analysis-tabs {
 .dr-table th, .dr-table td { border-bottom: 1px solid #eef2f6; padding: 0.48rem 0.65rem; text-align: left; vertical-align: middle; }
 .dr-table th { background: #f8fafc; color: #475569; font-weight: 600; font-size: 0.78rem; }
 .dr-table th.num, .dr-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dr-table tbody tr.dr-smc-side-head td {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
 .dr-table tbody tr:last-child td { border-bottom: none; }
 .dr-table tbody tr:hover td { background: #f8fafc; }
 .dr-table .is-ok { color: #15803d; font-weight: 600; }

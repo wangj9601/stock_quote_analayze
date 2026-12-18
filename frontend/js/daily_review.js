@@ -813,6 +813,83 @@ const DailyReviewPage = {
         }
     },
 
+    smcTradeGradeSide(row) {
+        const side = String((row && row.trade_side) || '').trim().toLowerCase();
+        if (side === 'short' || side === 'long') return side;
+        return String((row && row.direction) || '').trim().toLowerCase() === 'bearish' ? 'short' : 'long';
+    },
+
+    smcTradeGradeRowHtml(r) {
+        const zone =
+            r.trade_zone_low != null
+                ? `${this.escapeHtml(r.trade_zone_label || r.trade_zone_kind || '')} [${this.fmt(r.trade_zone_low)}–${this.fmt(r.trade_zone_high)}]`
+                : '--';
+        const side = this.smcTradeGradeSide(r);
+        return `<tr class="${side === 'short' ? 'dr-smc-side-short' : 'dr-smc-side-long'}">
+                        <td>${this.stockCell(r)}</td>
+                        <td>${this.escapeHtml(r.trade_grade || '--')}</td>
+                        <td>${this.escapeHtml(r.trade_side_label || r.trade_side || '--')}</td>
+                        <td>${this.escapeHtml(r.event_key_label || r.event_key || '--')}</td>
+                        <td class="num">${this.signed(r.excess_pct)}</td>
+                        <td>${zone}</td>
+                        <td>${this.escapeHtml(r.trade_hint || '')}</td>
+                        <td class="dr-op-cell">${this.smcTradeGradeObserveBtn(r)}</td>
+                    </tr>`;
+    },
+
+    smcTradeGradeTableHtml(items) {
+        const shorts = [];
+        const longs = [];
+        (items || []).forEach((r) => {
+            if (this.smcTradeGradeSide(r) === 'short') shorts.push(r);
+            else longs.push(r);
+        });
+        const section = (title, rows) => {
+            if (!rows.length) return '';
+            return (
+                `<tr class="dr-smc-side-head"><td colspan="8">${this.escapeHtml(title)} ${rows.length}</td></tr>` +
+                rows.map((r) => this.smcTradeGradeRowHtml(r)).join('')
+            );
+        };
+        // 做空条数通常更少，单独成组并放在前面，避免被做多超幅榜淹没。
+        return section('做空/回避观察', shorts) + section('做多观察', longs);
+    },
+
+    async fetchSmcTradeGradeAll(tradeDate, includeBos) {
+        const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+        const pageSize = 200;
+        let page = 1;
+        let items = [];
+        let pack = {};
+        while (page <= 20) {
+            const q = new URLSearchParams({
+                trade_date: tradeDate,
+                exclude_st: 'true',
+                market_type: 'CN',
+                period: 'daily',
+                page: String(page),
+                page_size: String(pageSize),
+            });
+            if (includeBos) q.set('include_bos_continuation', 'true');
+            const resp = await fetchFn(
+                `${this.API_BASE_URL}/api/market_review/smc-trade-grade?${q}`
+            );
+            const payload = await resp.json().catch(() => ({}));
+            if (!resp.ok || !payload.success) {
+                const err = new Error(payload.message || '交易级 SMC 加载失败');
+                err.payload = payload;
+                throw err;
+            }
+            pack = payload.data || {};
+            const chunk = pack.items || [];
+            items = items.concat(chunk);
+            const total = Number(pack.total || 0);
+            if (!chunk.length || items.length >= total) break;
+            page += 1;
+        }
+        return { pack, items };
+    },
+
     async loadSmcTradeGrade() {
         const summary = document.getElementById('drSmcTradeGradeSummary');
         const body = document.getElementById('drSmcTradeGradeBody');
@@ -829,29 +906,10 @@ const DailyReviewPage = {
         const bosEl = document.getElementById('drSmcIncludeBos');
         const includeBos = !!(bosEl && bosEl.checked);
         try {
-            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
-            const q = new URLSearchParams({
-                trade_date: d,
-                exclude_st: 'true',
-                market_type: 'CN',
-                period: 'daily',
-                page: '1',
-                page_size: '50',
-            });
-            if (includeBos) q.set('include_bos_continuation', 'true');
-            const resp = await fetchFn(
-                `${this.API_BASE_URL}/api/market_review/smc-trade-grade?${q}`
-            );
-            const payload = await resp.json().catch(() => ({}));
-            if (!resp.ok || !payload.success) {
-                if (summary) summary.textContent = payload.message || '交易级 SMC 加载失败';
-                body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载失败</td></tr>';
-                this._smcTradeGradeRowsByCode = Object.create(null);
-                return;
-            }
-            const pack = payload.data || {};
-            const items = pack.items || [];
-            const total = pack.total || 0;
+            const loaded = await this.fetchSmcTradeGradeAll(d, includeBos);
+            const pack = loaded.pack || {};
+            const items = loaded.items || [];
+            const total = pack.total || items.length || 0;
             const bull = (pack.summary && pack.summary.bullish) || 0;
             const bear = (pack.summary && pack.summary.bearish) || 0;
             if (summary) {
@@ -871,24 +929,7 @@ const DailyReviewPage = {
                 if (code) byCode[code] = r;
             });
             this._smcTradeGradeRowsByCode = byCode;
-            body.innerHTML = items
-                .map((r) => {
-                    const zone =
-                        r.trade_zone_low != null
-                            ? `${this.escapeHtml(r.trade_zone_label || r.trade_zone_kind || '')} [${this.fmt(r.trade_zone_low)}–${this.fmt(r.trade_zone_high)}]`
-                            : '--';
-                    return `<tr>
-                        <td>${this.stockCell(r)}</td>
-                        <td>${this.escapeHtml(r.trade_grade || '--')}</td>
-                        <td>${this.escapeHtml(r.trade_side_label || r.trade_side || '--')}</td>
-                        <td>${this.escapeHtml(r.event_key_label || r.event_key || '--')}</td>
-                        <td class="num">${this.signed(r.excess_pct)}</td>
-                        <td>${zone}</td>
-                        <td>${this.escapeHtml(r.trade_hint || '')}</td>
-                        <td class="dr-op-cell">${this.smcTradeGradeObserveBtn(r)}</td>
-                    </tr>`;
-                })
-                .join('');
+            body.innerHTML = this.smcTradeGradeTableHtml(items);
             this.bindSmcTradeGradeObserve(body);
         } catch (e) {
             console.warn('[daily_review] loadSmcTradeGrade failed', e);

@@ -79,7 +79,7 @@ const AnalysisPage = {
         ],
         'market-review': [
             'js/page_scroll_fab.js',
-            'js/daily_review.js?v=20260314-smc-observe',
+            'js/daily_review.js?v=20261218-smc-sides',
             'js/period_review.js?v=20261212-period-observe',
         ],
         'technical-tools': [
