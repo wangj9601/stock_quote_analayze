@@ -68,7 +68,7 @@ const AnalysisPage = {
         ],
         recommend: [
             'js/structure_list.js?v=20261206-dedupe',
-            'js/recommend.js?v=20261208-detail-polish',
+            'js/recommend.js?v=20261219-structure-recompute',
         ],
         'market-analysis': [
             'js/echarts.min.js',

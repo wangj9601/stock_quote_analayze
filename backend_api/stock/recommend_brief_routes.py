@@ -29,6 +29,11 @@ class AddObserveFromBriefRequest(BaseModel):
     snapshot: Optional[Dict[str, Any]] = None
 
 
+class StructureRecomputeRequest(BaseModel):
+    asof_date: Optional[str] = Field(default=None, description="截至日 YYYY-MM-DD，空则用最近交易日")
+    horizon: str = Field(default="daily", description="daily|weekly|monthly")
+
+
 @router.get("/brief")
 def get_recommend_brief(
     horizon: str = Query("daily", description="daily|weekly|monthly"),
@@ -200,6 +205,51 @@ def get_structure_ideas(
         }
     if not data.get("ideas"):
         raise HTTPException(status_code=404, detail="暂无该日期结构资金清单")
+    return {"success": True, "data": data}
+
+
+@router.post("/structure-ideas/recompute")
+def recompute_structure_ideas_api(
+    body: StructureRecomputeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _: None = Depends(require_permission("channel.analyze.tab.recommend")),
+):
+    """按截至日重算结构资金清单。每日、每周、每月都可触发，覆盖该日已有清单。"""
+    from backend_core.recommend.structure_recompute import (
+        StructureRecomputeBusy,
+        recompute_structure_ideas,
+    )
+
+    try:
+        data = recompute_structure_ideas(
+            db,
+            asof_date=body.asof_date,
+            horizon=body.horizon,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e) or "参数无效")
+    except StructureRecomputeBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        logger.exception(
+            "结构资金重新计算失败 user=%s asof=%s horizon=%s",
+            getattr(current_user, "id", None),
+            body.asof_date,
+            body.horizon,
+        )
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail=f"结构资金重新计算失败: {e}")
+    logger.info(
+        "结构资金重新计算完成 user=%s asof=%s horizon=%s withheld=%s",
+        getattr(current_user, "id", None),
+        data.get("asof_date"),
+        data.get("horizon"),
+        data.get("withheld"),
+    )
     return {"success": True, "data": data}
 
 

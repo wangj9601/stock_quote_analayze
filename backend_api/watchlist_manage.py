@@ -353,6 +353,166 @@ async def get_watchlist(
         return JSONResponse({'success': False, 'message': str(e)}, status_code=500)
 
 
+def _watchlist_card_codes(db: Session, user_id: int) -> List[str]:
+    rows = (
+        db.query(Watchlist.stock_code)
+        .filter(Watchlist.user_id == user_id)
+        .order_by(desc(Watchlist.created_at))
+        .all()
+    )
+    out: List[str] = []
+    seen = set()
+    for (raw,) in rows:
+        code = str(raw or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        out.append(code)
+    return out
+
+
+def _latest_rs_for_codes(db: Session, codes: List[str], *, hk: bool) -> dict:
+    """按代码取最新一条 RS 评级。缺表或缺数据时返回空字典。"""
+    from sqlalchemy import bindparam, text
+
+    from backend_core.indicators.rs_rating.config import strength_label
+
+    if not codes:
+        return {}
+    table = "rs_ratings_hk" if hk else "rs_ratings"
+    market_clause = "" if hk else "AND r.market_type = 'CN'"
+    stmt = text(
+        f"""
+        SELECT r.code, r.date, r.rs_rating
+        FROM {table} r
+        INNER JOIN (
+            SELECT code, MAX(date) AS date
+            FROM {table}
+            WHERE code IN :codes
+            {"AND market_type = 'CN'" if not hk else ""}
+            GROUP BY code
+        ) latest ON latest.code = r.code AND latest.date = r.date
+        WHERE r.code IN :codes
+        {market_clause}
+        """
+    ).bindparams(bindparam("codes", expanding=True))
+    try:
+        rows = db.execute(stmt, {"codes": list(codes)}).fetchall()
+    except Exception as exc:
+        logger.debug("[watchlist] 读取 RS 评级失败: %s", exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {}
+    out = {}
+    for code, dt, rating in rows:
+        key = str(code or "").strip()
+        if not key:
+            continue
+        rating_i = int(rating) if rating is not None else None
+        out[key] = {
+            "rs_rating": rating_i,
+            "rs_date": str(dt)[:10] if dt is not None else None,
+            "strength_label": strength_label(rating_i),
+        }
+    return out
+
+
+def _latest_smc_for_codes(db: Session, codes: List[str], market_type: str) -> dict:
+    """按代码取最近一条日线 SMC 结构事件。"""
+    from sqlalchemy import bindparam, text
+
+    if not codes:
+        return {}
+    stmt = text(
+        """
+        SELECT e.code, e.trade_date, e.event_key, e.event_key_label, e.direction, e.event_type
+        FROM smc_structure_events e
+        INNER JOIN (
+            SELECT code, MAX(trade_date) AS trade_date
+            FROM smc_structure_events
+            WHERE market_type = :mkt
+              AND period = 'daily'
+              AND code IN :codes
+            GROUP BY code
+        ) latest ON latest.code = e.code AND latest.trade_date = e.trade_date
+        WHERE e.market_type = :mkt
+          AND e.period = 'daily'
+          AND e.code IN :codes
+        """
+    ).bindparams(bindparam("codes", expanding=True))
+    try:
+        rows = db.execute(stmt, {"mkt": market_type, "codes": list(codes)}).fetchall()
+    except Exception as exc:
+        logger.debug("[watchlist] 读取最近 SMC 事件失败: %s", exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {}
+    out = {}
+    for code, trade_date, event_key, label, direction, event_type in rows:
+        key = str(code or "").strip()
+        if not key or key in out:
+            continue
+        td = trade_date.isoformat() if hasattr(trade_date, "isoformat") else str(trade_date or "")[:10]
+        out[key] = {
+            "trade_date": td,
+            "event_key": str(event_key or ""),
+            "event_key_label": str(label or event_key or ""),
+            "direction": str(direction or ""),
+            "event_type": str(event_type or ""),
+            "period": "daily",
+        }
+    return out
+
+
+@router.get("/card-context", response_model=None)
+async def get_watchlist_card_context(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """自选股卡片旁证：最新 RS 评级，以及最近一条日线 SMC 结构事件。"""
+    from backend_api.utils.equity_code import infer_market_type, normalize_equity_code
+
+    raw_codes = _watchlist_card_codes(db, int(current_user.id))
+    if not raw_codes:
+        return JSONResponse({"success": True, "data": {}})
+
+    cn_codes: List[str] = []
+    hk_codes: List[str] = []
+    norm_of = {}
+    for raw in raw_codes:
+        norm = normalize_equity_code(raw) or raw
+        norm_of[raw] = norm
+        market = infer_market_type(norm)
+        if market == "HK":
+            hk_codes.append(norm)
+        elif market == "CN":
+            cn_codes.append(norm)
+
+    rs_map = {}
+    rs_map.update(_latest_rs_for_codes(db, cn_codes, hk=False))
+    rs_map.update(_latest_rs_for_codes(db, hk_codes, hk=True))
+    smc_map = {}
+    smc_map.update(_latest_smc_for_codes(db, cn_codes, "CN"))
+    smc_map.update(_latest_smc_for_codes(db, hk_codes, "HK"))
+
+    data = {}
+    for raw in raw_codes:
+        norm = norm_of.get(raw) or raw
+        rs = rs_map.get(norm) or rs_map.get(raw) or {}
+        smc = smc_map.get(norm) or smc_map.get(raw)
+        data[raw] = {
+            "rs_rating": rs.get("rs_rating"),
+            "rs_date": rs.get("rs_date"),
+            "strength_label": rs.get("strength_label"),
+            "smc_event": smc,
+        }
+    return JSONResponse({"success": True, "data": data})
+
+
 @router.get("/codes", response_model=None)
 async def get_watchlist_codes(
     current_user: User = Depends(get_current_user),

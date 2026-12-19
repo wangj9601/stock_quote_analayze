@@ -183,6 +183,51 @@ body.ops-map[data-channel="watchlist"] .change-percent.negative {
     color: var(--color-fall) !important;
 }
 
+body.ops-map[data-channel="watchlist"] .wl-card-context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: -0.35rem 0 0.75rem;
+}
+
+body.ops-map[data-channel="watchlist"] .wl-rs-hint,
+body.ops-map[data-channel="watchlist"] .wl-smc-hint {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 2px 6px;
+    border: 1px solid rgba(217, 226, 236, 0.18);
+    border-radius: 1px;
+    background: rgba(217, 226, 236, 0.04);
+    color: var(--ops-ink);
+    font-family: var(--font-mark);
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+    white-space: nowrap;
+}
+
+body.ops-map[data-channel="watchlist"] .wl-rs-hint.is-empty,
+body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-empty {
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-bull {
+    color: var(--color-rise);
+    border-color: rgba(194, 59, 59, 0.35);
+}
+
+body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-bear {
+    color: var(--color-fall);
+    border-color: rgba(47, 158, 107, 0.35);
+}
+
+body.ops-map[data-channel="watchlist"] .stocks-list .wl-smc-hint {
+    max-width: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 body.ops-map[data-channel="watchlist"] .stock-card .stock-details {
     background: rgba(217, 226, 236, 0.04) !important;
     border: 1px solid rgba(217, 226, 236, 0.1) !important;
@@ -215,6 +260,24 @@ body.ops-map[data-channel="watchlist"] .trade-btn:hover {
 }
 
 /* 列表视图表格 */
+body.ops-map[data-channel="watchlist"] .stocks-list {
+    overflow-x: auto;
+}
+
+body.ops-map[data-channel="watchlist"] .stocks-list .table {
+    min-width: 1080px;
+}
+
+body.ops-map[data-channel="watchlist"] .stocks-list .stock-info-cell {
+    min-width: 6.5rem;
+}
+
+body.ops-map[data-channel="watchlist"] .stocks-list .stock-name,
+body.ops-map[data-channel="watchlist"] .stocks-list .stock-code {
+    display: block;
+    white-space: nowrap;
+}
+
 body.ops-map[data-channel="watchlist"] .table th {
     background: var(--ops-table-head, rgba(217, 226, 236, 0.04)) !important;
     color: var(--ops-ink-muted) !important;
@@ -303,6 +366,6 @@ body.ops-map[data-channel="watchlist"] textarea {
     }
 
     body.ops-map[data-channel="watchlist"] .table {
-        min-width: 640px;
+        min-width: 1080px;
     }
 }

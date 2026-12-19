@@ -194,22 +194,96 @@ function renderOpsNoticeItems(items) {
     }).join('');
 }
 
-async function initOpsNoticeBar() {
+let opsNoticeLoadSeq = 0;
+let opsNoticeRenderSeq = 0;
+
+function hideOpsNoticeBar(bar, track) {
+    opsNoticeRenderSeq += 1;
+    bar.hidden = true;
+    track.innerHTML = '';
+    track.classList.remove('is-scrolling');
+    document.documentElement.style.removeProperty('--ops-notice-h');
+}
+
+function releaseOpsNoticeFocus(track) {
+    const active = document.activeElement;
+    if (active && track && track.contains(active) && typeof active.blur === 'function') {
+        active.blur();
+    }
+}
+
+function normalizeOpsNoticeDuration(duration) {
+    const raw = String(duration == null ? '' : duration).trim();
+    if (!raw) return '56s';
+    return /s$/i.test(raw) ? raw : `${raw}s`;
+}
+
+function startOpsNoticeMarquee(track, duration) {
+    track.style.setProperty('--ops-notice-duration', normalizeOpsNoticeDuration(duration));
+    track.classList.remove('is-scrolling');
+    // 强制重排，避免列表重绘后动画停在 paused / 旧时间轴上
+    void track.offsetWidth;
+    track.classList.add('is-scrolling');
+}
+
+function resumeOpsNoticeMarquee() {
+    const track = document.getElementById('opsNoticeTrack');
+    if (!track || !track.classList.contains('is-scrolling')) return;
+    releaseOpsNoticeFocus(track);
+    const running = track.getAnimations()[0];
+    const currentTime = running && typeof running.currentTime === 'number' ? running.currentTime : 0;
+    const duration = getComputedStyle(track).getPropertyValue('--ops-notice-duration').trim()
+        || track.style.getPropertyValue('--ops-notice-duration')
+        || '56s';
+    startOpsNoticeMarquee(track, duration);
+    const restarted = track.getAnimations()[0];
+    if (restarted && currentTime > 0) {
+        try {
+            restarted.currentTime = currentTime;
+        } catch (err) {
+            // 个别浏览器不接受回写时间轴，保持从头滚动即可
+        }
+    }
+}
+
+function renderOpsNoticeTrack(bar, track, html) {
+    const seq = ++opsNoticeRenderSeq;
+    releaseOpsNoticeFocus(track);
+    track.classList.remove('is-scrolling');
+    track.innerHTML = html;
+    bar.hidden = false;
+    document.documentElement.style.setProperty('--ops-notice-h', '30px');
+
+    requestAnimationFrame(() => {
+        if (seq !== opsNoticeRenderSeq) return;
+        const viewport = bar.querySelector('.ops-notice-viewport');
+        const needScroll = viewport && track.scrollWidth > viewport.clientWidth * 1.15;
+        if (needScroll) {
+            // 复制一份做无缝环形滚动
+            track.innerHTML = html + html;
+            // 基准时长 ×2：滚动速度约为原先一半
+            const duration = Math.max(36, Math.min(120, Math.round(track.scrollWidth / 20)));
+            startOpsNoticeMarquee(track, duration);
+        } else {
+            track.classList.remove('is-scrolling');
+        }
+    });
+}
+
+async function initOpsNoticeBar(options) {
+    const force = !!(options && options.force);
     const bar = document.getElementById('opsNoticeBar');
     const track = document.getElementById('opsNoticeTrack');
-    if (!bar || !track || bar.dataset.bound === '1') return;
+    if (!bar || !track) return;
+    if (!force && bar.dataset.bound === '1') return;
     bar.dataset.bound = '1';
 
-    const hide = () => {
-        bar.hidden = true;
-        track.innerHTML = '';
-        track.classList.remove('is-scrolling');
-        document.documentElement.style.removeProperty('--ops-notice-h');
-    };
+    const seq = ++opsNoticeLoadSeq;
+    const keepVisibleOnError = force && !bar.hidden && track.childElementCount > 0;
 
     const token = localStorage.getItem('access_token');
     if (!token) {
-        hide();
+        hideOpsNoticeBar(bar, track);
         return;
     }
 
@@ -220,43 +294,44 @@ async function initOpsNoticeBar() {
         const url = `${apiBase}/api/analysis/smc-events/watchlist-recent?trading_days=5&period=daily`;
         const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
         const resp = await fetchFn(url, { skipRedirect: true });
+        if (seq !== opsNoticeLoadSeq) return;
         if (!resp || !resp.ok) {
-            hide();
+            if (keepVisibleOnError) {
+                resumeOpsNoticeMarquee();
+                return;
+            }
+            hideOpsNoticeBar(bar, track);
             return;
         }
         const body = await resp.json();
+        if (seq !== opsNoticeLoadSeq) return;
         const items = (body && body.success && body.data && Array.isArray(body.data.items))
             ? body.data.items
             : [];
         if (!items.length) {
-            hide();
+            hideOpsNoticeBar(bar, track);
             return;
         }
 
-        const html = renderOpsNoticeItems(items);
-        track.innerHTML = html;
-        bar.hidden = false;
-        document.documentElement.style.setProperty('--ops-notice-h', '30px');
-
-        requestAnimationFrame(() => {
-            const viewport = bar.querySelector('.ops-notice-viewport');
-            const needScroll = viewport && track.scrollWidth > viewport.clientWidth * 1.15;
-            if (needScroll) {
-                // 复制一份做无缝环形滚动
-                track.innerHTML = html + html;
-                track.classList.add('is-scrolling');
-                // 基准时长 ×2：滚动速度约为原先一半
-                const duration = Math.max(36, Math.min(120, Math.round(track.scrollWidth / 20)));
-                track.style.setProperty('--ops-notice-duration', `${duration}s`);
-            } else {
-                track.classList.remove('is-scrolling');
-            }
-        });
+        renderOpsNoticeTrack(bar, track, renderOpsNoticeItems(items));
     } catch (err) {
+        if (seq !== opsNoticeLoadSeq) return;
         console.warn('加载 SMC 通知失败', err);
-        hide();
+        if (keepVisibleOnError) {
+            resumeOpsNoticeMarquee();
+            return;
+        }
+        hideOpsNoticeBar(bar, track);
     }
 }
+
+function refreshOpsNoticeBar() {
+    resumeOpsNoticeMarquee();
+    return initOpsNoticeBar({ force: true });
+}
+
+window.refreshOpsNoticeBar = refreshOpsNoticeBar;
+window.resumeOpsNoticeMarquee = resumeOpsNoticeMarquee;
 
 function initOpsOverlayBar() {
     const bar = document.getElementById('opsOverlayBar');

@@ -156,6 +156,21 @@
     margin-top: 2px;
 }
 
+.m-wl-context {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.m-wl-context.is-bull {
+    color: var(--m-up);
+}
+
+.m-wl-context.is-bear {
+    color: var(--m-down);
+}
+
 .m-pct-box {
     min-width: 76px;
     height: 32px;

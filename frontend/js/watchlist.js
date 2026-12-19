@@ -79,18 +79,29 @@ const WatchlistPage = {
                 });
                 console.log('stocksData:', this.stocksData);
                 await this.enrichMarginSignals();
+                await this.enrichCardContext();
             } else {
                 this.stocksData = [];
             }
             // 加在这里：数据加载后立即刷新页面
             this.updateStockCount();
             this.renderStocks();
+            this.refreshNoticeBar();
         } catch (e) {
             console.error('加载自选股数据异常:', e);
             this.stocksData = [];
             // 加在这里：数据加载后立即刷新页面
             this.updateStockCount();
             this.renderStocks();
+            this.refreshNoticeBar();
+        }
+    },
+
+    refreshNoticeBar() {
+        if (typeof window.refreshOpsNoticeBar === 'function') {
+            window.refreshOpsNoticeBar();
+        } else if (typeof window.resumeOpsNoticeMarquee === 'function') {
+            window.resumeOpsNoticeMarquee();
         }
     },
 
@@ -113,6 +124,75 @@ const WatchlistPage = {
     marginBadgeHtml(stock) {
         if (typeof MarginUI === 'undefined') return '';
         return MarginUI.badgeHtml(stock && stock.margin_signal, { hideEmpty: true });
+    },
+
+    async enrichCardContext() {
+        if (!Array.isArray(this.stocksData) || !this.stocksData.length) return;
+        try {
+            const res = await authFetch(`${API_BASE_URL}/api/watchlist/card-context`);
+            const result = await res.json();
+            const map = (result && result.success && result.data) || {};
+            this.stocksData.forEach((s) => {
+                const ctx = this.lookupCardContext(map, s.code);
+                s.rs_rating = ctx && ctx.rs_rating != null ? ctx.rs_rating : null;
+                s.rs_date = ctx && ctx.rs_date ? ctx.rs_date : null;
+                s.strength_label = ctx && ctx.strength_label ? ctx.strength_label : null;
+                s.smc_event = ctx && ctx.smc_event ? ctx.smc_event : null;
+            });
+        } catch (e) {
+            console.warn('自选股 RS / SMC 旁证加载失败', e);
+        }
+    },
+
+    lookupCardContext(map, code) {
+        if (!map || code == null) return null;
+        if (map[code]) return map[code];
+        const raw = String(code).trim();
+        if (map[raw]) return map[raw];
+        if (/^\d{1,6}$/.test(raw)) {
+            const cn = raw.padStart(6, '0');
+            if (map[cn]) return map[cn];
+            if (raw.length <= 5) {
+                const hk = raw.padStart(5, '0');
+                if (map[hk]) return map[hk];
+            }
+        }
+        return null;
+    },
+
+    escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    },
+
+    rsHintHtml(stock) {
+        const rating = stock && stock.rs_rating;
+        if (rating == null || rating === '') {
+            return '<span class="wl-rs-hint is-empty" title="暂无 RS 评级，需日终预计算">RS --</span>';
+        }
+        const label = stock.strength_label ? ` ${this.escapeHtml(stock.strength_label)}` : '';
+        const date = stock.rs_date ? `，截至 ${this.escapeHtml(stock.rs_date)}` : '';
+        return `<span class="wl-rs-hint" title="相对强度评级 ${this.escapeHtml(rating)}${label}${date}。1–99，越高表示相对越强">RS ${this.escapeHtml(rating)}${label}</span>`;
+    },
+
+    smcHintHtml(stock) {
+        const ev = stock && stock.smc_event;
+        if (!ev || !ev.trade_date) {
+            return '<span class="wl-smc-hint is-empty" title="暂无日线 SMC 结构事件">SMC --</span>';
+        }
+        const dir = String(ev.direction || '').toLowerCase();
+        const tone = dir === 'bullish' ? 'is-bull' : dir === 'bearish' ? 'is-bear' : '';
+        const label = ev.event_key_label || ev.event_key || '结构事件';
+        const date = String(ev.trade_date).slice(5);
+        const title = `${ev.trade_date} 日线 ${label}`;
+        return `<span class="wl-smc-hint ${tone}" title="${this.escapeHtml(title)}">SMC ${this.escapeHtml(date)} ${this.escapeHtml(label)}</span>`;
+    },
+
+    cardContextHtml(stock) {
+        return `<div class="wl-card-context">${this.rsHintHtml(stock)}${this.smcHintHtml(stock)}</div>`;
     },
 
     // 修改初始化方法
@@ -358,6 +438,7 @@ const WatchlistPage = {
                     <span class="price-change ${this.getChangeClass(stock.change)}">${this.formatChange(stock.change)}</span>
                     <span class="change-percent ${this.getChangeClass(stock.percent)}">${this.formatPercent(stock.percent)}</span>
                 </div>
+                ${this.cardContextHtml(stock)}
                 <div class="stock-details">
                     <div class="detail-row">
                         <span>今开</span>
@@ -395,7 +476,7 @@ const WatchlistPage = {
             : this.stocksData.filter(stock => stock.group === this.selectedGroup));
 
         if (!filteredStocks.length) {
-            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#888;font-size:1.2em;">暂无自选股</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#888;font-size:1.2em;">暂无自选股</td></tr>';
             return;
         }
 
@@ -410,6 +491,8 @@ const WatchlistPage = {
                 <td class="${this.getPriceColorClass(stock.price, stock.pre_close)}">${this.formatPrice(stock.price)}</td>
                 <td class="${this.getChangeClass(stock.change)}">${this.formatChange(stock.change)}</td>
                 <td class="${this.getChangeClass(stock.percent)}">${this.formatPercent(stock.percent)}</td>
+                <td>${this.rsHintHtml(stock)}</td>
+                <td>${this.smcHintHtml(stock)}</td>
                 <td>${this.formatPrice(stock.open)}</td>
                 <td class="positive">${this.formatPrice(stock.high)}</td>
                 <td class="negative">${this.formatPrice(stock.low)}</td>
@@ -445,6 +528,10 @@ const WatchlistPage = {
     // 隐藏添加自选股弹窗
     hideAddStockModal() {
         const modal = document.getElementById('addStockModal');
+        const active = document.activeElement;
+        if (active && modal.contains(active) && typeof active.blur === 'function') {
+            active.blur();
+        }
         modal.classList.remove('active');
         modal.querySelector('.stock-search-input').value = '';
         document.querySelector('.search-suggestions').style.display = 'none';

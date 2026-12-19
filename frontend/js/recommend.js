@@ -747,7 +747,7 @@
           ? "当前思路 / 立场 / 角色筛选下无条目，可放宽筛选条件"
           : "当前立场 / 角色筛选下无条目，可放宽筛选条件";
       } else if (state.source === "structure") {
-        msg = "该日结构资金清单为空，请确认日终推荐已生成或在管理端重跑";
+        msg = "该日结构资金清单为空，可点「重新计算」生成";
       }
       tbody.innerHTML = `<tr><td colspan="13" class="empty">${msg}</td></tr>`;
       return;
@@ -892,6 +892,70 @@
     }
   }
 
+  function horizonLabel(hz) {
+    if (hz === "weekly") return "每周推荐";
+    if (hz === "monthly") return "每月推荐";
+    return "每日推荐";
+  }
+
+  async function recomputeStructure() {
+    const btn = document.getElementById("btnRecomputeStructure");
+    const btnRefresh = document.getElementById("btnRefresh");
+    if (btn && btn.disabled) return;
+    const asof = state.asof || "";
+    const hz = state.horizon || "daily";
+    const dayText = asof || "最近交易日";
+    const closeHint = hz === "daily"
+      ? ""
+      : `${horizonLabel(hz)}未到收盘日时，重算后仍按规则暂不出数。`;
+    const ok = window.confirm(
+      `将按截至日 ${dayText} 重新计算结构资金清单，并覆盖该日已有结果。每日、每周、每月读取同一份截至日清单。${closeHint}是否继续？`
+    );
+    if (!ok) return;
+    setBusy(btn, true, "计算中…");
+    if (btnRefresh) btnRefresh.disabled = true;
+    showTableMessage("正在重新计算结构资金清单…");
+    try {
+      const res = await fetchFn(`${API_BASE}/api/recommend/structure-ideas/recompute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          asof_date: asof || null,
+          horizon: hz,
+        }),
+      });
+      if (res.status === 401 || res.status === 403) {
+        showTableMessage(authErrorMessage(res.status), true);
+        return;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const detail = json && (json.detail || json.message);
+        const msg = typeof detail === "string" && detail ? detail : `重新计算失败（HTTP ${res.status}）`;
+        toast(msg, "error");
+        showTableMessage(msg, true);
+        return;
+      }
+      const data = json.data || {};
+      if (data.asof_date) state.asof = data.asof_date;
+      await loadAsofDates();
+      await loadStructure();
+      const withheldMsg = HORIZON_WITHHELD[data.withheld] || "";
+      if (withheldMsg) {
+        toast(`已重新计算 ${data.asof_date || dayText} 的结构资金清单。${withheldMsg}`, "info");
+      } else {
+        toast(`已重新计算 ${data.asof_date || dayText} 的结构资金清单`, "success");
+      }
+    } catch (err) {
+      console.error("[recommend] recomputeStructure", err);
+      toast("重新计算失败，请检查网络或后端服务", "error");
+      showTableMessage("结构资金重新计算失败，请检查网络或后端服务", true);
+    } finally {
+      setBusy(btn, false);
+      if (btnRefresh) btnRefresh.disabled = false;
+    }
+  }
+
   async function loadStructure() {
     const seq = ++state.seq;
     const btnRefresh = document.getElementById("btnRefresh");
@@ -915,7 +979,7 @@
         state.brief = null;
         state.items = [];
         render();
-        showTableMessage("暂无该日期结构资金清单，请等待日终生成或在管理端重跑每日推荐");
+        showTableMessage("暂无该日期结构资金清单，可点「重新计算」生成");
         return;
       }
       const json = await res.json().catch(() => ({}));
@@ -980,6 +1044,8 @@
       const btn = document.getElementById(id);
       if (btn) btn.hidden = structure;
     });
+    const btnRecompute = document.getElementById("btnRecomputeStructure");
+    if (btnRecompute) btnRecompute.hidden = !structure;
     document.querySelectorAll("[data-source]").forEach((btn) => {
       const on = btn.getAttribute("data-source") === state.source;
       btn.classList.toggle("active", on);
@@ -1061,6 +1127,13 @@
       btnRefresh.addEventListener("click", () => {
         if (state.source === "structure") loadStructure();
         else loadBrief();
+      });
+    }
+    const btnRecompute = document.getElementById("btnRecomputeStructure");
+    if (btnRecompute) {
+      btnRecompute.addEventListener("click", () => {
+        if (state.source !== "structure") return;
+        recomputeStructure();
       });
     }
     const btnX = document.getElementById("btnExportXlsx");
