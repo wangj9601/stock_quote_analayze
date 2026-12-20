@@ -1144,6 +1144,8 @@ class GMSFrontendInterface:
 
         missing = [(code, mt) for code, mt in uniq_requested if _key(code, mt) not in have_keys]
         computed: List[dict] = []
+        trace_written = 0
+        storage_floor = resolve_gms_trace_storage_min_score(self.config)
         if missing and not trace_only:
             loader = GMSDataLoader(self.db, timeframe=self.timeframe)
             engine = GMSStrategyEngine(loader, self.config)
@@ -1187,15 +1189,16 @@ class GMSFrontendInterface:
                         for r in sub:
                             computed.append(r)
                         if self.use_trace and sub:
-                            _save_results_to_trace_batch(
-                                self.db,
-                                sub,
-                                date,
-                                self.config_id,
-                                storage_min_score=resolve_gms_trace_storage_min_score(
-                                    self.config
-                                ),
-                                timeframe=self.timeframe,
+                            trace_written += int(
+                                _save_results_to_trace_batch(
+                                    self.db,
+                                    sub,
+                                    date,
+                                    self.config_id,
+                                    storage_min_score=storage_floor,
+                                    timeframe=self.timeframe,
+                                )
+                                or 0
                             )
                         maybe_log_precompute_progress(
                             logger,
@@ -1251,6 +1254,8 @@ class GMSFrontendInterface:
             {
                 "from_trace_count": len(from_trace),
                 "computed_count": len(computed),
+                "trace_written_count": trace_written,
+                "trace_storage_min_score": storage_floor,
                 "requested_count": len(uniq_requested),
                 "trace_complete": len(missing) == 0,
                 "config_id": self.config_id,

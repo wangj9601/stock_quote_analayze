@@ -168,10 +168,15 @@ def run_gms_precompute_for_config(
             return_meta=True,
         )
         from backend_core.strategies.gms.frontend_interface import (
+            _passes_gms_trace_storage_floor,
             resolve_gms_trace_storage_min_score,
         )
 
         floor = resolve_gms_trace_storage_min_score(cfg)
+        written_count = int((meta or {}).get("trace_written_count") or 0)
+        stored_count = sum(
+            1 for r in results if _passes_gms_trace_storage_floor(r, min_score=floor)
+        )
         duration_ms = int((time.perf_counter() - t0) * 1000)
         record_precompute_run(
             db,
@@ -179,19 +184,21 @@ def run_gms_precompute_for_config(
             market,
             resolved_date,
             "success",
-            stock_count=len(results),
+            stock_count=stored_count,
             duration_ms=duration_ms,
             timeframe=tf,
         )
         logger.info(
-            "[GMS预计算] 完成 config_id=%s date=%s market=%s tf=%s pool=%s 返回=%s "
-            "storage_min_score=%s meta=%s",
+            "[GMS预计算] 完成 config_id=%s date=%s market=%s tf=%s pool=%s "
+            "计算=%s 达标入库=%s 本次写入=%s storage_min_score=%s meta=%s",
             config_id,
             resolved_date,
             market,
             tf,
             "custom" if stock_pool else "full",
             len(results),
+            stored_count,
+            written_count,
             floor,
             meta,
         )
@@ -201,8 +208,10 @@ def run_gms_precompute_for_config(
             "market": market,
             "trade_date": resolved_date,
             "timeframe": tf,
-            "signal_count": len(results),
-            "written": len(results),
+            "signal_count": stored_count,
+            "written": written_count,
+            "computed_count": len(results),
+            "storage_min_score": floor,
         }
     except Exception as e:
         duration_ms = int((time.perf_counter() - t0) * 1000)
