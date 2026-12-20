@@ -97,6 +97,7 @@ async function loadHeader(activePage) {
             initOpsOverlayBar();
             initOpsMoreSheet();
             initOpsNoticeBar();
+            initBuiltinAgent();
         }, 100);
 
         await loadPermissionEngine();
@@ -1195,3 +1196,20 @@ function navigateToStock(code, name) {
 window.openStockSearchModal = openStockSearchModal;
 window.closeStockSearchModal = closeStockSearchModal;
 window.initStockSearch = initStockSearch;
+
+async function initBuiltinAgent() {
+    try {
+        if (!document.querySelector('link[href="css/agent_drawer.css"]')) {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = 'css/agent_drawer.css';
+            document.head.appendChild(link);
+        }
+        await loadScript('js/agent_drawer.js');
+        if (window.BuiltinAgent && typeof window.BuiltinAgent.init === 'function') {
+            window.BuiltinAgent.init();
+        }
+    } catch (err) {
+        console.warn('内置 AI 助手加载失败', err);
+    }
+}

@@ -51,18 +51,18 @@ def score_smc_setup(
     weekly_bear = bool(setup.get("weekly_bear"))
     weekly_penalty = float(cfg.get("weekly_bear_penalty") or 8.0)
 
-    # 1. 结构与流动性共振（0~30）
+    # 1. 结构与流动性共振（0~32，post_sweep_idm 3年实证 PF=1.40 提权）
     s_struct = 0.0
     if sweep_res:
         s_struct += 12.0
     if idm_ok:
-        s_struct += 10.0
+        s_struct += 12.0
     if not weekly_bear:
         s_struct += 8.0
     else:
         s_struct = max(0.0, s_struct - weekly_penalty)
 
-    # 2. 位移与价区质量（0~25）
+    # 2. 位移与价区质量（0~27，strong_impulse 3年实证 PF=1.37~1.59 提权）
     zone = setup.get("zone") if isinstance(setup.get("zone"), dict) else {}
     z_kind = str(zone.get("kind") or "").lower()
     if z_kind == "ob_fvg_overlap":
@@ -74,7 +74,13 @@ def score_smc_setup(
     else:
         z_pts = 0.0
     disp = setup.get("displacement") if isinstance(setup.get("displacement"), dict) else None
-    disp_pts = 10.0 if disp is not None else 0.0
+    disp_kind = str(disp.get("kind") or "").lower() if disp is not None else ""
+    if disp_kind == "strong_impulse":
+        disp_pts = 12.0
+    elif disp is not None:
+        disp_pts = 10.0
+    else:
+        disp_pts = 0.0
     s_zone = z_pts + disp_pts
 
     # 3. 回踩与日线确认（0~25）
@@ -120,10 +126,16 @@ def score_smc_setup(
             "weekly_bear": weekly_bear,
             "zone_kind": z_kind or None,
             "has_displacement": disp is not None,
+            "displacement_kind": disp.get("kind") if isinstance(disp, dict) else None,
             "retest_held": retest_val == "held",
             "retest_confirmed": conf_ok,
             "retest_pattern": conf.get("pattern"),
             "shrink_volume": shrink_vol,
+            "pd_zone": setup.get("pd_zone"),
+            "pd_position_pct": setup.get("pd_position_pct"),
+            "ob_volume_confirmed": bool(setup.get("ob_volume_confirmed")),
+            "ob_wide_zone": bool(setup.get("ob_wide_zone")),
+            "zone_limit_locked": bool(setup.get("zone_limit_locked")),
             "rr_tp2": rr_tp2,
             "risk_pct": risk_pct,
         },
@@ -184,6 +196,15 @@ def detect_entry(
         if isinstance(allowed_zones_raw, (list, tuple, set)) and len(allowed_zones_raw) > 0
         else None
     )
+    req_discount = bool(cfg.get("require_discount_on_entry", True))
+    max_pd_pct = float(cfg.get("max_entry_pd_pct") or 55.0)
+    pd_pos = _f(setup.get("pd_position_pct"))
+    pd_ok = (not req_discount) or (pd_pos is None) or (pd_pos <= max_pd_pct)
+
+    req_grade = bool(cfg.get("require_trade_grade", True))
+    grade_ok = (not req_grade) or ("trade_grade" not in setup) or bool(str(setup.get("trade_grade") or "").strip())
+    req_idm = bool(cfg.get("require_post_sweep_idm", False))
+    idm_gate_ok = (not req_idm) or idm_ok
 
     rr_val = _f(plan.get("rr_tp2"))
     risk_val = _f(plan.get("risk_pct"))
@@ -196,6 +217,9 @@ def detect_entry(
         and risk_val >= min_risk
         and risk_val <= max_risk
         and (allowed_zones is None or not z_kind or z_kind in allowed_zones)
+        and pd_ok
+        and grade_ok
+        and idm_gate_ok
     )
     conf_pattern = str(conf.get("pattern") or "").strip()
     pattern_ok = allowed_patterns is None or (not conf_pattern) or (conf_pattern in allowed_patterns)

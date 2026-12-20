@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import bisect
+import logging
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 from backend_core.analysis.smc_events.batch_engine import (
     LOOKBACK_CALENDAR_BUFFER_DAYS,
@@ -122,6 +126,240 @@ class SMCDataLoader:
         asof_date: date,
     ) -> Tuple[List[Dict[str, Any]], str]:
         return apply_local_qfq_point_in_time(bars, factors, asof_date)
+
+    def preload_weekly_bear_dates(
+        self,
+        db: Session,
+        *,
+        codes: Sequence[str],
+        target_dates: Sequence[str],
+        market_type: str = "CN",
+        lookback_days: Optional[int] = None,
+    ) -> Dict[str, Set[str]]:
+        """批量加载周线看跌背景，返回 {code: {target_date, ...}}（严格防前视：仅用 <= target_date 周线）。
+
+        以最近一条周线事件方向（direction == 'bearish'）为准，不与尚未翻转的 structure_bias 绑定；
+        周线出现看涨事件即解除看跌状态。默认不设过期天数硬截断（lookback_days=None），确保持续下跌不失效。
+        """
+        code_list = [str(c).strip() for c in (codes or []) if str(c).strip()]
+        t_dates = sorted({str(d)[:10] for d in (target_dates or []) if str(d)[:10]})
+        if not code_list or not t_dates:
+            return {}
+        try:
+            d1 = t_dates[-1]
+            d0 = (
+                (date.fromisoformat(t_dates[0]) - timedelta(days=max(7, int(lookback_days)))).isoformat()
+                if lookback_days is not None
+                else None
+            )
+        except ValueError:
+            return {}
+
+        is_pg = False
+        try:
+            bind = db.get_bind()
+            is_pg = bind is not None and bind.dialect.name == "postgresql"
+        except Exception:
+            is_pg = False
+
+        try:
+            date_lower_sql = "AND trade_date >= :d0" if d0 is not None else ""
+            stmt = text(
+                f"""
+                SELECT code, trade_date, direction, structure_bias, trend
+                FROM smc_structure_events
+                WHERE market_type = :mkt
+                  AND period = 'weekly'
+                  AND code IN :codes
+                  {date_lower_sql}
+                  AND trade_date <= :d1
+                ORDER BY code ASC, trade_date ASC
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            params: Dict[str, Any] = {
+                "mkt": str(market_type or "CN").strip().upper(),
+                "codes": code_list,
+                "d1": date.fromisoformat(d1) if is_pg else d1,
+            }
+            if d0 is not None:
+                params["d0"] = date.fromisoformat(d0) if is_pg else d0
+            rows = db.execute(stmt, params).fetchall()
+        except Exception as exc:
+            logger.debug("加载周线看跌背景失败，降级为空: %s", exc)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            return {}
+
+        by_code: Dict[str, List[Tuple[str, bool]]] = {}
+        for r in rows:
+            c = str(r[0] or "").strip()
+            td = r[1].isoformat() if hasattr(r[1], "isoformat") else str(r[1] or "")[:10]
+            if not c or not td:
+                continue
+            direction = str(r[2] or "").strip().lower()
+            bias = str(r[3] or "").strip().lower()
+            trend = str(r[4] or "").strip().lower()
+            if direction in ("bullish", "bearish"):
+                is_bear = direction == "bearish"
+            else:
+                is_bear = (bias == "bearish") or (trend == "downtrend")
+            by_code.setdefault(c, []).append((td, is_bear))
+
+        out: Dict[str, Set[str]] = {}
+        lb = max(7, int(lookback_days)) if lookback_days is not None else None
+        for c, evs in by_code.items():
+            ev_dates = [e[0] for e in evs]
+            bear_days: Set[str] = set()
+            for td in t_dates:
+                pos = bisect.bisect_right(ev_dates, td) - 1
+                if pos < 0:
+                    continue
+                ev_d, is_bear = evs[pos]
+                if not is_bear:
+                    continue
+                if lb is not None:
+                    try:
+                        delta = (date.fromisoformat(td) - date.fromisoformat(ev_d)).days
+                    except ValueError:
+                        continue
+                    if delta < 0 or delta > lb:
+                        continue
+                bear_days.add(td)
+            if bear_days:
+                out[c] = bear_days
+        return out
+
+    def preload_daily_bearish_choch_dates(
+        self,
+        db: Session,
+        *,
+        codes: Sequence[str],
+        start_date: str,
+        end_date: str,
+        market_type: str = "CN",
+    ) -> Tuple[Dict[str, Set[str]], Set[str]]:
+        """按单股覆盖度批量加载点时入库的日线看跌 CHOCH 日期。
+
+        返回 (choch_dates_by_code, covered_codes)：
+        - covered_codes：区间内在 smc_structure_events 有任意日线事件记录的股票集合；
+        - 仅 covered_codes 中的股票使用点时表，缺失回填的个别股票由调用方单股回退现算。
+        """
+        code_list = [str(c).strip() for c in (codes or []) if str(c).strip()]
+        if not code_list:
+            return {}, set()
+        d0 = str(start_date)[:10]
+        d1 = str(end_date)[:10]
+        is_pg = False
+        try:
+            bind = db.get_bind()
+            is_pg = bind is not None and bind.dialect.name == "postgresql"
+        except Exception:
+            is_pg = False
+
+        try:
+            stmt = text(
+                """
+                SELECT code, trade_date, event_key
+                FROM smc_structure_events
+                WHERE market_type = :mkt
+                  AND period = 'daily'
+                  AND code IN :codes
+                  AND trade_date >= :d0
+                  AND trade_date <= :d1
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            rows = db.execute(
+                stmt,
+                {
+                    "mkt": str(market_type or "CN").strip().upper(),
+                    "codes": code_list,
+                    "d0": date.fromisoformat(d0) if is_pg else d0,
+                    "d1": date.fromisoformat(d1) if is_pg else d1,
+                },
+            ).fetchall()
+        except Exception as exc:
+            logger.debug("加载点时看跌 CHOCH 失败，回退现算: %s", exc)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            return {}, set()
+
+        covered: Set[str] = set()
+        out: Dict[str, Set[str]] = {}
+        for r in rows:
+            c = str(r[0] or "").strip()
+            td = r[1].isoformat() if hasattr(r[1], "isoformat") else str(r[1] or "")[:10]
+            ek = str(r[2] or "").strip().lower()
+            if not c:
+                continue
+            covered.add(c)
+            if ek == "choch_bearish" and td:
+                out.setdefault(c, set()).add(td)
+        return out, covered
+
+    def preload_market_regime(
+        self,
+        db: Session,
+        *,
+        start_date: str,
+        end_date: str,
+        market_type: str = "CN",
+        ma_period: int = 20,
+    ) -> Dict[str, str]:
+        """按大盘基准指数收盘与 MA20 关系返回 {trade_date: 'bull'|'bear'}（无指数数据时返回空字典）。"""
+        if str(market_type or "CN").strip().upper() != "CN":
+            return {}
+        try:
+            d0 = (date.fromisoformat(str(start_date)[:10]) - timedelta(days=60)).isoformat()
+            d1 = str(end_date)[:10]
+        except ValueError:
+            return {}
+
+        rows: List[Any] = []
+        for idx_code in ("000300.SH", "000001.SH", "000300", "000001"):
+            try:
+                rows = db.execute(
+                    text(
+                        """
+                        SELECT trade_date, close
+                        FROM index_historical_quotes
+                        WHERE ts_code = :code
+                          AND trade_date >= :d0
+                          AND trade_date <= :d1
+                          AND close IS NOT NULL
+                        ORDER BY trade_date ASC
+                        """
+                    ),
+                    {"code": idx_code, "d0": d0, "d1": d1},
+                ).fetchall()
+                if len(rows) >= ma_period:
+                    break
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return {}
+
+        if len(rows) < ma_period:
+            return {}
+        closes: List[float] = []
+        out: Dict[str, str] = {}
+        p = max(2, int(ma_period))
+        for r in rows:
+            td = r[0].isoformat() if hasattr(r[0], "isoformat") else str(r[0] or "")[:10]
+            try:
+                c = float(r[1])
+            except (TypeError, ValueError):
+                continue
+            closes.append(c)
+            if len(closes) >= p:
+                ma = sum(closes[-p:]) / p
+                out[td] = "bull" if c >= ma else "bear"
+        return out
 
     def index_gate_pass_dates(
         self,

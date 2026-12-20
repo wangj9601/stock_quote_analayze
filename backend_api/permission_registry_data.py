@@ -15,6 +15,7 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.trade", "name": "交易", "level": 1, "parent_code": None, "channel_code": "trade", "sort_order": 55},
     {"code": "channel.news", "name": "资讯", "level": 1, "parent_code": None, "channel_code": "news", "sort_order": 60},
     {"code": "channel.profile", "name": "我的", "level": 1, "parent_code": None, "channel_code": "profile", "sort_order": 70},
+    {"code": "channel.agent", "name": "AI助手", "level": 1, "parent_code": None, "channel_code": "agent", "sort_order": 80},
 
     # ── 二级：选股标签页 ──
     {"code": "channel.screening.tab.cyb_midline", "name": "创业板中线选股", "level": 2, "parent_code": "channel.screening", "channel_code": "screening", "sort_order": 10},

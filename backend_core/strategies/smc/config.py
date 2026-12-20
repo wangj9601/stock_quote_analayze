@@ -115,14 +115,17 @@ DEFAULT_SMC_CONFIG: Dict[str, Any] = {
     "enable_idm_reversal": True,
     "enable_bos_pullback": False,
     "require_retest_confirmation": True,
-    "allowed_retest_patterns": ["shrink_hold_bull", "engulfing_bull", "pin_bar_bull"],
+    # 3年实证：shrink_hold_bull(PF=0.75/-0.87%) 显著负收益，默认仅保留 pin_bar_bull / engulfing_bull
+    "allowed_retest_patterns": ["engulfing_bull", "pin_bar_bull"],
     "allowed_zone_kinds": ["ob_fvg_overlap", "ob", "fvg"],
+    "require_trade_grade": True,  # 3年实证：trade_grade=None(PF=0.71/-0.74%) 拖累收益
+    "require_post_sweep_idm": False,  # 可选超精简开关（3年实证 post_sweep_idm PF=1.40）
     "weekly_bear_penalty": 8.0,
-    # P1 可选 AB 对照开关（默认关闭，不改变基线）
-    "ob_zone_mode": "full",  # full | body | mid_upper
+    # P1 实证参数与 AB 对照开关
+    "ob_zone_mode": "full",  # full | body | mid_upper（3年实证保留 full）
     "skip_limit_locked_zone": False,
-    "require_discount_on_entry": False,
-    "max_entry_pd_pct": 75.0,
+    "require_discount_on_entry": True,  # 3年实证：premium 溢价区 PF=0.68 负收益，默认拦截
+    "max_entry_pd_pct": 55.0,
     "min_score": 70.0,
     "precompute_min_score": 50.0,
     "watch_setup_cap": 30,
@@ -189,6 +192,27 @@ def filter_signal_row_by_config(row: Dict[str, Any], cfg: Dict[str, Any]) -> boo
         zk = str(row.get("zone_kind") or "").strip().lower()
         if zk and zk not in set(str(x).lower() for x in allowed_zones):
             return False
+
+    if bool(cfg.get("require_trade_grade", True)):
+        if "trade_grade" in row and not str(row.get("trade_grade") or "").strip():
+            return False
+
+    if bool(cfg.get("require_post_sweep_idm", False)):
+        if not bool(row.get("idm_detected")):
+            return False
+
+    if bool(cfg.get("require_discount_on_entry", True)):
+        pd_pos = row.get("pd_position_pct")
+        if pd_pos is None and isinstance(row.get("detail"), dict):
+            pd_meta = row["detail"].get("premium_discount")
+            if isinstance(pd_meta, dict):
+                pd_pos = pd_meta.get("position_pct")
+        if pd_pos is not None:
+            try:
+                if float(pd_pos) > float(cfg.get("max_entry_pd_pct") or 55.0):
+                    return False
+            except (TypeError, ValueError):
+                pass
 
     return True
 

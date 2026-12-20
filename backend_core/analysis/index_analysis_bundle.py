@@ -368,6 +368,63 @@ def _compute_pattern_from_bars(
     }
 
 
+def _compute_ma_snapshot(bars: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """计算指数/板块常用均线快照（对齐看盘口径 MA20/60/120/200）。"""
+    closes: List[float] = []
+    for b in bars or []:
+        try:
+            v = b.get("close")
+            if v is None:
+                continue
+            x = float(v)
+            if x == x and x > 0:
+                closes.append(x)
+        except (TypeError, ValueError):
+            continue
+    if not closes:
+        return {"ok": False, "ma20": None, "ma60": None, "ma120": None, "ma200": None, "alignment": "unknown"}
+
+    def _sma(n: int) -> Optional[float]:
+        if len(closes) < n:
+            return None
+        return round(sum(closes[-n:]) / float(n), 2)
+
+    last = round(closes[-1], 2)
+    ma20 = _sma(20)
+    ma60 = _sma(60)
+    ma120 = _sma(120)
+    ma200 = _sma(200)
+
+    alignment = "neutral"
+    alignment_label = "均线交织"
+    if ma60 is not None and ma120 is not None:
+        if last >= ma60 and ma60 >= ma120 and (ma200 is None or ma120 >= ma200):
+            alignment, alignment_label = "bull", "多头排列"
+        elif last < ma60 and ma60 < ma120 and (ma200 is None or ma120 < ma200):
+            alignment, alignment_label = "bear", "空头排列"
+        elif last >= ma60 and last >= ma120:
+            alignment, alignment_label = "bull_bias", "站上MA60/120"
+        elif last < ma60 and last < ma120:
+            alignment, alignment_label = "bear_bias", "位于MA60/120下方"
+    elif ma20 is not None and ma60 is not None:
+        if last >= ma20 and ma20 >= ma60:
+            alignment, alignment_label = "bull_bias", "短中期偏多"
+        elif last < ma20 and ma20 < ma60:
+            alignment, alignment_label = "bear_bias", "短中期偏空"
+
+    return {
+        "ok": any(x is not None for x in (ma20, ma60, ma120, ma200)),
+        "last_close": last,
+        "ma20": ma20,
+        "ma60": ma60,
+        "ma120": ma120,
+        "ma200": ma200,
+        "ma_basis": "cn_60_120_200",
+        "alignment": alignment,
+        "alignment_label": alignment_label,
+    }
+
+
 def _compute_swing_from_bars(
     bars: List[Dict[str, Any]],
     *,
@@ -380,6 +437,7 @@ def _compute_swing_from_bars(
     asset_type: str = "index",
 ) -> Dict[str, Any]:
     from backend_core.analysis.market_structure import (
+        aggregate_daily_to_monthly,
         aggregate_daily_to_weekly,
         analyze_market_structure,
         contrast_with_pattern_bias,
@@ -431,6 +489,17 @@ def _compute_swing_from_bars(
         str(weekly_ms.get("trend") or ""), pattern_short_bias, period_zh="周线"
     )
     weekly_ms["pattern_contrast"] = weekly_contrast
+    monthly_bars = aggregate_daily_to_monthly(bars)
+    monthly_ms = analyze_market_structure(
+        monthly_bars,
+        max_bars=max(24, min(60, len(monthly_bars))),
+        fractal_left=2,
+        fractal_right=2,
+        min_swing_bars=1,
+        max_points=10,
+        period="monthly",
+    )
+    ma_levels = _compute_ma_snapshot(bars)
     caution = weekly_counter_trend_caution(
         str(weekly_ms.get("trend") or ""), pattern_short_bias
     )
@@ -452,6 +521,8 @@ def _compute_swing_from_bars(
         "price_adjust": {"mode": "none", "applied": False},
         "market_structure": ms,
         "weekly": weekly_ms,
+        "monthly": monthly_ms,
+        "ma_levels": ma_levels,
         "counter_trend_caution": bool(caution),
         "counter_trend_note": (caution or {}).get("text") if caution else None,
         "use_realtime": bool(use_realtime),
@@ -760,6 +831,23 @@ def _compute_sector_contrib(db: Session, members: List[Dict[str, Any]]) -> Dict[
     }
 
 
+def _trend_vote(trend: Any) -> int:
+    t = str(trend or "").lower()
+    if "up" in t or t in ("bullish", "上升", "上涨"):
+        return 1
+    if "down" in t or t in ("bearish", "下降", "下跌"):
+        return -1
+    return 0
+
+
+def _vote_to_env(score: int, *, high_th: int = 1) -> Tuple[str, str]:
+    if score >= high_th:
+        return "bullish", "偏多"
+    if score <= -high_th:
+        return "bearish", "偏空"
+    return "neutral", "中性"
+
+
 def _build_market_view(
     *,
     code: str,
@@ -771,50 +859,141 @@ def _build_market_view(
     gann: Dict[str, Any],
     breadth: Dict[str, Any],
     title: str = "指数环境研判",
+    flow_focus: Optional[Dict[str, Any]] = None,
+    index_change_percent: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """环境研判：偏多/中性/偏空，无买卖/仓位字段。"""
-    scores = []  # +1 bull, -1 bear
+    """环境研判：偏多/中性/偏空，无买卖/仓位字段。
+
+    - 江恩仅作几何旁证，不参与核心投票；
+    - 拆分短线（日线/形态/广度/轮动）与中长线（周线/月线/MA60-120-200）；
+    - 识别广度背离与权重拉升失真，输出 headline_lines / conflicts / confidence。
+    """
+    short_scores: List[int] = []
+    medium_scores: List[int] = []
     bullets: List[str] = []
+    conflicts: List[str] = []
 
     sw_data = (swing.get("data") or {}) if swing.get("ok") else {}
     ms = sw_data.get("market_structure") or {}
+    weekly = sw_data.get("weekly") or {}
+    monthly = sw_data.get("monthly") or {}
+    ma_levels = sw_data.get("ma_levels") or {}
+
+    daily_vote = _trend_vote(ms.get("trend"))
     trend = str(ms.get("trend") or "").lower()
-    if "up" in trend or trend in ("bullish", "上升", "上涨"):
-        scores.append(1)
+    if daily_vote > 0:
+        short_scores.append(1)
         bullets.append(f"日线结构偏多（{ms.get('trend') or trend}）")
-    elif "down" in trend or trend in ("bearish", "下降", "下跌"):
-        scores.append(-1)
+    elif daily_vote < 0:
+        short_scores.append(-1)
         bullets.append(f"日线结构偏空（{ms.get('trend') or trend}）")
     elif trend:
         bullets.append(f"日线结构：{ms.get('trend') or trend}")
 
+    weekly_vote = _trend_vote(weekly.get("trend"))
+    if weekly_vote > 0:
+        medium_scores.append(1)
+        bullets.append("周线结构偏多")
+    elif weekly_vote < 0:
+        medium_scores.append(-1)
+        bullets.append("周线结构偏空")
+
+    monthly_vote = _trend_vote(monthly.get("trend"))
+    if monthly_vote > 0:
+        medium_scores.append(1)
+        bullets.append("月线结构偏多")
+    elif monthly_vote < 0:
+        medium_scores.append(-1)
+        bullets.append("月线结构偏空")
+
+    ma_align = str(ma_levels.get("alignment") or "")
+    if ma_levels.get("ok"):
+        if ma_align in ("bull", "bull_bias"):
+            medium_scores.append(1)
+        elif ma_align in ("bear", "bear_bias"):
+            medium_scores.append(-1)
+        if ma_levels.get("alignment_label"):
+            ma_parts = []
+            for k, lbl in (("ma60", "MA60"), ("ma120", "MA120"), ("ma200", "MA200")):
+                if ma_levels.get(k) is not None:
+                    ma_parts.append(f"{lbl}={ma_levels[k]}")
+            ma_suffix = f"（{' / '.join(ma_parts)}）" if ma_parts else ""
+            bullets.append(f"均线：{ma_levels['alignment_label']}{ma_suffix}")
+
+    if daily_vote != 0 and weekly_vote != 0 and daily_vote != weekly_vote:
+        conflicts.append("日线与周线结构方向不一致，短线与中期节奏存在分歧")
+
     tactical = pattern.get("tactical") if pattern.get("ok") else None
     bias = None
+    pat_vote = 0
     if isinstance(tactical, dict):
         bias = tactical.get("short_bias") or tactical.get("bias")
-        if bias in ("bullish", "long", "偏多", "多"):
-            scores.append(1)
+        if bias in ("bullish", "long", "偏多", "多", "看多"):
+            pat_vote = 1
+            short_scores.append(1)
             bullets.append("形态短线偏多")
-        elif bias in ("bearish", "short", "偏空", "空"):
-            scores.append(-1)
+        elif bias in ("bearish", "short", "偏空", "空", "看空"):
+            pat_vote = -1
+            short_scores.append(-1)
             bullets.append("形态短线偏空")
         elif bias:
             bullets.append(f"形态短线偏向：{bias}")
 
+    # 江恩仅作几何旁证，不再参与核心投票
     g_data = (gann.get("data") or {}) if gann.get("ok") else {}
     gv = (g_data.get("gann_trend") or {}).get("verdict") or {}
     g_bias = str(gv.get("bias") or "").lower()
+    gann_note = None
     if g_bias in ("bullish", "up", "long"):
-        scores.append(1)
-        bullets.append("江恩趋势偏多")
+        gann_note = "江恩几何偏多（旁证）"
     elif g_bias in ("bearish", "down", "short"):
-        scores.append(-1)
-        bullets.append("江恩趋势偏空")
-    elif gv.get("summary"):
-        bullets.append(str(gv.get("summary")))
+        gann_note = "江恩几何偏空（旁证）"
+    elif gv.get("bias_label"):
+        gann_note = f"江恩：{gv.get('bias_label')}（旁证）"
+    if gann_note:
+        bullets.append(gann_note)
+
+    # P0：板块资金流 + RRG 相对轮动接入研判（行业/概念）
+    rotation_summary = None
+    if isinstance(flow_focus, dict) and flow_focus.get("available"):
+        rot = flow_focus.get("rotation") if isinstance(flow_focus.get("rotation"), dict) else {}
+        fl = flow_focus.get("flow") if isinstance(flow_focus.get("flow"), dict) else {}
+        quad = str(rot.get("quadrant") or "").lower()
+        qlabel = str(rot.get("label") or quad or "")
+        if rot.get("available") and quad:
+            if quad == "leading":
+                short_scores.append(1)
+                medium_scores.append(1)
+                bullets.append(f"RRG相对轮动：{qlabel or '领先'}")
+            elif quad == "improving":
+                short_scores.append(1)
+                bullets.append(f"RRG相对轮动：{qlabel or '改善'}")
+            elif quad == "weakening":
+                short_scores.append(-1)
+                bullets.append(f"RRG相对轮动：{qlabel or '转弱'}")
+            elif quad == "lagging":
+                short_scores.append(-1)
+                medium_scores.append(-1)
+                bullets.append(f"RRG相对轮动：{qlabel or '落后'}")
+            rotation_summary = {
+                "quadrant": quad,
+                "label": qlabel,
+                "rs_ratio": rot.get("rs_ratio"),
+                "rs_momentum": rot.get("rs_momentum"),
+                "benchmark_name": rot.get("benchmark_name"),
+            }
+        try:
+            main_net = fl.get("main_net_inflow")
+            if main_net is not None:
+                mn_f = float(main_net)
+                if mn_f > 0:
+                    bullets.append("板块主力资金净流入")
+                elif mn_f < 0:
+                    bullets.append("板块主力资金净流出")
+        except (TypeError, ValueError):
+            pass
 
     lv = (levels.get("data") or {}) if levels.get("ok") else {}
-    # 扁平 levels 与嵌套 key_levels 均兼容
     nearest_sup = lv.get("nearest_support")
     nearest_res = lv.get("nearest_resistance")
     if nearest_sup is None and isinstance(lv.get("key_levels"), dict):
@@ -826,33 +1005,91 @@ def _build_market_view(
     if nearest_res is not None:
         bullets.append(f"近端阻力约 {nearest_res}")
 
+    # P1：广度质量与背离/失真检测
+    up_r = None
+    med_pct = None
     if breadth.get("available"):
         up_r = breadth.get("up_ratio")
+        med_pct = breadth.get("median_change_percent")
         if up_r is not None:
             if up_r >= 0.55:
-                scores.append(1)
+                short_scores.append(1)
                 bullets.append(f"成分上涨占比 {up_r:.0%}，广度偏强")
             elif up_r <= 0.45:
-                scores.append(-1)
+                short_scores.append(-1)
                 bullets.append(f"成分上涨占比 {up_r:.0%}，广度偏弱")
             else:
                 bullets.append(f"成分上涨占比 {up_r:.0%}，广度中性")
+        if med_pct is not None:
+            bullets.append(f"成分涨跌中位数 {float(med_pct):+.2f}%")
 
-    s = sum(scores)
-    if s >= 2:
+        # 权重拉升失真 / 结构背离检测
+        chg = None
+        try:
+            if index_change_percent is not None:
+                chg = float(index_change_percent)
+        except (TypeError, ValueError):
+            chg = None
+        if chg is not None and up_r is not None:
+            if chg > 0.3 and up_r < 0.42 and (med_pct is None or float(med_pct) < 0):
+                conflicts.append(
+                    f"疑似权重拉升失真：{name or code}涨{chg:+.2f}%但成分上涨仅{up_r:.0%}"
+                )
+            elif chg < -0.3 and up_r > 0.58 and (med_pct is None or float(med_pct) > 0):
+                conflicts.append(
+                    f"指数回调但广度偏强：{name or code}跌{chg:+.2f}%但成分上涨达{up_r:.0%}"
+                )
+        if (daily_vote > 0 or pat_vote > 0) and up_r is not None and up_r < 0.45:
+            conflicts.append("趋势/形态偏多但成分广度偏弱，存在广度背离")
+
+    # 综合环境研判
+    stance_short, short_label = _vote_to_env(sum(short_scores), high_th=2)
+    stance_medium, medium_label = _vote_to_env(sum(medium_scores), high_th=2)
+
+    all_score = sum(short_scores) + sum(medium_scores)
+    if all_score >= 2 and (sum(short_scores) >= 1 or sum(medium_scores) >= 1):
         env_bias, label = "bullish", "偏多"
-    elif s <= -2:
+    elif all_score <= -2 and (sum(short_scores) <= -1 or sum(medium_scores) <= -1):
         env_bias, label = "bearish", "偏空"
     else:
         env_bias, label = "neutral", "中性"
+
+    if len(conflicts) >= 2:
+        confidence = "low"
+    elif len(conflicts) == 1:
+        confidence = "medium"
+    elif abs(all_score) >= 3:
+        confidence = "high"
+    else:
+        confidence = "medium"
+
+    # 顶部 3 句环境结论
+    line1 = f"环境：{name or code} {label}（短线{short_label} / 中长线{medium_label}）"
+    lvl_parts = []
+    if nearest_sup is not None:
+        lvl_parts.append(f"支撑 {nearest_sup}")
+    if nearest_res is not None:
+        lvl_parts.append(f"阻力 {nearest_res}")
+    line2 = f"关键位：{' / '.join(lvl_parts)}" if lvl_parts else "关键位：暂无有效关位"
+    line3 = f"主要风险：{conflicts[0]}" if conflicts else "主要风险：暂未发现显著背离或失真"
 
     return {
         "ok": True,
         "title": title or "指数环境研判",
         "bias": env_bias,
         "bias_label": label,
+        "stance_short": stance_short,
+        "stance_short_label": short_label,
+        "stance_medium": stance_medium,
+        "stance_medium_label": medium_label,
+        "confidence": confidence,
+        "headline_lines": [line1, line2, line3],
         "summary": f"{name or code} 当前环境：{label}",
-        "bullets": bullets[:8],
+        "bullets": bullets[:10],
+        "conflicts": conflicts,
+        "ma_levels": ma_levels if ma_levels.get("ok") else None,
+        "rotation_summary": rotation_summary,
+        "gann_note": gann_note,
         "asof": asof or "",
         "code": code,
         "name": name,
@@ -896,7 +1133,7 @@ def build_index_analysis_bundle(
     bars, rt_meta, asof_eff = load_index_bars_with_realtime(
         db,
         code_n,
-        lookback=220,
+        lookback=320,
         asof=asof_req,
         use_realtime=bool(use_realtime),
     )
@@ -977,6 +1214,7 @@ def build_index_analysis_bundle(
         swing=swing,
         gann=gann,
         breadth=breadth,
+        index_change_percent=(quote or {}).get("change_percent"),
     )
 
     index_info = {

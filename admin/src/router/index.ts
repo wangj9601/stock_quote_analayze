@@ -241,6 +241,11 @@ const routes = [
       {
         path: 'email-logs',
         redirect: { path: '/report-management', query: { tab: 'logs' } }
+      },
+      {
+        path: 'agent-monitor',
+        name: 'AgentMonitor',
+        component: () => import('@/views/AgentMonitorView.vue')
       }
     ]
   }

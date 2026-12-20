@@ -1,0 +1,177 @@
+/* 独立全屏 AI 投研工作台样式 */
+
+.agent-page-body {
+    margin: 0;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.agent-workspace {
+    display: flex;
+    height: calc(100vh - 104px);
+    min-height: 540px;
+    max-width: 1520px;
+    margin: 0 auto;
+    background: #ffffff;
+    border-left: 1px solid #e2e8f0;
+    border-right: 1px solid #e2e8f0;
+}
+
+.agent-sidebar {
+    width: 270px;
+    flex-shrink: 0;
+    background: #f8fafc;
+    border-right: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+}
+
+.agent-sidebar-top {
+    padding: 12px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.agent-ws-new-btn {
+    width: 100%;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 8px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.agent-ws-new-btn:hover {
+    background: #1d4ed8;
+}
+
+.agent-ws-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 12.5px;
+    outline: none;
+    background: #ffffff;
+}
+
+.agent-ws-search:focus {
+    border-color: #2563eb;
+}
+
+.agent-sidebar-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.agent-ws-empty {
+    padding: 16px 8px;
+    text-align: center;
+    font-size: 12.5px;
+    color: #94a3b8;
+}
+
+.agent-sidebar-footer {
+    padding: 10px 12px;
+    border-top: 1px solid #e2e8f0;
+    font-size: 11px;
+    color: #64748b;
+    text-align: center;
+}
+
+.agent-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+}
+
+.agent-main-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+}
+
+.agent-main-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.agent-main-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.agent-main-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.agent-ws-templates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 20px;
+    border-bottom: 1px solid #f1f5f9;
+    background: #ffffff;
+}
+
+.agent-ws-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.agent-ws-messages .agent-msg {
+    max-width: 860px;
+}
+
+.agent-ws-messages .agent-msg.is-assistant {
+    max-width: 960px;
+}
+
+.agent-ws-composer {
+    border-top: 1px solid #e2e8f0;
+    padding: 14px 24px 16px;
+    background: #f8fafc;
+}
+
+@media (max-width: 860px) {
+    .agent-workspace {
+        flex-direction: column;
+        height: auto;
+        min-height: calc(100vh - 96px);
+    }
+    .agent-sidebar {
+        width: 100%;
+        max-height: 200px;
+        border-right: none;
+        border-bottom: 1px solid #e2e8f0;
+    }
+}

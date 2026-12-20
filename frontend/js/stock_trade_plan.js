@@ -107,6 +107,94 @@ const StockTradePlan = {
                   .join('')}</div>`
             : '';
 
+        const res = plan.resonance && typeof plan.resonance === 'object' ? plan.resonance : null;
+        const resBadge = res && res.hit_count > 0
+            ? `<span class="ssa-plan-badge ssa-plan-badge--neutral" title="四策略命中共振情况">${this.esc(res.level_label || `${res.hit_count}/${res.total || 4}`)}</span>`
+            : '';
+        const rrThresholdHint = plan.plan_rr_threshold != null
+            ? `（当前门槛≥${Number(plan.plan_rr_threshold).toFixed(1)}）`
+            : '';
+
+        // P0/P1/P2 环境与排雷摘要（无数据时不渲染，保持兼容）
+        const sc = plan.signal_checks && typeof plan.signal_checks === 'object' ? plan.signal_checks : {};
+        const mc = plan.market_context && typeof plan.market_context === 'object' ? plan.market_context : {};
+        const ff = plan.fundamental_flags && typeof plan.fundamental_flags === 'object' ? plan.fundamental_flags : null;
+        const gateItems = [];
+        if (sc.rs && sc.rs.ok) {
+            gateItems.push(`<li><strong>RS 强度：</strong>${this.esc(sc.rs.rs_rating)}（${this.esc(sc.rs.label || sc.rs.status)}）</li>`);
+        }
+        if (sc.main_force_entry && sc.main_force_entry.ok) {
+            gateItems.push(`<li><strong>主力入场：</strong>${this.esc(sc.main_force_entry.label || sc.main_force_entry.verdict)}</li>`);
+        }
+        if (sc.fund_flow && sc.fund_flow.ok) {
+            const ffMap = { inflow: '持续净流入', outflow: '持续净流出', neutral: '中性' };
+            gateItems.push(`<li><strong>20日资金流：</strong>${this.esc(ffMap[sc.fund_flow.status] || sc.fund_flow.status)}</li>`);
+        }
+        if (sc.auction && sc.auction.ok) {
+            gateItems.push(`<li><strong>集合竞价：</strong>${Number(sc.auction.change_percent) >= 0 ? '+' : ''}${Number(sc.auction.change_percent).toFixed(2)}%</li>`);
+        }
+        if (mc.index && mc.index.ok) {
+            gateItems.push(`<li><strong>大盘环境：</strong>${this.esc(mc.index.index_name || '大盘')} · ${this.esc(mc.index.regime_label || mc.index.regime)}</li>`);
+        }
+        if (mc.sector && mc.sector.ok) {
+            gateItems.push(`<li><strong>行业板块：</strong>${this.esc(mc.sector.board_name || '板块')} · ${this.esc(mc.sector.strength_label || mc.sector.strength)}</li>`);
+        }
+        if (ff) {
+            const flagLabels = (Array.isArray(ff.flags) ? ff.flags : [])
+                .slice(0, 3)
+                .map((x) => x.label)
+                .filter(Boolean)
+                .join('；');
+            gateItems.push(
+                `<li><strong>基本面排雷：</strong>${this.esc(ff.risk_label || ff.risk_level || '--')}` +
+                (flagLabels ? `（${this.esc(flagLabels)}）` : '') +
+                `</li>`
+            );
+        }
+        const odds = plan.odds_profile && typeof plan.odds_profile === 'object' ? plan.odds_profile : null;
+        if (odds && odds.available) {
+            const oParts = [];
+            if (odds.win_rate_pct != null) oParts.push(`胜率 ${Number(odds.win_rate_pct).toFixed(1)}%`);
+            else if (odds.win_rate != null) oParts.push(`胜率 ${(Number(odds.win_rate) * 100).toFixed(1)}%`);
+            if (odds.profit_factor != null) oParts.push(`PF ${Number(odds.profit_factor).toFixed(2)}`);
+            else if (odds.avg_rr != null) oParts.push(`盈亏比 ${Number(odds.avg_rr).toFixed(2)}`);
+            if (odds.expected_return != null) oParts.push(`均值 ${Number(odds.expected_return).toFixed(2)}`);
+            if (odds.sample_size != null) oParts.push(`样本 ${odds.sample_size} 笔`);
+            if (oParts.length) {
+                gateItems.push(`<li><strong>策略回测参考：</strong>${this.esc(oParts.join(' · '))}</li>`);
+            }
+        }
+        const gateHtml = gateItems.length
+            ? `<div class="ssa-plan-smc-notes"><div class="ssa-plan-smc-title">环境、资金与排雷校验</div><ul class="ssa-plan-list">${gateItems.join('')}</ul></div>`
+            : '';
+
+        const maParts = [];
+        if (mt.ma60 != null) maParts.push(`MA60 ${this.fmtPrice(mt.ma60)}`);
+        if (mt.ma120 != null) maParts.push(`MA120 ${this.fmtPrice(mt.ma120)}`);
+        if (mt.ma200 != null) maParts.push(`MA200 ${this.fmtPrice(mt.ma200)}`);
+        const maRow = maParts.length
+            ? `<tr><th>均线定位</th><td colspan="2">${this.esc(maParts.join(' / '))}</td></tr>`
+            : '';
+        const sepa = mt.sepa_trend && mt.sepa_trend.available ? mt.sepa_trend : null;
+        const mTrendParts = [];
+        if (mt.monthly_trend_label && mt.monthly_trend_label !== '信息不足' && mt.monthly_trend_label !== '样本不足') {
+            mTrendParts.push(`月线${mt.monthly_trend_label}`);
+        }
+        if (sepa) {
+            mTrendParts.push(`SEPA ${sepa.ok_count}/8 ${sepa.ok ? '达标' : '未达标'}`);
+        }
+        const sepaRow = mTrendParts.length
+            ? `<tr><th>中长期框架</th><td colspan="2">${this.esc(mTrendParts.join(' · '))}</td></tr>`
+            : '';
+        const gannNotes = [];
+        if (mt.gann_note) gannNotes.push(`${mt.gann_note}（仅几何旁证）`);
+        if (Array.isArray(mt.gann_time_windows) && mt.gann_time_windows.length) {
+            gannNotes.push(...mt.gann_time_windows);
+        }
+        const gannNoteHtml = gannNotes.length
+            ? `<p class="ssa-plan-muted">${this.esc(gannNotes.join('；'))}</p>`
+            : '';
+
         host.innerHTML =
             `<div class="ssa-plan-wrap">` +
             decisionHtml +
@@ -118,8 +206,9 @@ const StockTradePlan = {
             (plan.primary_strategy && plan.primary_strategy !== 'none'
                 ? `<span class="ssa-plan-badge ssa-plan-badge--primary">主策略 ${this.esc(plan.primary_strategy_name || plan.primary_strategy)}</span>`
                 : '') +
+            resBadge +
             (plan.plan_rr != null
-                ? `<span class="ssa-plan-badge ssa-plan-badge--rr" title="按入场中值、止损、止盈测算">盈亏比≈${this.fmtPrice(plan.plan_rr)}</span>`
+                ? `<span class="ssa-plan-badge ssa-plan-badge--rr" title="按入场中值、止损、止盈测算${this.esc(rrThresholdHint)}">盈亏比≈${this.fmtPrice(plan.plan_rr)}</span>`
                 : plan.structure_rr != null
                     ? `<span class="ssa-plan-badge ssa-plan-badge--rr" title="策略结构盈亏比（现价相对最近支撑/阻力）">结构RR≈${this.fmtPrice(plan.structure_rr)}</span>`
                     : '') +
@@ -143,13 +232,17 @@ const StockTradePlan = {
             `<h5 class="ssa-plan-col-title">中长线策略</h5>` +
             `<table class="ssa-plan-table"><tbody>` +
             `<tr><th>趋势立场</th><td colspan="2">${this.esc(mt.bias_label || '--')}</td></tr>` +
+            sepaRow +
+            maRow +
             `<tr><th>回撤观察</th><td>${this.zoneTxt(mt.watch_zone)}</td><td>${this.esc((mt.watch_zone && mt.watch_zone.label) || (mt.ma20 != null ? `MA20≈${this.fmtPrice(mt.ma20)}` : '--'))}</td></tr>` +
             `</tbody></table>` +
             (mt.holding_plan ? `<p class="ssa-plan-summary">${this.esc(mt.holding_plan)}</p>` : '') +
             (exitTriggers ? `<ul class="ssa-plan-list ssa-plan-list--exit">${exitTriggers}</ul>` : '') +
             (mt.summary && mt.summary !== mt.holding_plan ? `<p class="ssa-plan-muted">${this.esc(mt.summary)}</p>` : '') +
+            gannNoteHtml +
             `</div>` +
             `</div>` +
+            gateHtml +
             smcHtml +
             conflictHtml +
             `<p class="ssa-plan-disclaimer">${this.esc(plan.disclaimer || '规则模板，非投资建议。')}</p>` +

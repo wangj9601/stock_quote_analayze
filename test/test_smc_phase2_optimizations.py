@@ -42,7 +42,7 @@ def _make_bars(n: int = 30, base: float = 10.0):
 
 
 def test_p0_preload_weekly_bear_dates_point_in_time():
-    """P0.1：周线看跌仅对事件日及之后 45 天生效，绝不前视。"""
+    """P0.1：周线看跌仅对事件日及之后生效，绝不前视，出现看涨事件即解除。"""
     engine = create_engine("sqlite:///:memory:")
     Session = sessionmaker(bind=engine)
     db = Session()
@@ -186,16 +186,15 @@ def test_p1_premium_discount_and_entry_guard():
         "pd_zone": "premium",
         "pd_position_pct": 85.0,
     }
-    # 默认不拦截（向后兼容）
+    # 关闭折价过滤时放行
+    e_open = detect_entry(setup, bars, config={"require_discount_on_entry": False})
+    assert e_open["entry_signal"] is True
+    # 默认配置（require_discount_on_entry=True, max_entry_pd_pct=55.0）拦截溢价区追单
     e_default = detect_entry(setup, bars)
-    assert e_default["entry_signal"] is True
-    # 开启 require_discount_on_entry 时拦截深度溢价追单
-    e_strict = detect_entry(
-        setup,
-        bars,
-        config={"require_discount_on_entry": True, "max_entry_pd_pct": 75.0},
-    )
-    assert e_strict["entry_signal"] is False
+    assert e_default["entry_signal"] is False
+    # 折价区（<=55%）放行
+    setup_low = {**setup, "pd_zone": "discount", "pd_position_pct": 35.0, "trade_grade": "S"}
+    assert detect_entry(setup_low, bars)["entry_signal"] is True
 
 
 def test_p1_ob_extra_metrics_and_factor_report():
@@ -328,11 +327,13 @@ def test_closure_weekly_bear_direction_and_long_horizon():
         )
         assert bear_map.get("000001") == {"2025-03-20"}
 
-        # 点时日线看跌 CHOCH 读取
-        pit_choch = loader.preload_daily_bearish_choch_dates(
-            db, codes=["000001"], start_date="2025-03-01", end_date="2025-04-01", market_type="CN"
+        # 点时日线看跌 CHOCH 读取（按单股覆盖度返回）
+        pit_choch, covered = loader.preload_daily_bearish_choch_dates(
+            db, codes=["000001", "000002"], start_date="2025-03-01", end_date="2025-04-01", market_type="CN"
         )
         assert pit_choch == {"000001": {"2025-03-12"}}
+        assert covered == {"000001"}
+        assert "000002" not in covered
     finally:
         db.close()
 
@@ -443,3 +444,120 @@ def test_closure_preload_market_regime():
         assert reg.get("2025-01-26") == "bull"
     finally:
         db.close()
+
+
+def test_purified_entry_filters_shrink_hold_and_none_grade():
+    """提纯规则：拦截 shrink_hold_bull、拦截 trade_grade=None，保留 pin_bar/engulfing + 折价区。"""
+    bars = _make_bars(10)
+    base = {
+        "ok": True,
+        "setup_ok": True,
+        "event": {"event_key": "choch_bullish"},
+        "retest_value": "held",
+        "retest": {"confirmation": {"confirmed": True, "pattern": "pin_bar_bull"}},
+        "trade_plan": {"valid": True, "rr_tp2": 2.5, "risk_pct": 5.0},
+        "zone": {"kind": "ob", "low": 10.0, "high": 10.5},
+        "pd_zone": "discount",
+        "pd_position_pct": 38.0,
+        "trade_grade": "S",
+        "displacement": {"kind": "strong_impulse"},
+    }
+    res_ok = detect_entry(base, bars)
+    assert res_ok["entry_signal"] is True
+
+    # 1) shrink_hold_bull 被默认配置拦截
+    res_shrink = detect_entry(
+        {**base, "retest": {"confirmation": {"confirmed": True, "pattern": "shrink_hold_bull"}}},
+        bars,
+    )
+    assert res_shrink["entry_signal"] is False
+
+    # 2) trade_grade=None 被默认配置拦截
+    res_no_grade = detect_entry({**base, "trade_grade": None}, bars)
+    assert res_no_grade["entry_signal"] is False
+
+    # 3) strong_impulse 评分高于 fvg
+    res_fvg = detect_entry({**base, "displacement": {"kind": "fvg"}}, bars)
+    assert res_ok["score"] > res_fvg["score"]
+
+
+def test_ob_zone_mode_recomputes_trade_plan(monkeypatch):
+    """专项断言：ob_zone_mode='mid_upper' 改写买区后，同步重算 trade_plan 的 stop_loss 与 rr_tp2。"""
+    from backend_core.strategies.smc import setup_detector
+
+    bars = _make_bars(20, base=10.0)
+    bars[15].update({"open": 10.5, "high": 11.0, "low": 9.8, "close": 10.8})
+    bars[18].update({"open": 10.7, "high": 10.9, "low": 10.4, "close": 10.6})
+    bars[19].update({"open": 10.6, "high": 10.8, "low": 10.45, "close": 10.65})
+
+    fake_ms = {
+        "ok": True,
+        "asof": bars[-1]["date"],
+        "last_close": 10.65,
+        "atr": 0.3,
+        "smc": {
+            "ok": True,
+            "last_event": {
+                "event_key": "choch_bullish",
+                "type": "choch",
+                "direction": "bullish",
+                "bar_index": 14,
+                "bar_date": bars[14]["date"],
+                "level": 10.2,
+                "close": 10.5,
+                "excess_pct": 2.94,
+            },
+            "order_blocks": [
+                {
+                    "direction": "bullish",
+                    "status": "active",
+                    "bar_date": bars[12]["date"],
+                    "low": 9.6,
+                    "high": 10.6,
+                    "mid": 10.1,
+                    "body_low": 9.9,
+                    "body_high": 10.4,
+                    "limit_locked": False,
+                    "volume_confirmed": True,
+                    "volume_ratio": 1.5,
+                    "wide_zone": True,
+                }
+            ],
+            "fvgs": [],
+            "premium_discount": {"ok": True, "zone": "discount", "position_pct": 35.0},
+            "price_action": {
+                "active": {
+                    "direction": "bullish",
+                    "sweep": {"bar_date": bars[11]["date"], "wick": 10.2, "pool_price": 9.9},
+                    "displacement": {"kind": "fvg"},
+                    "ob": {"bar_date": bars[12]["date"], "low": 9.6, "high": 10.6},
+                    "structure": {
+                        "event_key": "choch_bullish",
+                        "type": "choch",
+                        "direction": "bullish",
+                        "bar_index": 14,
+                        "bar_date": bars[14]["date"],
+                        "level": 10.2,
+                        "close": 10.5,
+                        "excess_pct": 2.94,
+                    },
+                    "retest": {
+                        "value": "held",
+                        "zone": {"kind": "ob", "direction": "bullish", "low": 9.6, "high": 10.6},
+                        "confirmation": {"confirmed": True, "pattern": "pin_bar_bull"},
+                    },
+                    "target": {"price": 12.5, "kind": "swing_high", "side": "buy_side"},
+                    "trade_plan": {"valid": True, "stop_loss": 9.55, "rr_tp2": 1.68, "risk_pct": 10.33},
+                }
+            },
+        },
+    }
+    monkeypatch.setattr(setup_detector, "analyze_market_structure", lambda *a, **kw: fake_ms)
+
+    s_full = setup_detector.detect_setup(bars, code="000001", config={"ob_zone_mode": "full"})
+    s_mid = setup_detector.detect_setup(bars, code="000001", config={"ob_zone_mode": "mid_upper"})
+    assert s_full["trade_plan"]["stop_loss"] == 9.55
+    assert s_mid["zone"]["low"] == 10.1
+    # 重算后 stop_loss 上移（风险收窄），不再沿用原 9.55
+    assert s_mid["trade_plan"]["stop_loss"] > s_full["trade_plan"]["stop_loss"]
+    assert s_mid["trade_plan"]["rr_tp2"] != s_full["trade_plan"]["rr_tp2"]

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 投研工作台 - 冰枫堂股票分析</title>
+    <link rel="stylesheet" href="components/header.css">
+    <link rel="stylesheet" href="css/agent_drawer.css">
+    <link rel="stylesheet" href="css/agent_page.css">
+</head>
+<body class="agent-page-body">
+    <main class="agent-workspace">
+        <aside class="agent-sidebar" id="wsSidebar">
+            <div class="agent-sidebar-top">
+                <button type="button" class="agent-ws-new-btn" id="wsNewBtn">＋ 新建投研对话</button>
+                <input type="text" class="agent-ws-search" id="wsSearchInput" placeholder="搜索历史会话…" autocomplete="off" />
+            </div>
+            <div class="agent-sidebar-list" id="wsConvList">
+                <div class="agent-ws-empty">加载中…</div>
+            </div>
+            <div class="agent-sidebar-footer">
+                <span>冰枫堂 · AI 投研副驾驶</span>
+            </div>
+        </aside>
+
+        <section class="agent-main">
+            <div class="agent-main-toolbar">
+                <div class="agent-main-title-wrap">
+                    <h1 class="agent-main-title" id="wsTitle">新投研对话</h1>
+                    <span class="agent-model-badge" id="wsModelBadge">deepseek-flash</span>
+                </div>
+                <div class="agent-main-actions">
+                    <button type="button" class="agent-icon-btn" id="wsExportBtn" title="导出当前会话为 Markdown">导出 MD</button>
+                    <a href="analysis.html" class="agent-icon-btn" style="text-decoration:none;">返回分析</a>
+                </div>
+            </div>
+
+            <div class="agent-ws-templates" id="wsTemplates">
+                <button type="button" class="agent-qp-btn" data-prompt="基于最新每日复盘快照，生成完整的「观点与盘面分析」及「明日确认条件」草稿">每日复盘观点草稿</button>
+                <button type="button" class="agent-qp-btn" data-prompt="聚合我当前自选股与最新市场环境，生成今日人工执行与风控检查清单">今日人工执行清单</button>
+                <button type="button" class="agent-qp-btn" data-prompt="查询概念板块龙头与中军最新策略命中矩阵，总结主线与轮动线索">板块龙头中军解读</button>
+                <button type="button" class="agent-qp-btn" data-prompt="查询 GMS 与 URT 最新候选信号，对比两者特征与重合标的">跨策略信号对比</button>
+            </div>
+
+            <div class="agent-ws-messages" id="wsMessages"></div>
+
+            <div class="agent-ws-composer">
+                <div class="agent-input-wrap">
+                    <textarea id="wsInput" class="agent-textarea" rows="3" placeholder="输入投研问题，支持多股诊断、复盘草稿、龙头中军查询与加入自选确认…"></textarea>
+                    <div class="agent-input-bar">
+                        <span class="agent-input-hint">Enter 发送 · Shift+Enter 换行</span>
+                        <button type="button" id="wsSendBtn" class="agent-send-btn">发送</button>
+                    </div>
+                </div>
+                <div class="agent-disclaimer">所有数值均由后端工具实时读取；本系统不具备券商实盘自动下单能力，结论仅供内部投研参考。</div>
+            </div>
+        </section>
+    </main>
+
+    <script src="components/header.js"></script>
+    <script>
+        if (typeof loadHeader === 'function') {
+            loadHeader('analyze');
+        }
+    </script>
+    <script src="js/agent_page.js"></script>
+</body>
+</html>

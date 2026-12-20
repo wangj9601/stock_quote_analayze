@@ -1395,6 +1395,15 @@ if pvfrs_frontend_router is not None:
 else:
     print("PVFRS 前端路由未注册")
 
+try:
+    from backend_api.agent.routes import router as builtin_agent_router
+    from backend_api.agent.admin_routes import router as builtin_agent_admin_router
+    app.include_router(builtin_agent_router)
+    app.include_router(builtin_agent_admin_router)
+    print("内置 Agent 路由注册成功 (/api/agent, /api/admin/agent)")
+except Exception as _agent_exc:
+    print(f"内置 Agent 路由注册失败: {_agent_exc}")
+
 # 全局异常处理：确保错误响应也带 CORS 头，避免前端跨域时报 No 'Access-Control-Allow-Origin'
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):

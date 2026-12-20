@@ -148,9 +148,42 @@
     if (!mv.ok) {
       drawWrapped(mv.error || '环境研判暂不可用', 9, 4.2);
     } else {
+      const confMap = { high: '高', medium: '中', low: '低' };
       drawWrapped(`结论：${cell(mv.bias_label || '中性')} — ${cell(mv.summary)}`, 9, 4.2);
+      if (Array.isArray(mv.headline_lines) && mv.headline_lines.length) {
+        mv.headline_lines.forEach((l) => drawWrapped(String(l), 8.5, 4));
+      }
+      const tagParts = [];
+      if (mv.stance_short_label) tagParts.push(`短线：${mv.stance_short_label}`);
+      if (mv.stance_medium_label) tagParts.push(`中长线：${mv.stance_medium_label}`);
+      if (mv.confidence) tagParts.push(`信心：${confMap[mv.confidence] || mv.confidence}`);
+      if (mv.rotation_summary && mv.rotation_summary.label) {
+        const bm = mv.rotation_summary.benchmark_name ? `(${mv.rotation_summary.benchmark_name})` : '';
+        tagParts.push(`RRG轮动：${mv.rotation_summary.label}${bm}`);
+      }
+      if (tagParts.length) {
+        drawWrapped(tagParts.join(' ｜ '), 8.5, 4);
+      }
+      if (mv.ma_levels && mv.ma_levels.ok) {
+        const maParts = [];
+        if (mv.ma_levels.ma20 != null) maParts.push(`MA20 ${Number(mv.ma_levels.ma20).toFixed(2)}`);
+        if (mv.ma_levels.ma60 != null) maParts.push(`MA60 ${Number(mv.ma_levels.ma60).toFixed(2)}`);
+        if (mv.ma_levels.ma120 != null) maParts.push(`MA120 ${Number(mv.ma_levels.ma120).toFixed(2)}`);
+        if (mv.ma_levels.ma200 != null) maParts.push(`MA200 ${Number(mv.ma_levels.ma200).toFixed(2)}`);
+        if (maParts.length) {
+          drawWrapped(`均线：${cell(mv.ma_levels.alignment_label || '')}（${maParts.join(' / ')}）`, 8.5, 4);
+        }
+      }
+      if (Array.isArray(mv.conflicts) && mv.conflicts.length) {
+        y += 1;
+        drawWrapped('背离与风险提示：', 8.5, 4);
+        mv.conflicts.forEach((c) => drawWrapped(`! ${c}`, 8.5, 4));
+      }
       y += 1;
       (mv.bullets || []).forEach((b) => drawWrapped(`· ${b}`, 8.5, 4));
+      if (mv.gann_note) {
+        drawWrapped(`备注：${mv.gann_note}`, 8, 3.8);
+      }
       y += 2;
       drawWrapped('仅作环境对照，请结合个股与仓位纪律独立判断。', 8, 3.8);
     }

@@ -86,10 +86,30 @@ def _install_short_session_loader_patch() -> None:
         SMCDataLoader.preload_weekly_bear_dates = _safe_weekly  # type: ignore[assignment]
 
 PROFILES: Dict[str, Tuple[str, Dict[str, Any]]] = {
-    "baseline": ("P0基线(全振幅OB+周线扣分+点时离场+涨停约束)", {}),
+    "purified": (
+        "3年实证提纯默认(禁溢价<=55%+禁shrink_hold+需交易级+强化IDM/强位移)",
+        {},
+    ),
+    "purified_idm": (
+        "3年实证超精简版(提纯+仅保留post_sweep_idm共振)",
+        {"require_post_sweep_idm": True},
+    ),
+    "baseline": (
+        "原P0基线对照(无折价限制+含shrink_hold+不限交易级)",
+        {
+            "require_discount_on_entry": False,
+            "allowed_retest_patterns": ["shrink_hold_bull", "engulfing_bull", "pin_bar_bull"],
+            "require_trade_grade": False,
+        },
+    ),
     "discount_entry": (
         "P1-A: 回踩折价过滤(max_entry_pd_pct<=75%)",
-        {"require_discount_on_entry": True, "max_entry_pd_pct": 75.0},
+        {
+            "require_discount_on_entry": True,
+            "max_entry_pd_pct": 75.0,
+            "allowed_retest_patterns": ["shrink_hold_bull", "engulfing_bull", "pin_bar_bull"],
+            "require_trade_grade": False,
+        },
     ),
     "ob_body": (
         "P1-B: OB实体买区(ob_zone_mode=body)",

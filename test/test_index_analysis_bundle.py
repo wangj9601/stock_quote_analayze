@@ -335,3 +335,76 @@ def test_build_bundle_with_constituents_000300(
     # 身份：指数 000300，成分里可有股票 000001（平安）——二者并存不冲突
     assert data["index"]["code"] == "000300"
     assert data["leaders"]["losers"][0]["code"] == "000001"
+
+
+def test_market_view_gann_advisory_flow_focus_and_breadth_distortion():
+    """江恩仅作旁证；flow_focus RRG 参与研判；权重拉升失真写入 conflicts。"""
+    mv = _build_market_view(
+        code="881121",
+        name="半导体",
+        asof="2026-12-19",
+        levels={"ok": True, "data": {"nearest_support": 1500.0, "nearest_resistance": 1700.0}},
+        pattern={"ok": True, "tactical": {"short_bias": "bullish"}},
+        swing={
+            "ok": True,
+            "data": {
+                "market_structure": {"trend": "uptrend"},
+                "weekly": {"trend": "uptrend"},
+                "monthly": {"trend": "uptrend"},
+                "ma_levels": {
+                    "ok": True,
+                    "ma60": 1550.0,
+                    "ma120": 1480.0,
+                    "ma200": 1400.0,
+                    "alignment": "bull",
+                    "alignment_label": "多头排列",
+                },
+            },
+        },
+        gann={
+            "ok": True,
+            "data": {"gann_trend": {"verdict": {"bias": "bearish", "bias_label": "偏空"}}},
+        },
+        breadth={"available": True, "up_ratio": 0.35, "median_change_percent": -0.8},
+        title="行业环境研判",
+        flow_focus={
+            "available": True,
+            "flow": {"main_net_inflow": 120000000},
+            "rotation": {
+                "available": True,
+                "quadrant": "leading",
+                "label": "领先",
+                "rs_ratio": 103.5,
+                "rs_momentum": 101.2,
+                "benchmark_name": "沪深300",
+            },
+        },
+        index_change_percent=0.85,
+    )
+    assert mv["entry"] is None and mv["stop"] is None and mv["action"] is None
+    assert mv["stance_medium"] == "bullish"
+    assert mv["gann_note"] == "江恩几何偏空（旁证）"
+    assert mv["rotation_summary"]["quadrant"] == "leading"
+    assert mv["ma_levels"]["ma60"] == 1550.0
+    assert len(mv["headline_lines"]) == 3
+    conflicts_text = " ".join(mv["conflicts"])
+    assert "权重拉升失真" in conflicts_text
+    assert "广度背离" in conflicts_text
+
+
+def test_market_view_gann_alone_stays_neutral():
+    mv = _build_market_view(
+        code="000001",
+        name="上证指数",
+        asof="2026-12-19",
+        levels={"ok": False, "data": {}},
+        pattern={"ok": False, "tactical": None},
+        swing={"ok": True, "data": {"market_structure": {"trend": "range"}}},
+        gann={
+            "ok": True,
+            "data": {"gann_trend": {"verdict": {"bias": "bullish", "bias_label": "偏多"}}},
+        },
+        breadth={"available": False},
+    )
+    assert mv["bias"] == "neutral"
+    assert mv["gann_note"] == "江恩几何偏多（旁证）"

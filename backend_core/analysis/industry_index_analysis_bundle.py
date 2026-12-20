@@ -342,6 +342,8 @@ def build_industry_index_analysis_bundle(
         gann=gann,
         breadth=breadth,
         title="行业环境研判",
+        flow_focus=flow_focus,
+        index_change_percent=(quote or {}).get("change_percent"),
     )
 
     index_info = {

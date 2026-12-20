@@ -105,12 +105,51 @@
             }
             if (status) status.hidden = true;
             const biasCls = mv.bias === 'bullish' ? 'isa-bias-bull' : mv.bias === 'bearish' ? 'isa-bias-bear' : 'isa-bias-neu';
+            const confMap = { high: '高', medium: '中', low: '低' };
+            const headlineLines = Array.isArray(mv.headline_lines) ? mv.headline_lines : [];
+            const headlineHtml = headlineLines.length
+                ? `<div class="isa-mv-headline">${headlineLines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>`
+                : '';
+            const stanceTags = [];
+            if (mv.stance_short_label) stanceTags.push(`<span class="isa-mv-tag">短线：${esc(mv.stance_short_label)}</span>`);
+            if (mv.stance_medium_label) stanceTags.push(`<span class="isa-mv-tag">中长线：${esc(mv.stance_medium_label)}</span>`);
+            if (mv.confidence) stanceTags.push(`<span class="isa-mv-tag">信心：${esc(confMap[mv.confidence] || mv.confidence)}</span>`);
+            if (mv.rotation_summary && mv.rotation_summary.label) {
+                const bm = mv.rotation_summary.benchmark_name ? ` · ${mv.rotation_summary.benchmark_name}` : '';
+                stanceTags.push(`<span class="isa-mv-tag">RRG：${esc(mv.rotation_summary.label + bm)}</span>`);
+            }
+            const tagsHtml = stanceTags.length
+                ? `<div class="isa-mv-tags" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;">${stanceTags.join('')}</div>`
+                : '';
+            const ma = mv.ma_levels && mv.ma_levels.ok ? mv.ma_levels : null;
+            const maParts = [];
+            if (ma) {
+                if (ma.ma20 != null) maParts.push(`MA20 ${Number(ma.ma20).toFixed(2)}`);
+                if (ma.ma60 != null) maParts.push(`MA60 ${Number(ma.ma60).toFixed(2)}`);
+                if (ma.ma120 != null) maParts.push(`MA120 ${Number(ma.ma120).toFixed(2)}`);
+                if (ma.ma200 != null) maParts.push(`MA200 ${Number(ma.ma200).toFixed(2)}`);
+            }
+            const maHtml = maParts.length
+                ? `<p class="isa-mv-ma muted">均线：${esc(ma.alignment_label || '')}（${esc(maParts.join(' / '))}）</p>`
+                : '';
+            const conflicts = Array.isArray(mv.conflicts) ? mv.conflicts : [];
+            const conflictHtml = conflicts.length
+                ? `<div class="isa-mv-conflicts" style="margin:6px 0;padding:6px 10px;border-left:3px solid #d97706;background:rgba(217,119,6,0.08);"><strong>背离与风险提示：</strong>${conflicts.map((c) => `<div>${esc(c)}</div>`).join('')}</div>`
+                : '';
+            const gannNoteHtml = mv.gann_note
+                ? `<p class="isa-mv-note muted">${esc(mv.gann_note)}</p>`
+                : '';
             const bullets = (mv.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('');
             host.innerHTML = `
               <div class="isa-market-view ${biasCls}">
                 <div class="isa-bias-label">${esc(mv.bias_label || '中性')}</div>
+                ${headlineHtml}
                 <p class="isa-mv-summary">${esc(mv.summary || '')}</p>
+                ${tagsHtml}
+                ${maHtml}
+                ${conflictHtml}
                 <ul class="isa-mv-bullets">${bullets || '<li class="muted">暂无结构要点</li>'}</ul>
+                ${gannNoteHtml}
                 <p class="isa-mv-note muted">环境对照结论，非买卖或仓位建议。</p>
               </div>`;
         },

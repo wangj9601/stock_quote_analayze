@@ -462,6 +462,76 @@
         '',
       ],
     ];
+    // 新增字段：共振 / 盈亏比 / 均线 / 月线+SEPA / 环境资金排雷 / 回测胜率 / 江恩旁证
+    if (plan.resonance && plan.resonance.hit_count > 0) {
+      rows.push([
+        '策略共振',
+        cell(plan.resonance.level_label || `${plan.resonance.hit_count}/${plan.resonance.total || 4}`),
+        cell((plan.resonance.hit_strategies || []).map((x) => String(x).toUpperCase()).join(' / ')),
+      ]);
+    }
+    if (plan.plan_rr != null) {
+      const thTxt = plan.plan_rr_threshold != null ? `门槛≥${Number(plan.plan_rr_threshold).toFixed(1)}` : '';
+      rows.push(['盈亏比', `≈${fmtPrice(plan.plan_rr)}`, thTxt]);
+    }
+    const maParts = [];
+    if (mt.ma60 != null) maParts.push(`MA60 ${fmtPrice(mt.ma60)}`);
+    if (mt.ma120 != null) maParts.push(`MA120 ${fmtPrice(mt.ma120)}`);
+    if (mt.ma200 != null) maParts.push(`MA200 ${fmtPrice(mt.ma200)}`);
+    if (maParts.length) {
+      rows.push(['均线定位', maParts.join(' / '), 'CN 60/120/200']);
+    }
+    const sepa = mt.sepa_trend && mt.sepa_trend.available ? mt.sepa_trend : null;
+    const mParts = [];
+    if (mt.monthly_trend_label && mt.monthly_trend_label !== '信息不足' && mt.monthly_trend_label !== '样本不足') {
+      mParts.push(`月线${mt.monthly_trend_label}`);
+    }
+    if (sepa) {
+      mParts.push(`SEPA ${sepa.ok_count}/8 ${sepa.ok ? '达标' : '未达标'}`);
+    }
+    if (mParts.length) {
+      rows.push(['中长期框架', mParts.join(' · '), '']);
+    }
+    const sc = plan.signal_checks && typeof plan.signal_checks === 'object' ? plan.signal_checks : {};
+    const scParts = [];
+    if (sc.rs && sc.rs.ok) scParts.push(`RS ${sc.rs.rs_rating}(${sc.rs.label || sc.rs.status})`);
+    if (sc.main_force_entry && sc.main_force_entry.ok) scParts.push(`主力:${sc.main_force_entry.label || sc.main_force_entry.verdict}`);
+    if (sc.fund_flow && sc.fund_flow.ok) {
+      const ffMap = { inflow: '净流入', outflow: '持续流出', neutral: '中性' };
+      scParts.push(`20日资金:${ffMap[sc.fund_flow.status] || sc.fund_flow.status}`);
+    }
+    if (sc.auction && sc.auction.ok) scParts.push(`竞价:${Number(sc.auction.change_percent) >= 0 ? '+' : ''}${Number(sc.auction.change_percent).toFixed(2)}%`);
+    if (scParts.length) {
+      rows.push(['资金/RS/竞价', scParts.join('；'), '']);
+    }
+    const mc = plan.market_context && typeof plan.market_context === 'object' ? plan.market_context : {};
+    const mcParts = [];
+    if (mc.index && mc.index.ok) mcParts.push(`${mc.index.index_name || '大盘'}:${mc.index.regime_label || mc.index.regime}`);
+    if (mc.sector && mc.sector.ok) mcParts.push(`${mc.sector.board_name || '板块'}:${mc.sector.strength_label || mc.sector.strength}`);
+    if (mcParts.length) {
+      rows.push(['大盘/板块环境', mcParts.join('；'), '']);
+    }
+    const ff = plan.fundamental_flags && typeof plan.fundamental_flags === 'object' ? plan.fundamental_flags : null;
+    if (ff) {
+      const fl = (Array.isArray(ff.flags) ? ff.flags : []).slice(0, 3).map((x) => x.label).filter(Boolean).join('；');
+      rows.push(['基本面排雷', cell(ff.risk_label || ff.risk_level), fl]);
+    }
+    const odds = plan.odds_profile && typeof plan.odds_profile === 'object' ? plan.odds_profile : null;
+    if (odds && odds.available) {
+      const oParts = [];
+      if (odds.win_rate_pct != null) oParts.push(`胜率 ${Number(odds.win_rate_pct).toFixed(1)}%`);
+      else if (odds.win_rate != null) oParts.push(`胜率 ${(Number(odds.win_rate) * 100).toFixed(1)}%`);
+      if (odds.profit_factor != null) oParts.push(`PF ${Number(odds.profit_factor).toFixed(2)}`);
+      else if (odds.avg_rr != null) oParts.push(`盈亏比 ${Number(odds.avg_rr).toFixed(2)}`);
+      if (odds.sample_size != null) oParts.push(`样本 ${odds.sample_size} 笔`);
+      if (oParts.length) {
+        rows.push(['策略回测参考', oParts.join(' · '), cell(odds.task_name || '')]);
+      }
+    }
+    if (mt.gann_note || (Array.isArray(mt.gann_time_windows) && mt.gann_time_windows.length)) {
+      const gn = [mt.gann_note, ...(Array.isArray(mt.gann_time_windows) ? mt.gann_time_windows : [])].filter(Boolean).join('；');
+      rows.push(['江恩旁证', gn, '仅弱提示']);
+    }
     return {
       error: pack.error || null,
       plan,

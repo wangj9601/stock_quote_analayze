@@ -194,12 +194,46 @@
           <el-table-column prop="count" label="笔数" width="70" align="right" />
           <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
           <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
         </el-table>
         <el-table :data="bucketRows(activeTask.summary.by_retest_pattern)" size="small" border class="mb-3">
           <el-table-column prop="key" label="回踩形态" min-width="140" />
           <el-table-column prop="count" label="笔数" width="70" align="right" />
           <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
           <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
+        </el-table>
+
+        <h4 class="sec-title">按折价/溢价区与周线看跌拆解</h4>
+        <el-table :data="bucketRows(activeTask.summary.by_pd_zone)" size="small" border class="mb-3">
+          <el-table-column prop="key" label="折溢价区" min-width="140" />
+          <el-table-column prop="count" label="笔数" width="70" align="right" />
+          <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
+          <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
+        </el-table>
+        <el-table :data="bucketRows(activeTask.summary.by_weekly_bear)" size="small" border class="mb-3">
+          <el-table-column prop="key" label="周线状态" min-width="140" />
+          <el-table-column prop="count" label="笔数" width="70" align="right" />
+          <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
+          <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
+        </el-table>
+
+        <h4 class="sec-title">按位移轨道与大盘环境拆解</h4>
+        <el-table :data="bucketRows(activeTask.summary.by_displacement_kind)" size="small" border class="mb-3">
+          <el-table-column prop="key" label="位移轨道" min-width="140" />
+          <el-table-column prop="count" label="笔数" width="70" align="right" />
+          <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
+          <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
+        </el-table>
+        <el-table :data="bucketRows(activeTask.summary.by_market_regime)" size="small" border class="mb-3">
+          <el-table-column prop="key" label="大盘环境" min-width="140" />
+          <el-table-column prop="count" label="笔数" width="70" align="right" />
+          <el-table-column prop="win_rate" label="胜率%" width="84" align="right" />
+          <el-table-column prop="avg_return_pct" label="均收益%" width="88" align="right" />
+          <el-table-column prop="profit_factor" label="PF" width="76" align="right" />
         </el-table>
       </template>
       <el-empty v-else description="暂无回测汇总数据" />

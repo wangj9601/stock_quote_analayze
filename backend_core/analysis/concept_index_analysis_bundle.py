@@ -350,6 +350,8 @@ def build_concept_index_analysis_bundle(
         gann=gann,
         breadth=breadth,
         title="概念环境研判",
+        flow_focus=flow_focus,
+        index_change_percent=bar_quote.get("change_percent"),
     )
 
     index_info = {

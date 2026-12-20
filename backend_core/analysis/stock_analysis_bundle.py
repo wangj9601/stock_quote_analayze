@@ -380,17 +380,21 @@ def _compute_swing(
     asof: Optional[str],
     use_realtime: bool,
     pattern_short_bias: Optional[str] = None,
+    rs_rank: Optional[float] = None,
 ) -> Dict[str, Any]:
     from backend_core.analysis.chart_patterns.scanner import (
         apply_qfq_to_code_bars,
         normalize_price_adjust,
     )
     from backend_core.analysis.market_structure import (
+        aggregate_daily_to_monthly,
         aggregate_daily_to_weekly,
         analyze_market_structure,
         contrast_with_pattern_bias,
         weekly_counter_trend_caution,
     )
+    from backend_core.analysis.sepa.config import TrendConfig
+    from backend_core.analysis.sepa.trend import compute_trend_template
     from backend_core.analysis.swing_zigzag import (
         DEFAULT_FRACTAL,
         DEFAULT_MIN_SWING_BARS,
@@ -490,6 +494,33 @@ def _compute_swing(
     )
     weekly_ms["pattern_contrast"] = weekly_contrast
 
+    # P0：月线市场结构 + SEPA 8 条趋势模板
+    monthly_bars = aggregate_daily_to_monthly(bars)
+    monthly_ms = analyze_market_structure(
+        monthly_bars,
+        max_bars=max(24, min(60, len(monthly_bars))),
+        fractal_left=2,
+        fractal_right=2,
+        min_swing_bars=1,
+        max_points=10,
+        period="monthly",
+    )
+    try:
+        # 个股分析采用 A 股看盘口径 MA60 / MA120 / MA200（SEPA 独立选股默认 50/150/200 不变）
+        cn_trend_cfg = TrendConfig(ma_short=60, ma_mid=120, ma_long=200)
+        sepa_trend = compute_trend_template(bars, rs_rank=rs_rank, cfg=cn_trend_cfg)
+        metrics = sepa_trend.get("metrics")
+        if isinstance(metrics, dict) and metrics:
+            if metrics.get("ma50") is not None:
+                metrics["ma60"] = metrics.get("ma50")
+            if metrics.get("ma150") is not None:
+                metrics["ma120"] = metrics.get("ma150")
+            metrics["ma_periods"] = [60, 120, 200]
+            metrics["ma_basis"] = "cn_60_120_200"
+    except Exception as e:
+        logger.debug("sepa trend template compute failed code=%s: %s", stock_code, e)
+        sepa_trend = {"ok": False, "ok_count": 0, "conditions": {}, "metrics": {}, "failed": [], "reason": str(e)}
+
     caution = weekly_counter_trend_caution(
         str(weekly_ms.get("trend") or ""),
         pattern_short_bias,
@@ -520,6 +551,8 @@ def _compute_swing(
         "price_adjust": price_adjust,
         "market_structure": ms,
         "weekly": weekly_ms,
+        "monthly": monthly_ms,
+        "sepa_trend": sepa_trend,
         "counter_trend_caution": bool(caution),
         "counter_trend_note": (caution or {}).get("text") if caution else None,
         "use_realtime": bool(use_realtime),
@@ -670,6 +703,31 @@ def _run_with_own_session(fn: Callable[[Session], Dict[str, Any]], label: str) -
             pass
 
 
+def _compute_market_context(
+    db: Session,
+    *,
+    code: str,
+    market: str,
+    asof: Optional[str],
+) -> Dict[str, Any]:
+    from backend_core.analysis.market_context import compute_market_context
+
+    return compute_market_context(db, code=code, market=market, asof=asof)
+
+
+def _compute_fundamental_flags(
+    db: Session,
+    *,
+    code: str,
+    name: str,
+    market: str,
+    asof: Optional[str],
+) -> Dict[str, Any]:
+    from backend_core.analysis.fundamental_flags import compute_fundamental_flags
+
+    return compute_fundamental_flags(db, code=code, name=name, market=market, asof=asof)
+
+
 def _build_trade_plan(
     db: Session,
     *,
@@ -681,9 +739,19 @@ def _build_trade_plan(
     pattern: Optional[Dict[str, Any]],
     swing: Optional[Dict[str, Any]],
     gann: Optional[Dict[str, Any]],
+    rs: Optional[Dict[str, Any]] = None,
+    fund_flow: Optional[Dict[str, Any]] = None,
+    main_force_entry: Optional[Dict[str, Any]] = None,
+    auction: Optional[Dict[str, Any]] = None,
+    market_context: Optional[Dict[str, Any]] = None,
+    fundamental_flags: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    from backend_core.analysis.integrated_trade_plan import build_integrated_trade_plan
+    from backend_core.analysis.integrated_trade_plan import (
+        _pick_primary_strategy,
+        build_integrated_trade_plan,
+    )
     from backend_core.analysis.stock_multi_strategy import collect_strategy_raw_rows
+    from backend_core.analysis.strategy_odds import fetch_strategy_odds_profile
 
     strategy_pack = None
     if isinstance(strategy_data, dict):
@@ -715,6 +783,17 @@ def _build_trade_plan(
     if gann and gann.get("data"):
         snapshots_gann = {"data": gann.get("data")}
 
+    # P2：根据命中主策略读取真实回测胜率/赔率摘要（无数据优雅降级）
+    odds_profile = None
+    try:
+        sums = (strategy_pack or {}).get("summaries") if isinstance(strategy_pack, dict) else {}
+        primary_key = _pick_primary_strategy(sums if isinstance(sums, dict) else {})
+        if primary_key and primary_key != "none":
+            odds_profile = fetch_strategy_odds_profile(db, primary_key)
+    except Exception as e:
+        logger.debug("fetch_strategy_odds_profile skip code=%s: %s", code, e)
+        odds_profile = None
+
     ctx = {
         "meta": {
             "code": code,
@@ -726,6 +805,13 @@ def _build_trade_plan(
         "pattern": snapshots_pattern,
         "swing": snapshots_swing,
         "gann": snapshots_gann,
+        "rs": rs if isinstance(rs, dict) else None,
+        "fund_flow": fund_flow if isinstance(fund_flow, dict) else None,
+        "main_force_entry": main_force_entry if isinstance(main_force_entry, dict) else None,
+        "auction": auction if isinstance(auction, dict) else None,
+        "market_context": market_context if isinstance(market_context, dict) else None,
+        "fundamental_flags": fundamental_flags if isinstance(fundamental_flags, dict) else None,
+        "odds_profile": odds_profile,
     }
     plan = build_integrated_trade_plan(ctx)
     return {
@@ -837,7 +923,24 @@ def build_stock_analysis_bundle(
             use_realtime=bool(use_realtime),
         )
 
-    # 策略与明细并行：四策略（含 URT 现算）不再挡住阻力/形态/江恩
+    def job_market_context(s: Session) -> Dict[str, Any]:
+        return _compute_market_context(
+            s,
+            code=code_n,
+            market=market,
+            asof=asof_for_details,
+        )
+
+    def job_fundamental_flags(s: Session) -> Dict[str, Any]:
+        return _compute_fundamental_flags(
+            s,
+            code=code_n,
+            name=name_n,
+            market=market,
+            asof=asof_for_details,
+        )
+
+    # 策略与明细并行：四策略（含 URT 现算）不再挡住阻力/形态/江恩/大盘/排雷
     parallel_specs: List[Tuple[str, Callable[[Session], Dict[str, Any]]]] = [
         ("strategy", job_strategy),
         ("rs", job_rs),
@@ -847,6 +950,8 @@ def build_stock_analysis_bundle(
         ("levels", job_levels),
         ("pattern", job_pattern),
         ("gann", job_gann),
+        ("market_context", job_market_context),
+        ("fundamental_flags", job_fundamental_flags),
     ]
     results: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=_DETAIL_WORKERS) as pool:
@@ -870,6 +975,8 @@ def build_stock_analysis_bundle(
     levels = results.get("levels") or _err_section("阻力支撑计算失败")
     pattern = results.get("pattern") or _err_section("形态识别失败")
     gann = results.get("gann") or _err_section("江恩趋势分析失败")
+    market_context = results.get("market_context") or _err_section("大盘/板块环境加载失败")
+    fundamental_flags = results.get("fundamental_flags") or _err_section("基本面/公告排雷加载失败")
 
     strategy_raw = results.get("strategy") or {}
     strategy_data: Optional[Dict[str, Any]] = None
@@ -914,6 +1021,15 @@ def build_stock_analysis_bundle(
     if pattern.get("ok") and isinstance(pattern.get("tactical"), dict):
         bias = pattern["tactical"].get("short_bias")
 
+    rs_rank_val = None
+    if isinstance(rs, dict) and rs.get("ok") and isinstance(rs.get("data"), dict):
+        raw_rs = rs["data"].get("rs_rating")
+        if raw_rs is not None:
+            try:
+                rs_rank_val = float(raw_rs)
+            except (TypeError, ValueError):
+                rs_rank_val = None
+
     swing = _run_with_own_session(
         lambda s: _compute_swing(
             s,
@@ -922,6 +1038,7 @@ def build_stock_analysis_bundle(
             asof=asof_for_details,
             use_realtime=bool(use_realtime),
             pattern_short_bias=str(bias) if bias else None,
+            rs_rank=rs_rank_val,
         ),
         "swing",
     )
@@ -943,6 +1060,12 @@ def build_stock_analysis_bundle(
             pattern=pattern if pattern.get("ok") else None,
             swing=swing if swing.get("ok") else None,
             gann=gann if gann.get("ok") else None,
+            rs=rs if rs.get("ok") else None,
+            fund_flow=fund_flow if fund_flow.get("ok") else None,
+            main_force_entry=main_force_entry if main_force_entry.get("ok") else None,
+            auction=auction if auction.get("ok") else None,
+            market_context=market_context if market_context.get("ok") else None,
+            fundamental_flags=fundamental_flags if fundamental_flags.get("ok") else None,
         )
     except Exception as e:
         logger.exception("stock-analysis-bundle trade_plan failed code=%s", code_n)
@@ -974,6 +1097,8 @@ def build_stock_analysis_bundle(
         "pattern": pattern,
         "swing": swing,
         "gann": gann,
+        "market_context": market_context,
+        "fundamental_flags": fundamental_flags,
         "trade_plan": trade_plan,
     }
     return {"success": True, "data": data}
