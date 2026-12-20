@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, asc, func, or_
+from sqlalchemy import desc, asc, func, or_, and_, cast, String
 
 from backend_api.database import get_db
 from backend_api.models import (
@@ -296,19 +296,52 @@ def get_industry_quotes(
     sort_by: Optional[str] = "change_percent",
     db: Session = Depends(get_db)
 ):
-    query = db.query(IndustryBoardRealtimeQuotes)
-    
+    # 仅取最新快照日期，且每个 board_code 取当天最新一条 update_time，避免混入历史暴涨记录
+    day_expr = func.substr(cast(IndustryBoardRealtimeQuotes.update_time, String), 1, 10)
+    latest_day = (
+        db.query(func.max(day_expr))
+        .filter(IndustryBoardRealtimeQuotes.update_time.isnot(None))
+        .scalar()
+    )
+    if not latest_day:
+        return {
+            "success": True,
+            "data": [],
+            "total": 0,
+            "page": page,
+            "page_size": page_size
+        }
+
+    latest_per_board = (
+        db.query(
+            IndustryBoardRealtimeQuotes.board_code.label("board_code"),
+            func.max(IndustryBoardRealtimeQuotes.update_time).label("max_update_time"),
+        )
+        .filter(day_expr == latest_day)
+        .group_by(IndustryBoardRealtimeQuotes.board_code)
+        .subquery()
+    )
+
+    query = db.query(IndustryBoardRealtimeQuotes).join(
+        latest_per_board,
+        and_(
+            IndustryBoardRealtimeQuotes.board_code == latest_per_board.c.board_code,
+            IndustryBoardRealtimeQuotes.update_time == latest_per_board.c.max_update_time,
+        ),
+    )
+
     if keyword:
         query = query.filter(IndustryBoardRealtimeQuotes.board_name.like(f"%{keyword}%"))
-        
-    if sort_by:
+
+    if sort_by and hasattr(IndustryBoardRealtimeQuotes, sort_by.lstrip("-")):
+        col = getattr(IndustryBoardRealtimeQuotes, sort_by.lstrip("-"))
         if sort_by.startswith("-"):
-            query = query.order_by(asc(getattr(IndustryBoardRealtimeQuotes, sort_by[1:])))
+            query = query.order_by(asc(col).nullslast())
         else:
-            query = query.order_by(desc(getattr(IndustryBoardRealtimeQuotes, sort_by)))
-            
+            query = query.order_by(desc(col).nullslast())
+
     result = paginate_query(query, page, page_size)
-    
+
     return {
         "success": True,
         "data": [item.__dict__ for item in result["items"]],

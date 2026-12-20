@@ -80,7 +80,7 @@ def _handle_get_daily_action_checklist(
             from backend_core.analysis.smc_events.storage import query_smc_events
 
             for code in wl_codes[:10]:
-                res = query_smc_events(db, stock_code=code, limit=2)
+                res = query_smc_events(db, code_or_name=code, page_size=2)
                 events = res.get("items") if isinstance(res, dict) else res
                 if isinstance(events, list):
                     for ev in events:

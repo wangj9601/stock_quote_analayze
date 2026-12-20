@@ -642,36 +642,55 @@ def get_market_heatmap(
 # 获取当日最新板块行情，按涨幅降序排序
 @router.get("/industry_board")
 def get_industry_board(db: Session = Depends(get_db)):
-    """获取当日最新板块行情，按涨幅降序排序（从industry_board_realtime_quotes表读取）"""
-    def map_board_fields(row):
-        return {
-            "board_code": row.board_code,
-            "board_name": row.board_name,
-            "latest_price": row.latest_price,
-            "change_amount": row.change_amount,
-            "change_percent": row.change_percent,
-            "total_market_value": row.total_market_value,
-            "volume": row.volume,
-            "amount": row.amount,
-            "turnover_rate": row.turnover_rate,
-            "up_count": row.up_count,
-            "down_count": row.down_count,
-            "leading_stock_name": row.leading_stock_name,
-            "leading_stock_code": row.leading_stock_code,
-            "leading_stock_change_percent": row.leading_stock_change_percent,
-            "update_time": row.update_time,
-        }
+    """获取最新快照日期的行业板块行情，按涨幅降序排序（每板块取最新一条）。"""
     try:
-        rows = db.query(IndustryBoardRealtimeQuotes).order_by(IndustryBoardRealtimeQuotes.change_percent.desc(), IndustryBoardRealtimeQuotes.update_time.desc()).all()
+        rows = db.execute(
+            text(
+                """
+                WITH latest_day AS (
+                    SELECT SUBSTR(CAST(MAX(update_time) AS TEXT), 1, 10) AS dt
+                    FROM industry_board_realtime_quotes
+                    WHERE update_time IS NOT NULL
+                ),
+                latest_per_board AS (
+                    SELECT DISTINCT ON (q.board_code)
+                           q.board_code,
+                           q.board_name,
+                           q.latest_price,
+                           q.change_amount,
+                           q.change_percent,
+                           q.total_market_value,
+                           q.volume,
+                           q.amount,
+                           q.turnover_rate,
+                           q.up_count,
+                           q.down_count,
+                           q.leading_stock_name,
+                           q.leading_stock_code,
+                           q.leading_stock_change_percent,
+                           q.update_time
+                    FROM industry_board_realtime_quotes q
+                    CROSS JOIN latest_day d
+                    WHERE d.dt IS NOT NULL
+                      AND SUBSTR(CAST(q.update_time AS TEXT), 1, 10) = d.dt
+                    ORDER BY q.board_code, q.update_time DESC NULLS LAST
+                )
+                SELECT *
+                FROM latest_per_board
+                ORDER BY change_percent DESC NULLS LAST, update_time DESC NULLS LAST
+                """
+            )
+        ).mappings().all()
         data = []
         for row in rows:
-            d = row_to_dict(row)
+            d = dict(row)
+            if isinstance(d.get("update_time"), datetime):
+                d["update_time"] = d["update_time"].strftime('%Y-%m-%d %H:%M:%S')
             if not d.get("board_name") and d.get("board_code"):
                 d["board_name"] = d["board_code"]
             data.append(d)
         return JSONResponse({'success': True, 'data': data})
     except Exception as e:
-        import traceback
         tb = traceback.format_exc()
         return JSONResponse({
             'success': False, 'message': '获取板块行情数据失败',

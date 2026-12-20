@@ -122,7 +122,7 @@ def _handle_get_smc_events(args: Dict[str, Any], db: Session, _user_id: int) -> 
 
     from backend_core.analysis.smc_events.storage import query_smc_events
 
-    res = query_smc_events(db, stock_code=code, limit=limit)
+    res = query_smc_events(db, code_or_name=code, page_size=limit)
     if isinstance(res, dict):
         return res
     return {"code": code, "events": res}

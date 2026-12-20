@@ -7,15 +7,23 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
+/* 双重保险：桌面端隐藏手机底栏，防止大图标撑爆页面 */
+@media (min-width: 769px) {
+    .agent-page-body .ops-bottom-nav,
+    .agent-page-body .ops-more-sheet {
+        display: none !important;
+    }
+}
+
 .agent-workspace {
     display: flex;
-    height: calc(100vh - 104px);
-    min-height: 540px;
-    max-width: 1520px;
-    margin: 0 auto;
+    width: 100%;
+    height: calc(100vh - 96px);
+    min-height: 560px;
+    max-width: none;
+    margin: 0;
     background: #ffffff;
-    border-left: 1px solid #e2e8f0;
-    border-right: 1px solid #e2e8f0;
+    border-top: 1px solid #e2e8f0;
 }
 
 .agent-sidebar {
@@ -118,6 +126,7 @@
     margin: 0;
     font-size: 16px;
     font-weight: 700;
+    color: #0f172a !important;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

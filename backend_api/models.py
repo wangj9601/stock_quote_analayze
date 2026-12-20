@@ -769,7 +769,7 @@ class IndustryBoardRealtimeQuotes(Base):
     leading_stock_name = Column(String(100))
     leading_stock_code = Column(String(20))
     leading_stock_change_percent = Column(Float)
-    update_time = Column(String)  # 改为String类型匹配数据库
+    update_time = Column(String, primary_key=True)  # 与库表联合主键 (board_code, update_time) 一致
 
 
 class IndustryBoardDailyMetrics(Base):
