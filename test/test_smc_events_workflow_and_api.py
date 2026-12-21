@@ -328,3 +328,113 @@ def test_smc_events_admin_routes_end_to_end():
         assert "没有可用日线" in r_missing.json()["detail"]
     finally:
         db.close()
+
+
+def test_smc_events_list_returns_up_to_3_active_obs_and_open_fvgs():
+    db = _make_sqlite_session()
+    upsert_smc_events(
+        db,
+        [
+            {
+                "code": "605289",
+                "name": "罗曼股份",
+                "market_type": "CN",
+                "period": "monthly",
+                "trade_date": "2026-10-30",
+                "event_type": "bos",
+                "direction": "bearish",
+                "event_key": "structure_shift_unconfirmed",
+                "event_key_label": "结构位移未确认",
+                "level": 77.94,
+                "close": 57.92,
+                "price_adjust": "qfq",
+                "active_ob_count": 4,
+                "open_fvg_count": 4,
+                "nearest_ob_direction": "bearish",
+                "nearest_ob_low": 55.0,
+                "nearest_ob_high": 60.0,
+                "nearest_fvg_direction": "bullish",
+                "nearest_fvg_low": 57.34,
+                "nearest_fvg_high": 66.81,
+                "detail": {
+                    "order_blocks": [
+                        {"direction": "bearish", "low": 120.0, "high": 130.0, "status": "active", "bar_date": "2026-01-30"},
+                        {"direction": "bullish", "low": 40.0, "high": 45.0, "status": "mitigated", "bar_date": "2026-02-28"},
+                        {"direction": "bearish", "low": 80.81, "high": 117.49, "status": "active", "bar_date": "2026-03-31"},
+                        {"direction": "bullish", "low": 55.0, "high": 60.0, "status": "active", "bar_date": "2026-04-30"},
+                        {"direction": "bearish", "low": 33.36, "high": 50.0, "status": "active", "bar_date": "2026-05-29"},
+                    ],
+                    "fvgs": [
+                        {"direction": "bearish", "low": 90.0, "high": 95.0, "status": "open", "end_date": "2026-01-30"},
+                        {"direction": "bullish", "low": 57.34, "high": 66.81, "status": "open", "end_date": "2026-04-30"},
+                        {"direction": "bearish", "low": 22.95, "high": 24.47, "status": "partial", "end_date": "2026-02-28"},
+                        {"direction": "bullish", "low": 50.0, "high": 52.0, "status": "filled", "end_date": "2026-03-31"},
+                        {"direction": "bullish", "low": 45.0, "high": 48.0, "status": "open", "end_date": "2026-05-29"},
+                    ],
+                },
+            },
+            {
+                "code": "600000",
+                "name": "回退样例",
+                "market_type": "CN",
+                "period": "monthly",
+                "trade_date": "2026-10-30",
+                "event_type": "bos",
+                "direction": "bullish",
+                "event_key": "bos_bullish",
+                "close": 10.0,
+                "price_adjust": "qfq",
+                "active_ob_count": 1,
+                "open_fvg_count": 1,
+                "nearest_ob_direction": "bullish",
+                "nearest_ob_low": 9.2,
+                "nearest_ob_high": 9.6,
+                "nearest_fvg_direction": "bearish",
+                "nearest_fvg_low": 10.5,
+                "nearest_fvg_high": 11.0,
+                "detail": {},
+            },
+        ],
+    )
+    db.commit()
+
+    app = FastAPI()
+    app.include_router(smc_router)
+    app.dependency_overrides[_require_admin] = lambda: object()
+
+    def _override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    client = TestClient(app)
+
+    try:
+        resp = client.get("/api/admin/smc-events?period=monthly&trade_date=2026-10-30")
+        assert resp.status_code == 200
+        items = {it["code"]: it for it in resp.json()["data"]["items"]}
+
+        it1 = items["605289"]
+        # 过滤掉 mitigated，按距 close=57.92 由近到远排序并截断为最多 3 个
+        assert len(it1["active_obs"]) == 3
+        assert [(z["low"], z["high"]) for z in it1["active_obs"]] == [
+            (55.0, 60.0),      # 带内距离 0
+            (33.36, 50.0),     # 距离 7.92
+            (80.81, 117.49),   # 距离 22.89
+        ]
+
+        # 过滤掉 filled，保留 open/partial，按距离由近到远最多 3 个
+        assert len(it1["open_fvgs"]) == 3
+        assert [(z["low"], z["high"]) for z in it1["open_fvgs"]] == [
+            (57.34, 66.81),    # 带内距离 0
+            (45.0, 48.0),      # 距离 9.92
+            (90.0, 95.0),      # 距离 32.08
+        ]
+
+        # detail 为空时自动回退到 nearest_ob_* / nearest_fvg_*
+        it2 = items["600000"]
+        assert len(it2["active_obs"]) == 1
+        assert it2["active_obs"][0]["low"] == 9.2
+        assert len(it2["open_fvgs"]) == 1
+        assert it2["open_fvgs"][0]["low"] == 10.5
+    finally:
+        db.close()

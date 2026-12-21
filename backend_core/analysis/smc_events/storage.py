@@ -82,6 +82,93 @@ def _deserialize_detail(raw: Any) -> Dict[str, Any]:
     return {}
 
 
+def _deserialize_zone_list(raw: Any) -> List[Dict[str, Any]]:
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return [z for z in raw if isinstance(z, dict)]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return [z for z in parsed if isinstance(z, dict)] if isinstance(parsed, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def _invert_date_key(s: str) -> Tuple[int, ...]:
+    return tuple(-ord(ch) for ch in s)
+
+
+def _extract_top_zones(
+    zones: Sequence[Dict[str, Any]],
+    close: Any,
+    *,
+    allowed_statuses: Sequence[str],
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """按距事件收盘价的真实价距升序（同距离越新越优先）提取最多 limit 个有效区间。"""
+    if not zones or limit <= 0:
+        return []
+    allowed = set(allowed_statuses)
+    candidates = [
+        z
+        for z in zones
+        if isinstance(z, dict)
+        and z.get("status") in allowed
+        and z.get("low") is not None
+        and z.get("high") is not None
+    ]
+    if not candidates:
+        return []
+
+    try:
+        c = float(close) if close is not None else None
+    except (TypeError, ValueError):
+        c = None
+
+    def sort_key(z: Dict[str, Any]):
+        lo = z.get("low")
+        hi = z.get("high")
+        if c is not None and lo is not None and hi is not None:
+            try:
+                lo_f, hi_f = float(lo), float(hi)
+                if lo_f > hi_f:
+                    lo_f, hi_f = hi_f, lo_f
+                if c < lo_f:
+                    dist = lo_f - c
+                elif c > hi_f:
+                    dist = c - hi_f
+                else:
+                    dist = 0.0
+            except (TypeError, ValueError):
+                dist = 1e18
+        else:
+            d_pct = z.get("distance_pct")
+            try:
+                dist = float(d_pct) if d_pct is not None else 1e18
+            except (TypeError, ValueError):
+                dist = 1e18
+        rec_date = str(z.get("bar_date") or z.get("end_date") or z.get("event_bar_date") or "")
+        try:
+            rec_idx = int(z.get("bar_index") or 0)
+        except (TypeError, ValueError):
+            rec_idx = 0
+        return (dist, -rec_idx, "" if not rec_date else _invert_date_key(rec_date))
+
+    ordered = sorted(candidates, key=sort_key)[:limit]
+    return [
+        {
+            "direction": z.get("direction"),
+            "low": z.get("low"),
+            "high": z.get("high"),
+            "status": z.get("status"),
+            "relevance": z.get("relevance"),
+        }
+        for z in ordered
+    ]
+
+
 def upsert_smc_events(
     db: Session,
     rows: Sequence[Dict[str, Any]],
@@ -476,7 +563,13 @@ def _attach_prior_sweeps_for_items(
                 break
 
 
-def _row_to_item(r: Any, *, include_detail: bool = False) -> Dict[str, Any]:
+def _row_to_item(
+    r: Any,
+    *,
+    include_detail: bool = False,
+    include_zone_preview: bool = False,
+    zone_preview_limit: int = 3,
+) -> Dict[str, Any]:
     m = r._mapping if hasattr(r, "_mapping") else r
     item: Dict[str, Any] = {
         "id": int(m["id"]),
@@ -513,8 +606,68 @@ def _row_to_item(r: Any, *, include_detail: bool = False) -> Dict[str, Any]:
         if hasattr(m["updated_at"], "isoformat")
         else (str(m["updated_at"]) if m["updated_at"] is not None else None),
     }
+    parsed_detail: Optional[Dict[str, Any]] = None
     if include_detail:
-        item["detail"] = _deserialize_detail(m["detail"])
+        parsed_detail = _deserialize_detail(m["detail"])
+        item["detail"] = parsed_detail
+    if include_zone_preview:
+        raw_obs: Any = None
+        raw_fvgs: Any = None
+        if "detail_order_blocks" in m or "detail_fvgs" in m:
+            raw_obs = m["detail_order_blocks"] if "detail_order_blocks" in m else None
+            raw_fvgs = m["detail_fvgs"] if "detail_fvgs" in m else None
+        elif "detail" in m:
+            if parsed_detail is None:
+                parsed_detail = _deserialize_detail(m["detail"])
+            raw_obs = parsed_detail.get("order_blocks")
+            raw_fvgs = parsed_detail.get("fvgs")
+
+        active_obs = _extract_top_zones(
+            _deserialize_zone_list(raw_obs),
+            item["close"],
+            allowed_statuses=("active",),
+            limit=zone_preview_limit,
+        )
+        if (
+            not active_obs
+            and item["active_ob_count"] > 0
+            and item["nearest_ob_low"] is not None
+            and item["nearest_ob_high"] is not None
+        ):
+            active_obs = [
+                {
+                    "direction": item["nearest_ob_direction"],
+                    "low": item["nearest_ob_low"],
+                    "high": item["nearest_ob_high"],
+                    "status": "active",
+                    "relevance": None,
+                }
+            ]
+
+        open_fvgs = _extract_top_zones(
+            _deserialize_zone_list(raw_fvgs),
+            item["close"],
+            allowed_statuses=("open", "partial"),
+            limit=zone_preview_limit,
+        )
+        if (
+            not open_fvgs
+            and item["open_fvg_count"] > 0
+            and item["nearest_fvg_low"] is not None
+            and item["nearest_fvg_high"] is not None
+        ):
+            open_fvgs = [
+                {
+                    "direction": item["nearest_fvg_direction"],
+                    "low": item["nearest_fvg_low"],
+                    "high": item["nearest_fvg_high"],
+                    "status": "open",
+                    "relevance": None,
+                }
+            ]
+
+        item["active_obs"] = active_obs
+        item["open_fvgs"] = open_fvgs
     return item
 
 
@@ -637,6 +790,11 @@ def query_smc_events(
     ps = max(1, min(200, int(page_size)))
     offset = (pg - 1) * ps
 
+    zone_preview_cols = (
+        "detail->'order_blocks' AS detail_order_blocks, detail->'fvgs' AS detail_fvgs,"
+        if is_pg
+        else "detail,"
+    )
     list_stmt = text(
         f"""
         SELECT
@@ -647,6 +805,7 @@ def query_smc_events(
             active_ob_count, open_fvg_count,
             nearest_ob_direction, nearest_ob_low, nearest_ob_high,
             nearest_fvg_direction, nearest_fvg_low, nearest_fvg_high,
+            {zone_preview_cols}
             smc_summary, updated_at
         FROM smc_structure_events
         WHERE {where_sql}
@@ -657,7 +816,7 @@ def query_smc_events(
     if binds:
         list_stmt = list_stmt.bindparams(*binds)
     rows = db.execute(list_stmt, {**params, "limit": ps, "offset": offset}).fetchall()
-    items = [_row_to_item(r, include_detail=False) for r in rows]
+    items = [_row_to_item(r, include_detail=False, include_zone_preview=True) for r in rows]
     if trade_grade:
         from backend_core.analysis.smc_events.trade_grade import (
             DEFAULT_MIN_ABS_EXCESS_PCT,

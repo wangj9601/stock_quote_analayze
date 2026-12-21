@@ -17,51 +17,49 @@ from .defense_exit import (
 )
 from .strategy_engine import SBBRStrategyEngine
 from backend_core.strategies.execution import simulate_slot_book
+from backend_core.strategies.exit_engine import (
+    CostConfig,
+    calc_roundtrip_net_return,
+    unfillable_limit_down,
+    unfillable_limit_up,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _is_limit_up_one_word(bar: Dict[str, Any], prev_close: float) -> bool:
-    """判断是否为 T+1 开盘一字涨停（无法正常买入）。"""
-    o = float(bar.get("open") or 0)
-    h = float(bar.get("high") or 0)
-    l = float(bar.get("low") or 0)
-    c = float(bar.get("close") or 0)
-    if prev_close <= 0 or o <= 0:
-        return False
-    is_flat = abs(h - l) <= max(o * 1e-4, 1e-6) and abs(o - c) <= max(o * 1e-4, 1e-6)
-    gain = (o - prev_close) / prev_close
-    return is_flat and gain >= 0.095
+def _is_limit_up_one_word(
+    bar: Dict[str, Any],
+    prev_close: float,
+    code: str = "600000",
+    name: Optional[str] = None,
+) -> bool:
+    """判断是否为 T+1 开盘一字涨停（无法正常买入），复用 L1 分板块涨跌停规则。"""
+    return unfillable_limit_up(code, prev_close, bar, name)
 
 
-def _is_limit_down_one_word(bar: Dict[str, Any], prev_close: float) -> bool:
-    """判断是否为一字跌停（无法正常卖出）。"""
-    o = float(bar.get("open") or 0)
-    h = float(bar.get("high") or 0)
-    l = float(bar.get("low") or 0)
-    c = float(bar.get("close") or 0)
-    if prev_close <= 0 or o <= 0:
-        return False
-    is_flat = abs(h - l) <= max(o * 1e-4, 1e-6) and abs(o - c) <= max(o * 1e-4, 1e-6)
-    drop = (o - prev_close) / prev_close
-    return is_flat and drop <= -0.095
+def _is_limit_down_one_word(
+    bar: Dict[str, Any],
+    prev_close: float,
+    code: str = "600000",
+    name: Optional[str] = None,
+) -> bool:
+    """判断是否为一字跌停（无法正常卖出），复用 L1 分板块涨跌停规则（主板10%/双创20%/北交30%/ST5%）。"""
+    return unfillable_limit_down(code, prev_close, bar, name)
 
 
 def _net_return(entry_price: float, exit_price: float, cfg: Dict[str, Any]) -> Dict[str, float]:
-    """扣除双边手续费与滑点后的净收益率。"""
+    """扣除双边手续费、滑点与可选印花税后的净收益率（复用 L1 cost_model）。"""
     bcfg = (cfg or {}).get("backtest") or {}
-    comm_bps = max(0.0, float(bcfg.get("commission_bps", 5.0)))
-    slip_bps = max(0.0, float(bcfg.get("slippage_bps", 5.0)))
-    gross = (exit_price / entry_price - 1.0) if entry_price > 0 else 0.0
-    slip = slip_bps / 10000.0
-    comm = comm_bps / 10000.0
-    eff_buy = entry_price * (1.0 + slip)
-    eff_sell = exit_price * (1.0 - slip)
-    net = ((eff_sell / eff_buy) - 1.0 - 2.0 * comm) if eff_buy > 0 else 0.0
+    cost = CostConfig(
+        commission_bps=max(0.0, float(bcfg.get("commission_bps", 5.0) or 0.0)),
+        slippage_bps=max(0.0, float(bcfg.get("slippage_bps", 5.0) or 0.0)),
+        stamp_duty_bps=max(0.0, float(bcfg.get("stamp_duty_bps", 0.0) or 0.0)),
+    )
+    res = calc_roundtrip_net_return(entry_price, exit_price, cost, market_type="CN")
     return {
-        "gross_pnl_pct": gross,
-        "pnl_pct": net,
-        "cost_bps_roundtrip": 2.0 * (comm_bps + slip_bps),
+        "gross_pnl_pct": res["gross_pnl_pct"],
+        "pnl_pct": res["net_pnl_pct"],
+        "cost_bps_roundtrip": res["cost_bps_roundtrip"],
     }
 
 
@@ -377,9 +375,9 @@ def _simulate_trades(
         i = dates.index(s["date"])
         if i + 1 >= len(bars):
             continue
-        # T+1 open（过滤一字涨停无法买入的情况）
+        # T+1 open（过滤一字涨停无法买入的情况，按板块自动识别涨停幅度）
         sig_close = float(bars[i].get("close") or 0)
-        if _is_limit_up_one_word(bars[i + 1], sig_close):
+        if _is_limit_up_one_word(bars[i + 1], sig_close, code=code, name=s.get("name")):
             continue
         entry_idx = i + 1
         entry = float(bars[entry_idx]["open"] or bars[entry_idx]["close"])
@@ -395,14 +393,14 @@ def _simulate_trades(
         for offset in range(1, len(future)):
             b = future[offset]
             prev_c = float(future[offset - 1].get("close") or 0)
-            # 一字跌停无法卖出，顺延至下一交易日
-            if _is_limit_down_one_word(b, prev_c):
+            # 一字跌停无法卖出，顺延至下一交易日（按板块自动识别跌停幅度）
+            if _is_limit_down_one_word(b, prev_c, code=code, name=s.get("name")):
                 continue
             cur_idx = entry_idx + offset
             eff_band = calc_effective_defense_band(
                 anchor_low,
                 entry,
-                future[: offset + 1],
+                future[:offset],
                 cfg,
                 buffer_pct_override=float(buf_override) if buf_override is not None else None,
             )

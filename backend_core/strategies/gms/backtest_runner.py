@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .frontend_interface import GMSFrontendInterface
 from .backtest_storage import normalize_gms_stock_code
 from backend_core.strategies.execution import simulate_slot_book
+from backend_core.strategies.exit_engine import unfillable_limit_down
 
 logger = logging.getLogger(__name__)
 
@@ -407,6 +408,10 @@ def _simulate_trade_exit(
     atr_value: Optional[float] = None,
     structure_tp_price: Optional[float] = None,
     exit_signal_dates: Optional[set] = None,
+    stamp_duty_bps: float = 0.0,
+    code: str = "",
+    defer_on_limit_down: bool = False,
+    max_exit_delay_days: int = 5,
 ) -> Dict[str, Any]:
     """
     利润最大化 + 移动止损：
@@ -448,20 +453,9 @@ def _simulate_trade_exit(
     initial_stop = pct_stop if pct_stop is not None else entry_open * 0.95
     eff_atr: Optional[float] = None
     if use_atr_stop:
+        # 严禁使用入场后的未来 bars 估算 ATR（防止前视泄露），仅接受入场前历史计算好的 atr_value
         if atr_value is not None and float(atr_value) > 0:
             eff_atr = float(atr_value)
-        else:
-            # 兜底用入场期前几根 K 线真实波幅估算 ATR
-            trs: List[float] = []
-            prev_c = entry_open
-            for b in bars[: max(1, int(atr_period or 14))]:
-                bh = float(b.get("high") or entry_open)
-                bl = float(b.get("low") or entry_open)
-                bc = float(b.get("close") or entry_open)
-                trs.append(max(bh - bl, abs(bh - prev_c), abs(bl - prev_c)))
-                prev_c = bc
-            if trs:
-                eff_atr = sum(trs) / len(trs)
         if eff_atr is not None and float(init_stop_atr_k or 0) > 0:
             atr_stop = entry_open - float(init_stop_atr_k) * eff_atr
             if 0 < atr_stop < entry_open:
@@ -497,6 +491,9 @@ def _simulate_trade_exit(
     mfe = 0.0
     mae = 0.0
     hold_bars = max(0, int(min_exit_bar or 0))
+    prev_close = float(entry_open)
+    exit_delay = 0
+    pending_reason: Optional[str] = None
 
     for i, b in enumerate(bars, start=1):
         bars_held = i
@@ -511,42 +508,55 @@ def _simulate_trade_exit(
         # 止损线只用前序最高价。当根走完后再上移，避免同一根 K 线的高点把低点止出去。
         can_exit = i > hold_bars
         if can_exit:
-            if open_px is not None and open_px <= stop_line:
-                exit_price = open_px
+            cand_px: Optional[float] = None
+            cand_reason: Optional[str] = None
+            if pending_reason is not None:
+                cand_px = close
+                cand_reason = pending_reason
+            elif open_px is not None and open_px <= stop_line:
+                cand_px = open_px
+                cand_reason = "止损"
+            elif low <= stop_line:
+                cand_px = float(stop_line)
+                cand_reason = "止损"
+            else:
+                if (
+                    (not partial_hit)
+                    and float(partial_take_ratio or 0) > 0
+                    and partial_r > 0
+                    and high >= partial_price
+                ):
+                    partial_hit = True
+                    partial_fill_px = partial_price
+                if high >= tp_price and float(partial_take_ratio or 0) <= 0:
+                    cand_px = tp_price if open_px is None or open_px < tp_price else open_px
+                    cand_reason = "止盈"
+                elif exit_signal_dates and d in exit_signal_dates:
+                    cand_px = close
+                    cand_reason = "信号出场"
+                else:
+                    r_prev = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
+                    if int(time_stop_bars or 0) > 0 and i >= int(time_stop_bars or 0) and r_prev < 1.0:
+                        cand_px = close
+                        cand_reason = "时间止损"
+
+            if cand_reason is not None:
+                if defer_on_limit_down and code and unfillable_limit_down(code, prev_close, b):
+                    exit_delay += 1
+                    if exit_delay <= int(max_exit_delay_days or 5):
+                        pending_reason = cand_reason
+                        highest = max(highest, high)
+                        prev_close = close
+                        continue
+                    cand_px = close
+                    cand_reason = "exit_blocked"
+                exit_price = cand_px
                 exit_date = d
-                exit_reason = "止损"
-                break
-            if low <= stop_line:
-                exit_price = float(stop_line)
-                exit_date = d
-                exit_reason = "止损"
-                break
-            if (
-                (not partial_hit)
-                and float(partial_take_ratio or 0) > 0
-                and partial_r > 0
-                and high >= partial_price
-            ):
-                partial_hit = True
-                partial_fill_px = partial_price
-            if high >= tp_price and float(partial_take_ratio or 0) <= 0:
-                exit_price = tp_price if open_px is None or open_px < tp_price else open_px
-                exit_date = d
-                exit_reason = "止盈"
-                break
-            if exit_signal_dates and d in exit_signal_dates:
-                exit_price = close
-                exit_date = d
-                exit_reason = "信号出场"
-                break
-            r_prev = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
-            if int(time_stop_bars or 0) > 0 and i >= int(time_stop_bars or 0) and r_prev < 1.0:
-                exit_price = close
-                exit_date = d
-                exit_reason = "时间止损"
+                exit_reason = cand_reason
                 break
 
         highest = max(highest, high)
+        prev_close = close
         r_now = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
         if r_now >= float(breakeven_trigger_r or 0):
             stop_line = max(stop_line, entry_open)
@@ -573,12 +583,13 @@ def _simulate_trade_exit(
 
     comm = float(commission_bps or 0) / 10000.0
     slip = float(slippage_bps or 0) / 10000.0
+    stamp = max(0.0, float(stamp_duty_bps or 0)) / 10000.0
     entry_exec = float(entry_open) * (1.0 + slip + comm)
-    exit_exec_total = float(exit_price) * (1.0 - slip - comm)
+    exit_exec_total = float(exit_price) * (1.0 - slip - comm - stamp)
 
     part_ratio = min(1.0, max(0.0, float(partial_take_ratio or 0)))
     if partial_hit and part_ratio > 0:
-        partial_exec = float(partial_fill_px) * (1.0 - slip - comm)
+        partial_exec = float(partial_fill_px) * (1.0 - slip - comm - stamp)
         remain = 1.0 - part_ratio
         blended_exit_exec = part_ratio * partial_exec + remain * exit_exec_total
     else:
@@ -828,7 +839,7 @@ def _aggregate_trade_summary(
         "stop_loss_pct": float(stop_loss_pct or 0),
         "commission_bps": float(commission_bps or 0),
         "slippage_bps": float(slippage_bps or 0),
-        "trail_stop_mode": "percent",
+        "trail_stop_mode": str(trail_stop_mode or "percent").strip().lower() or "percent",
         "trail_atr_k": float(trail_atr_k or 0),
         "trail_pct": float(trail_pct or 0),
         "breakeven_trigger_r": float(breakeven_trigger_r or 0),
@@ -934,6 +945,7 @@ def _gms_evaluate_one_signal(
     partial_take_ratio: float,
     time_stop_bars: int,
     block_until_obs_end: Dict[Tuple[str, str], str],
+    use_atr_stop: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """单条选股结果：若计入样本则返回明细 dict 并更新观察期锁；否则 None。"""
     if not (r.get("left_buy_signal") or r.get("right_buy_signal")):
@@ -1013,6 +1025,25 @@ def _gms_evaluate_one_signal(
             logger.exception("GMS回测读取SMC失效价失败 %s %s", code, trade_date)
             smc_stop = None
 
+    struct_tp = None
+    try:
+        sd = r.get("score_detail") if isinstance(r.get("score_detail"), dict) else {}
+        st = sd.get("structure") if isinstance(sd.get("structure"), dict) else {}
+        raw_res = r.get("nearest_resistance") or st.get("nearest_resistance") or sd.get("nearest_resistance")
+        if raw_res is not None and float(raw_res) > entry_open:
+            struct_tp = float(raw_res) * 0.995
+    except (TypeError, ValueError):
+        struct_tp = None
+
+    raw_atr = r.get("atr") or r.get("atr14")
+    atr_val = None
+    if raw_atr is not None:
+        try:
+            if float(raw_atr) > 0:
+                atr_val = float(raw_atr)
+        except (TypeError, ValueError):
+            atr_val = None
+
     trade_row = _simulate_trade_exit(
         entry_open=entry_open,
         bars=future_bars,
@@ -1033,6 +1064,9 @@ def _gms_evaluate_one_signal(
         time_stop_bars=time_stop_bars,
         smc_stop_price=smc_stop,
         min_exit_bar=1 if market_key == "cn" else 0,
+        use_atr_stop=bool(use_atr_stop),
+        atr_value=atr_val,
+        structure_tp_price=struct_tp,
     )
     base_row.update(
         {
@@ -1042,7 +1076,7 @@ def _gms_evaluate_one_signal(
             "slippage_bps": float(slippage_bps or 0),
             "atr_period": int(atr_period or 14),
             "init_stop_atr_k": float(init_stop_atr_k or 0),
-            "trail_stop_mode": "percent",
+            "trail_stop_mode": str(trail_stop_mode or "percent").strip().lower() or "percent",
             "trail_atr_k": float(trail_atr_k or 0),
             "trail_pct": float(trail_pct or 0),
             "breakeven_trigger_r": float(breakeven_trigger_r or 0),
@@ -1088,6 +1122,7 @@ def run_gms_backtest(
     strategy_config_id: Optional[int] = None,
     config_params_snapshot: Optional[Dict[str, Any]] = None,
     cn_board_segment: Optional[str] = None,
+    use_atr_stop: bool = False,
 ) -> Dict[str, Any]:
     """
     执行 GMS 回测（与管理端 create_backtest 任务一致）：
@@ -1291,6 +1326,7 @@ def run_gms_backtest(
                         partial_take_ratio,
                         time_stop_bars,
                         block_until_obs_end,
+                        use_atr_stop=use_atr_stop,
                     )
                     if row:
                         details.append(row)
@@ -1345,6 +1381,7 @@ def run_gms_backtest(
                         partial_take_ratio,
                         time_stop_bars,
                         block_until_obs_end,
+                        use_atr_stop=use_atr_stop,
                     )
                     if row:
                         details.append(row)

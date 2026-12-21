@@ -924,7 +924,15 @@ def run_csb_backtest(
 
             exit_price = float(exit_info.get("exit_price") or entry_price)
             exit_date = exit_info.get("exit_date") or entry_date
-            pnl_pct = (exit_price - entry_price) / entry_price * 100.0
+            gross_pnl_pct = (exit_price - entry_price) / entry_price * 100.0
+            if bool((cfg.get("backtest") or {}).get("apply_l1_cost", False)):
+                from backend_core.strategies.exit_engine import CostConfig, calc_roundtrip_net_return
+
+                cost_cfg = CostConfig.from_dict(cfg.get("backtest"), default_zero=False)
+                ret_info = calc_roundtrip_net_return(entry_price, exit_price, cost_cfg, market_type="CN")
+                pnl_pct = ret_info["net_pnl_pct"] * 100.0
+            else:
+                pnl_pct = gross_pnl_pct
             cooldown[code] = str(exit_date)
 
             row_out = {
@@ -942,6 +950,7 @@ def run_csb_backtest(
                 "max_gain_pct": round(max_gain * 100.0, 2),
                 **band,
                 "hit_date": hit_date,
+                "gross_pnl_pct": round(gross_pnl_pct, 2),
                 "pnl_pct": round(pnl_pct, 2),
                 "bars_held": len([b for b in future if str(b.get("date") or "") <= str(exit_date)[:10]]),
                 "entry_low": entry_low,

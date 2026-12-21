@@ -76,13 +76,48 @@ def _bearish_choch_dates_for_bars(
     qfq_bars: Sequence[Dict[str, Any]],
     *,
     fractal: int = 2,
+    eval_dates: Optional[Set[str]] = None,
 ) -> Set[str]:
-    """扫描股票全区间内的看跌 CHOCH 日期集合，供 structure_exit 离场判定。"""
+    """扫描看跌 CHOCH 日期集合，供 structure_exit 降级路径离场判定。
+
+    smc_engine 内部已通过 confirm_right 等待分形确认，事件 bar_date 即为确认破位当日，
+    不得再次偏移 +fractal。当传入 eval_dates 时，按日期截断 K 线逐日现算（无未来函数），
+    以严格对齐 smc_structure_events 点时表口径。
+    """
     if len(qfq_bars) < 12:
         return set()
+    bars_list = list(qfq_bars)
+    if eval_dates:
+        out: Set[str] = set()
+        for idx, b in enumerate(bars_list):
+            dt = str(b.get("date") or "")[:10]
+            if not dt or dt not in eval_dates or idx + 1 < 12:
+                continue
+            window_bars = bars_list[max(0, idx + 1 - 180) : idx + 1]
+            ms = analyze_market_structure(
+                window_bars,
+                max_bars=len(window_bars),
+                fractal_left=fractal,
+                fractal_right=fractal,
+                max_points=24,
+                period="daily",
+                max_events=None,
+            )
+            smc = ms.get("smc") if isinstance(ms.get("smc"), dict) else {}
+            events = smc.get("events") if isinstance(smc.get("events"), list) else []
+            for ev in events:
+                if (
+                    isinstance(ev, dict)
+                    and str(ev.get("event_key") or "") == "choch_bearish"
+                    and str(ev.get("bar_date") or "")[:10] == dt
+                ):
+                    out.add(dt)
+                    break
+        return out
+
     ms = analyze_market_structure(
-        list(qfq_bars),
-        max_bars=max(len(qfq_bars), 180),
+        bars_list,
+        max_bars=max(len(bars_list), 180),
         fractal_left=fractal,
         fractal_right=fractal,
         max_points=24,
@@ -293,16 +328,8 @@ class SMCBacktestRunner:
                 raw_bars = by_code.get(code) or []
                 if not raw_bars:
                     continue
-                last_d = date.fromisoformat(str(raw_bars[-1]["date"])[:10])
-                qfq_bars, _ = loader.apply_qfq_asof(raw_bars, factors_map.get(code), last_d)
-                qfq_dates = [str(b["date"])[:10] for b in qfq_bars]
-                if exit_mode == "structure_exit":
-                    if code in pit_covered_codes:
-                        bear_dates = pit_bear_choch_map.get(code) or set()
-                    else:
-                        bear_dates = _bearish_choch_dates_for_bars(qfq_bars, fractal=fractal)
-                else:
-                    bear_dates = set()
+                code_factors = factors_map.get(code)
+                raw_dates = [str(b["date"])[:10] for b in raw_bars]
 
                 code_signals = sorted(
                     signals_by_code.get(code) or [],
@@ -312,11 +339,21 @@ class SMCBacktestRunner:
 
                 for sig in code_signals:
                     sd = str(sig.get("trade_date") or "")[:10]
-                    idx = bisect.bisect_left(qfq_dates, sd)
-                    if idx >= len(qfq_bars) or qfq_dates[idx] != sd:
+                    raw_idx = bisect.bisect_left(raw_dates, sd)
+                    if raw_idx >= len(raw_bars) or raw_dates[raw_idx] != sd:
                         continue
-                    if idx + 1 >= len(qfq_bars):
+                    if raw_idx + 1 >= len(raw_bars):
                         continue
+
+                    # P0-6 净化：仅对本笔交易局部窗口按「窗口末日」做点时前复权，
+                    # 严禁锚定到整个回测区间末日导致未来除权因子改写历史持仓价格。
+                    win_lo = max(0, raw_idx - (180 if (exit_mode == "structure_exit" and code not in pit_covered_codes) else 26))
+                    win_hi = min(len(raw_bars), raw_idx + max(1, int(horizon_days or 20)) + 3)
+                    local_raw = raw_bars[win_lo:win_hi]
+                    trade_asof_d = date.fromisoformat(str(local_raw[-1]["date"])[:10])
+                    qfq_bars, _ = loader.apply_qfq_asof(local_raw, code_factors, trade_asof_d)
+                    qfq_dates = [str(b["date"])[:10] for b in qfq_bars]
+                    idx = raw_idx - win_lo
 
                     if entry_price_mode == "next_open":
                         # A股盘后出信号、次日(T+1)开盘买入，且买入当日不可卖出，最早于 T+2 起检查出场
@@ -346,6 +383,23 @@ class SMCBacktestRunner:
                         skipped_overlap += 1
                         continue
 
+                    if exit_mode == "structure_exit":
+                        if code in pit_covered_codes:
+                            bear_dates = pit_bear_choch_map.get(code) or set()
+                        else:
+                            eval_dates_set = {
+                                str(b.get("date") or "")[:10]
+                                for b in future[: max(1, int(horizon_days or 20))]
+                                if b.get("date")
+                            }
+                            bear_dates = _bearish_choch_dates_for_bars(
+                                qfq_bars,
+                                fractal=fractal,
+                                eval_dates=eval_dates_set,
+                            )
+                    else:
+                        bear_dates = set()
+
                     # 若前复权锚点与信号日存在微小比例差异，同步缩放 stop_loss / tp1 / tp2
                     sig_close = float(sig.get("close") or sig.get("close_price") or 0.0)
                     ratio = (float(qfq_bars[idx]["close"]) / sig_close) if sig_close > 0 else 1.0
@@ -365,6 +419,8 @@ class SMCBacktestRunner:
                         closes_before=closes_before,
                         bearish_choch_dates=bear_dates,
                         config=cfg,
+                        code=code,
+                        name=sig.get("name"),
                     )
                     if not sim.get("closed"):
                         continue

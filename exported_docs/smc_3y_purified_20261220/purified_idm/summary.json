@@ -1,0 +1,416 @@
+{
+  "profile": "purified_idm",
+  "label": "3年实证超精简版(提纯+仅保留post_sweep_idm共振)",
+  "config_override": {
+    "require_post_sweep_idm": true
+  },
+  "start_date": "2023-12-18",
+  "end_date": "2026-12-17",
+  "exit_mode": "structure_exit",
+  "entry_price_mode": "next_open",
+  "use_trace": false,
+  "signal_count": 40,
+  "skipped_unfillable_limit_up": 0,
+  "elapsed_sec": 25791.92,
+  "segments": [
+    {
+      "start_date": "2023-12-18",
+      "end_date": "2023-12-31",
+      "signal_count": 0,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 0,
+      "win_rate": null,
+      "avg_return_pct": null,
+      "profit_factor": null,
+      "elapsed_sec": 382.08
+    },
+    {
+      "start_date": "2024-01-01",
+      "end_date": "2024-06-30",
+      "signal_count": 5,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 5,
+      "win_rate": 40.0,
+      "avg_return_pct": 1.51,
+      "profit_factor": 1.52,
+      "elapsed_sec": 3933.47
+    },
+    {
+      "start_date": "2024-07-01",
+      "end_date": "2024-12-31",
+      "signal_count": 15,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 7,
+      "win_rate": 71.43,
+      "avg_return_pct": 9.67,
+      "profit_factor": 7.23,
+      "elapsed_sec": 4450.08
+    },
+    {
+      "start_date": "2025-01-01",
+      "end_date": "2025-06-30",
+      "signal_count": 3,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 1,
+      "win_rate": 100.0,
+      "avg_return_pct": 0.65,
+      "profit_factor": 99.0,
+      "elapsed_sec": 4286.45
+    },
+    {
+      "start_date": "2025-07-01",
+      "end_date": "2025-12-31",
+      "signal_count": 5,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 3,
+      "win_rate": 33.33,
+      "avg_return_pct": -3.51,
+      "profit_factor": 0.07,
+      "elapsed_sec": 4495.69
+    },
+    {
+      "start_date": "2026-01-01",
+      "end_date": "2026-06-30",
+      "signal_count": 2,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 2,
+      "win_rate": 0.0,
+      "avg_return_pct": -6.62,
+      "profit_factor": 0.0,
+      "elapsed_sec": 3928.68
+    },
+    {
+      "start_date": "2026-07-01",
+      "end_date": "2026-12-17",
+      "signal_count": 10,
+      "skipped_unfillable_limit_up": 0,
+      "trades": 6,
+      "win_rate": 50.0,
+      "avg_return_pct": 1.82,
+      "profit_factor": 1.92,
+      "elapsed_sec": 4314.91
+    }
+  ],
+  "overall": {
+    "count": 24,
+    "win_count": 12,
+    "loss_count": 12,
+    "win_rate": 50.0,
+    "avg_return_pct": 2.63,
+    "median_return_pct": -0.68,
+    "profit_factor": 2.02,
+    "avg_hold_days": 7.79,
+    "avg_max_up_pct": 7.75,
+    "avg_max_drawdown_pct": -4.49,
+    "max_win_pct": 22.22,
+    "max_loss_pct": -9.19
+  },
+  "total_trades": 24,
+  "win_rate": 50.0,
+  "avg_return_pct": 2.63,
+  "median_return_pct": -0.68,
+  "profit_factor": 2.02,
+  "avg_hold_days": 7.79,
+  "by_signal_type": {
+    "回踩确认买点": {
+      "count": 24,
+      "win_count": 12,
+      "loss_count": 12,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.63,
+      "median_return_pct": -0.68,
+      "profit_factor": 2.02,
+      "avg_hold_days": 7.79,
+      "avg_max_up_pct": 7.75,
+      "avg_max_drawdown_pct": -4.49,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_trade_grade": {
+    "S": {
+      "count": 24,
+      "win_count": 12,
+      "loss_count": 12,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.63,
+      "median_return_pct": -0.68,
+      "profit_factor": 2.02,
+      "avg_hold_days": 7.79,
+      "avg_max_up_pct": 7.75,
+      "avg_max_drawdown_pct": -4.49,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_exit_reason": {
+    "结构止损": {
+      "count": 8,
+      "win_count": 0,
+      "loss_count": 8,
+      "win_rate": 0.0,
+      "avg_return_pct": -5.73,
+      "median_return_pct": -5.58,
+      "profit_factor": 0.0,
+      "avg_hold_days": 3.25,
+      "avg_max_up_pct": 0.42,
+      "avg_max_drawdown_pct": -6.19,
+      "max_win_pct": -3.14,
+      "max_loss_pct": -9.19
+    },
+    "TP2流动性止盈": {
+      "count": 7,
+      "win_count": 7,
+      "loss_count": 0,
+      "win_rate": 100.0,
+      "avg_return_pct": 15.09,
+      "median_return_pct": 16.78,
+      "profit_factor": 99.0,
+      "avg_hold_days": 5.71,
+      "avg_max_up_pct": 19.87,
+      "avg_max_drawdown_pct": -2.28,
+      "max_win_pct": 22.22,
+      "max_loss_pct": 7.8
+    },
+    "到期平仓": {
+      "count": 4,
+      "win_count": 3,
+      "loss_count": 1,
+      "win_rate": 75.0,
+      "avg_return_pct": 3.92,
+      "median_return_pct": 4.29,
+      "profit_factor": 8.81,
+      "avg_hold_days": 20.0,
+      "avg_max_up_pct": 5.79,
+      "avg_max_drawdown_pct": -5.67,
+      "max_win_pct": 9.12,
+      "max_loss_pct": -2.01
+    },
+    "看跌CHOCH离场": {
+      "count": 3,
+      "win_count": 0,
+      "loss_count": 3,
+      "win_rate": 0.0,
+      "avg_return_pct": -4.62,
+      "median_return_pct": -4.23,
+      "profit_factor": 0.0,
+      "avg_hold_days": 9.67,
+      "avg_max_up_pct": 1.8,
+      "avg_max_drawdown_pct": -4.95,
+      "max_win_pct": -2.56,
+      "max_loss_pct": -7.06
+    },
+    "均线跟踪止盈": {
+      "count": 2,
+      "win_count": 2,
+      "loss_count": 0,
+      "win_rate": 100.0,
+      "avg_return_pct": 0.71,
+      "median_return_pct": 0.71,
+      "profit_factor": 99.0,
+      "avg_hold_days": 6.0,
+      "avg_max_up_pct": 7.46,
+      "avg_max_drawdown_pct": -2.38,
+      "max_win_pct": 0.76,
+      "max_loss_pct": 0.65
+    }
+  },
+  "by_idm": {
+    "扫单后二次诱盘": {
+      "count": 24,
+      "win_count": 12,
+      "loss_count": 12,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.63,
+      "median_return_pct": -0.68,
+      "profit_factor": 2.02,
+      "avg_hold_days": 7.79,
+      "avg_max_up_pct": 7.75,
+      "avg_max_drawdown_pct": -4.49,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_retest_pattern": {
+    "缩量止跌阳线": {
+      "count": 13,
+      "win_count": 5,
+      "loss_count": 8,
+      "win_rate": 38.46,
+      "avg_return_pct": 0.74,
+      "median_return_pct": -2.56,
+      "profit_factor": 1.28,
+      "avg_hold_days": 6.62,
+      "avg_max_up_pct": 6.4,
+      "avg_max_drawdown_pct": -4.28,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -6.28
+    },
+    "看涨吞没": {
+      "count": 11,
+      "win_count": 7,
+      "loss_count": 4,
+      "win_rate": 63.64,
+      "avg_return_pct": 4.85,
+      "median_return_pct": 6.12,
+      "profit_factor": 2.98,
+      "avg_hold_days": 9.18,
+      "avg_max_up_pct": 9.34,
+      "avg_max_drawdown_pct": -4.74,
+      "max_win_pct": 19.6,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_rr_grade": {
+    "acceptable": {
+      "count": 21,
+      "win_count": 11,
+      "loss_count": 10,
+      "win_rate": 52.38,
+      "avg_return_pct": 2.3,
+      "median_return_pct": 0.65,
+      "profit_factor": 1.89,
+      "avg_hold_days": 7.71,
+      "avg_max_up_pct": 7.15,
+      "avg_max_drawdown_pct": -4.13,
+      "max_win_pct": 19.6,
+      "max_loss_pct": -9.19
+    },
+    "excellent": {
+      "count": 3,
+      "win_count": 1,
+      "loss_count": 2,
+      "win_rate": 33.33,
+      "avg_return_pct": 4.94,
+      "median_return_pct": -2.01,
+      "profit_factor": 3.01,
+      "avg_hold_days": 8.33,
+      "avg_max_up_pct": 11.91,
+      "avg_max_drawdown_pct": -7.0,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -5.38
+    }
+  },
+  "by_displacement_kind": {
+    "fvg": {
+      "count": 20,
+      "win_count": 9,
+      "loss_count": 11,
+      "win_rate": 45.0,
+      "avg_return_pct": 2.36,
+      "median_return_pct": -2.29,
+      "profit_factor": 1.86,
+      "avg_hold_days": 8.6,
+      "avg_max_up_pct": 7.18,
+      "avg_max_drawdown_pct": -4.73,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    },
+    "strong_impulse": {
+      "count": 4,
+      "win_count": 3,
+      "loss_count": 1,
+      "win_rate": 75.0,
+      "avg_return_pct": 3.95,
+      "median_return_pct": 4.74,
+      "profit_factor": 3.36,
+      "avg_hold_days": 3.75,
+      "avg_max_up_pct": 10.57,
+      "avg_max_drawdown_pct": -3.31,
+      "max_win_pct": 12.99,
+      "max_loss_pct": -6.68
+    }
+  },
+  "by_pd_zone": {
+    "discount": {
+      "count": 24,
+      "win_count": 12,
+      "loss_count": 12,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.63,
+      "median_return_pct": -0.68,
+      "profit_factor": 2.02,
+      "avg_hold_days": 7.79,
+      "avg_max_up_pct": 7.75,
+      "avg_max_drawdown_pct": -4.49,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_weekly_bear": {
+    "weekly_non_bear": {
+      "count": 14,
+      "win_count": 7,
+      "loss_count": 7,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.22,
+      "median_return_pct": -0.68,
+      "profit_factor": 1.99,
+      "avg_hold_days": 9.71,
+      "avg_max_up_pct": 6.84,
+      "avg_max_drawdown_pct": -4.87,
+      "max_win_pct": 19.6,
+      "max_loss_pct": -7.06
+    },
+    "weekly_bear": {
+      "count": 10,
+      "win_count": 5,
+      "loss_count": 5,
+      "win_rate": 50.0,
+      "avg_return_pct": 3.2,
+      "median_return_pct": 1.78,
+      "profit_factor": 2.05,
+      "avg_hold_days": 5.1,
+      "avg_max_up_pct": 9.01,
+      "avg_max_drawdown_pct": -3.96,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_ob_volume": {
+    "vol_normal": {
+      "count": 13,
+      "win_count": 6,
+      "loss_count": 7,
+      "win_rate": 46.15,
+      "avg_return_pct": -0.7,
+      "median_return_pct": -2.01,
+      "profit_factor": 0.75,
+      "avg_hold_days": 10.08,
+      "avg_max_up_pct": 4.24,
+      "avg_max_drawdown_pct": -4.92,
+      "max_win_pct": 9.12,
+      "max_loss_pct": -7.06
+    },
+    "vol_confirmed": {
+      "count": 11,
+      "win_count": 6,
+      "loss_count": 5,
+      "win_rate": 54.55,
+      "avg_return_pct": 6.55,
+      "median_return_pct": 8.83,
+      "profit_factor": 3.8,
+      "avg_hold_days": 5.09,
+      "avg_max_up_pct": 11.89,
+      "avg_max_drawdown_pct": -3.98,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  },
+  "by_market_regime": {
+    "unknown": {
+      "count": 24,
+      "win_count": 12,
+      "loss_count": 12,
+      "win_rate": 50.0,
+      "avg_return_pct": 2.63,
+      "median_return_pct": -0.68,
+      "profit_factor": 2.02,
+      "avg_hold_days": 7.79,
+      "avg_max_up_pct": 7.75,
+      "avg_max_drawdown_pct": -4.49,
+      "max_win_pct": 22.22,
+      "max_loss_pct": -9.19
+    }
+  }
+}

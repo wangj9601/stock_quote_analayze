@@ -278,25 +278,57 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="活跃 OB" min-width="160">
+        <el-table-column label="活跃 OB" min-width="280">
           <template #default="{ row }">
-            <div v-if="row.active_ob_count > 0">
-              <el-tag size="small" type="info">{{ row.active_ob_count }} 个</el-tag>
-              <span v-if="row.nearest_ob_low != null" class="mono ml-1 small-txt">
-                {{ dirZh(row.nearest_ob_direction) }} [{{ fmtNum(row.nearest_ob_low) }}–{{ fmtNum(row.nearest_ob_high) }}]
-              </span>
+            <div v-if="row.active_ob_count > 0" class="zone-cell">
+              <div class="zone-meta">
+                <el-tag size="small" type="info" class="zone-count-tag">{{ row.active_ob_count }} 个</el-tag>
+                <span
+                  v-if="row.active_ob_count > getZonePreview(row, 'ob').length"
+                  class="zone-more muted"
+                  title="点击查看详情展开全部"
+                >
+                  +{{ row.active_ob_count - getZonePreview(row, 'ob').length }}
+                </span>
+              </div>
+              <div class="zone-list">
+                <span
+                  v-for="(z, idx) in getZonePreview(row, 'ob')"
+                  :key="`ob-${idx}`"
+                  class="zone-chip small-txt"
+                >
+                  <span :class="zoneDirClass(z.direction)">{{ dirZh(z.direction) }}</span>
+                  <span class="mono">[{{ fmtNum(z.low) }}–{{ fmtNum(z.high) }}]</span>
+                </span>
+              </div>
             </div>
             <span v-else class="muted">--</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="未补 FVG" min-width="160">
+        <el-table-column label="未补 FVG" min-width="280">
           <template #default="{ row }">
-            <div v-if="row.open_fvg_count > 0">
-              <el-tag size="small" type="warning">{{ row.open_fvg_count }} 个</el-tag>
-              <span v-if="row.nearest_fvg_low != null" class="mono ml-1 small-txt">
-                {{ dirZh(row.nearest_fvg_direction) }} [{{ fmtNum(row.nearest_fvg_low) }}–{{ fmtNum(row.nearest_fvg_high) }}]
-              </span>
+            <div v-if="row.open_fvg_count > 0" class="zone-cell">
+              <div class="zone-meta">
+                <el-tag size="small" type="warning" class="zone-count-tag">{{ row.open_fvg_count }} 个</el-tag>
+                <span
+                  v-if="row.open_fvg_count > getZonePreview(row, 'fvg').length"
+                  class="zone-more muted"
+                  title="点击查看详情展开全部"
+                >
+                  +{{ row.open_fvg_count - getZonePreview(row, 'fvg').length }}
+                </span>
+              </div>
+              <div class="zone-list">
+                <span
+                  v-for="(z, idx) in getZonePreview(row, 'fvg')"
+                  :key="`fvg-${idx}`"
+                  class="zone-chip small-txt"
+                >
+                  <span :class="zoneDirClass(z.direction)">{{ dirZh(z.direction) }}</span>
+                  <span class="mono">[{{ fmtNum(z.low) }}–{{ fmtNum(z.high) }}]</span>
+                </span>
+              </div>
             </div>
             <span v-else class="muted">--</span>
           </template>
@@ -603,6 +635,7 @@ import {
   type SmcEventItem,
   type SmcEventQueryParams,
   type SmcEventSummary,
+  type SmcZonePreview,
 } from '@/services/smcEvents.service'
 
 const loading = ref(false)
@@ -1119,6 +1152,28 @@ function dirZh(dir: string | null | undefined): string {
   return dir || '--'
 }
 
+const MAX_INLINE_ZONES = 3
+
+function getZonePreview(row: SmcEventItem, kind: 'ob' | 'fvg'): SmcZonePreview[] {
+  const list = kind === 'ob' ? row.active_obs : row.open_fvgs
+  if (Array.isArray(list) && list.length > 0) {
+    return list.slice(0, MAX_INLINE_ZONES)
+  }
+  const low = kind === 'ob' ? row.nearest_ob_low : row.nearest_fvg_low
+  const high = kind === 'ob' ? row.nearest_ob_high : row.nearest_fvg_high
+  const direction = kind === 'ob' ? row.nearest_ob_direction : row.nearest_fvg_direction
+  if (low != null && high != null) {
+    return [{ direction, low, high }]
+  }
+  return []
+}
+
+function zoneDirClass(dir: string | null | undefined): string {
+  if (dir === 'bullish') return 'zone-dir--bull'
+  if (dir === 'bearish') return 'zone-dir--bear'
+  return 'muted'
+}
+
 function eventTagType(row: SmcEventItem): 'danger' | 'success' | 'warning' | 'info' {
   if (row.event_key === 'structure_shift_unconfirmed') return 'warning'
   return row.direction === 'bullish' ? 'danger' : 'success'
@@ -1254,6 +1309,53 @@ onMounted(() => {
 .event-zh {
   font-size: 12px;
   color: var(--el-text-color-regular);
+}
+.zone-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.zone-meta {
+  width: 42px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.zone-count-tag {
+  width: 100%;
+  justify-content: center;
+}
+.zone-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.zone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.zone-dir--bull {
+  color: #dc2626;
+  font-weight: 500;
+}
+.zone-dir--bear {
+  color: #16a34a;
+  font-weight: 500;
+}
+.zone-more {
+  font-size: 11px;
+  white-space: nowrap;
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

@@ -5,6 +5,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Sequence, Set
 
+from backend_core.strategies.exit_engine import (
+    CostConfig,
+    calc_roundtrip_net_return,
+    unfillable_limit_down,
+)
+
 from .config import (
     DEFAULT_SMC_CONFIG,
     SMC_CHOCH_EXIT,
@@ -46,6 +52,10 @@ def simulate_trade_exit(
     closes_before: Sequence[float] = (),
     bearish_choch_dates: Optional[Set[str]] = None,
     config: Optional[Dict[str, Any]] = None,
+    code: str = "",
+    name: Optional[str] = None,
+    cost: Optional[CostConfig] = None,
+    defer_on_limit_down: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """沿持仓后续 K 线（不含信号当日，从 T+1 起）模拟出场，返回统一交易结果。"""
     cfg = deep_merge_config(DEFAULT_SMC_CONFIG, config)
@@ -55,6 +65,19 @@ def simulate_trade_exit(
     exit_bear_choch = bool(exit_cfg.get("exit_on_bearish_choch", True))
     max_hold = max(1, int(horizon_days or exit_cfg.get("max_hold_days") or 20))
     mode = str(exit_mode or "structure_exit").strip().lower()
+    # 默认关闭以保持旧零费用基线兼容；传入 cost 或 config.exit.apply_l1_cost=True 时启用三费
+    if cost is not None:
+        eff_cost = cost
+    elif bool(exit_cfg.get("apply_l1_cost", False)):
+        eff_cost = CostConfig.from_dict(exit_cfg, default_zero=False)
+    else:
+        eff_cost = CostConfig.zero()
+    use_limit_down_defer = (
+        bool(defer_on_limit_down)
+        if defer_on_limit_down is not None
+        else bool(exit_cfg.get("defer_on_limit_down", False))
+    )
+    max_delay = max(1, int(exit_cfg.get("max_exit_delay_days") or 5))
 
     if entry_price <= 0 or not future_bars:
         return {
@@ -82,6 +105,53 @@ def simulate_trade_exit(
     tp2_px = _f(tp2)
     tp1_reached = False
     target_px = entry_price * (1.0 + max(0.0, float(target_pct)))
+    prev_close = float(closes_hist[-1]) if closes_hist else float(entry_price)
+    exit_delay = 0
+    pending_reason: Optional[str] = None
+    pending_sig: Optional[str] = None
+
+    def _try_exit(
+        *,
+        bar_obj: Dict[str, Any],
+        dt_str: str,
+        ex_px: float,
+        ex_reason: str,
+        ex_sig: Optional[str],
+        day_num: int,
+        tp1_flag: bool,
+        cl_val: float,
+    ) -> Optional[Dict[str, Any]]:
+        nonlocal exit_delay, pending_reason, pending_sig
+        if use_limit_down_defer and code and unfillable_limit_down(code, prev_close, bar_obj, name):
+            exit_delay += 1
+            if exit_delay <= max_delay:
+                pending_reason = ex_reason
+                pending_sig = ex_sig
+                return None
+            return _finalize_trade(
+                entry_price=entry_price,
+                exit_date=dt_str,
+                exit_price=cl_val,
+                exit_reason="exit_blocked",
+                signal_type=ex_sig,
+                max_high=max_high,
+                min_low=min_low,
+                hold_days=day_num,
+                tp1_reached=tp1_flag,
+                cost=eff_cost,
+            )
+        return _finalize_trade(
+            entry_price=entry_price,
+            exit_date=dt_str,
+            exit_price=ex_px,
+            exit_reason=ex_reason,
+            signal_type=ex_sig,
+            max_high=max_high,
+            min_low=min_low,
+            hold_days=day_num,
+            tp1_reached=tp1_flag,
+            cost=eff_cost,
+        )
 
     for day_i, bar in enumerate(window, start=1):
         dt = str(bar.get("date") or "")[:10]
@@ -96,6 +166,22 @@ def simulate_trade_exit(
             min_low = min(min_low, lo)
         closes_hist.append(cl)
 
+        if pending_reason is not None:
+            done = _try_exit(
+                bar_obj=bar,
+                dt_str=dt,
+                ex_px=cl,
+                ex_reason=pending_reason,
+                ex_sig=pending_sig,
+                day_num=day_i,
+                tp1_flag=tp1_reached,
+                cl_val=cl,
+            )
+            if done is not None:
+                return done
+            prev_close = cl
+            continue
+
         # 模式 1：hit_rate（命中率，不止损，看窗口内最高价是否触及目标涨幅）
         if mode == "hit_rate":
             if hi is not None and hi >= target_px:
@@ -109,96 +195,120 @@ def simulate_trade_exit(
                     min_low=min_low,
                     hold_days=day_i,
                     tp1_reached=True,
+                    cost=eff_cost,
                 )
+            prev_close = cl
             continue
 
         # 模式 2：risk_exit（纪律止损 + 目标止盈）
         if mode == "risk_exit":
             if active_stop is not None and cl <= active_stop:
-                return _finalize_trade(
-                    entry_price=entry_price,
-                    exit_date=dt,
-                    exit_price=cl,
-                    exit_reason="stop_loss",
-                    signal_type=SMC_STOP,
-                    max_high=max_high,
-                    min_low=min_low,
-                    hold_days=day_i,
-                    tp1_reached=tp1_reached,
+                done = _try_exit(
+                    bar_obj=bar,
+                    dt_str=dt,
+                    ex_px=cl,
+                    ex_reason="stop_loss",
+                    ex_sig=SMC_STOP,
+                    day_num=day_i,
+                    tp1_flag=tp1_reached,
+                    cl_val=cl,
                 )
+                if done is not None:
+                    return done
+                prev_close = cl
+                continue
             if hi is not None and hi >= target_px:
-                return _finalize_trade(
-                    entry_price=entry_price,
-                    exit_date=dt,
-                    exit_price=target_px,
-                    exit_reason="target_hit",
-                    signal_type=SMC_TP2_LIQ,
-                    max_high=max_high,
-                    min_low=min_low,
-                    hold_days=day_i,
-                    tp1_reached=True,
+                done = _try_exit(
+                    bar_obj=bar,
+                    dt_str=dt,
+                    ex_px=target_px,
+                    ex_reason="target_hit",
+                    ex_sig=SMC_TP2_LIQ,
+                    day_num=day_i,
+                    tp1_flag=True,
+                    cl_val=cl,
                 )
+                if done is not None:
+                    return done
+                prev_close = cl
+                continue
+            prev_close = cl
             continue
 
         # 模式 3：structure_exit（SMC 结构止损 + 看跌 CHOCH + TP1 保本 + TP2 流动性止盈 + MA 跟踪）
         if active_stop is not None and cl <= active_stop:
-            return _finalize_trade(
-                entry_price=entry_price,
-                exit_date=dt,
-                exit_price=cl,
-                exit_reason="breakeven_stop" if tp1_reached else "structure_stop",
-                signal_type=SMC_STOP,
-                max_high=max_high,
-                min_low=min_low,
-                hold_days=day_i,
-                tp1_reached=tp1_reached,
+            done = _try_exit(
+                bar_obj=bar,
+                dt_str=dt,
+                ex_px=cl,
+                ex_reason="breakeven_stop" if tp1_reached else "structure_stop",
+                ex_sig=SMC_STOP,
+                day_num=day_i,
+                tp1_flag=tp1_reached,
+                cl_val=cl,
             )
+            if done is not None:
+                return done
+            prev_close = cl
+            continue
 
         if exit_bear_choch and dt in bear_set:
-            return _finalize_trade(
-                entry_price=entry_price,
-                exit_date=dt,
-                exit_price=cl,
-                exit_reason="bearish_choch",
-                signal_type=SMC_CHOCH_EXIT,
-                max_high=max_high,
-                min_low=min_low,
-                hold_days=day_i,
-                tp1_reached=tp1_reached,
+            done = _try_exit(
+                bar_obj=bar,
+                dt_str=dt,
+                ex_px=cl,
+                ex_reason="bearish_choch",
+                ex_sig=SMC_CHOCH_EXIT,
+                day_num=day_i,
+                tp1_flag=tp1_reached,
+                cl_val=cl,
             )
+            if done is not None:
+                return done
+            prev_close = cl
+            continue
 
         if tp2_px is not None and hi is not None and hi >= tp2_px:
-            return _finalize_trade(
-                entry_price=entry_price,
-                exit_date=dt,
-                exit_price=tp2_px,
-                exit_reason="tp2_liquidity",
-                signal_type=SMC_TP2_LIQ,
-                max_high=max_high,
-                min_low=min_low,
-                hold_days=day_i,
-                tp1_reached=True,
+            done = _try_exit(
+                bar_obj=bar,
+                dt_str=dt,
+                ex_px=tp2_px,
+                ex_reason="tp2_liquidity",
+                ex_sig=SMC_TP2_LIQ,
+                day_num=day_i,
+                tp1_flag=True,
+                cl_val=cl,
             )
+            if done is not None:
+                return done
+            prev_close = cl
+            continue
 
+        # 用前序 tp1_reached 判断当日是否允许 MA 跟踪离场，避免首次触及 TP1 当日即被 MA10 误扫出
+        tp1_was_reached = tp1_reached
         if not tp1_reached and tp1_px is not None and hi is not None and hi >= tp1_px:
             tp1_reached = True
             if move_be:
                 active_stop = max(active_stop or 0.0, entry_price)
 
-        if tp1_reached:
+        if tp1_was_reached:
             ma_val = _sma(closes_hist, trail_ma_period)
             if ma_val is not None and cl < ma_val:
-                return _finalize_trade(
-                    entry_price=entry_price,
-                    exit_date=dt,
-                    exit_price=cl,
-                    exit_reason="ma_trail",
-                    signal_type=SMC_TRAIL,
-                    max_high=max_high,
-                    min_low=min_low,
-                    hold_days=day_i,
-                    tp1_reached=True,
+                done = _try_exit(
+                    bar_obj=bar,
+                    dt_str=dt,
+                    ex_px=cl,
+                    ex_reason="ma_trail",
+                    ex_sig=SMC_TRAIL,
+                    day_num=day_i,
+                    tp1_flag=True,
+                    cl_val=cl,
                 )
+                if done is not None:
+                    return done
+                prev_close = cl
+                continue
+        prev_close = cl
 
     # 到期平仓
     last_bar = window[-1]
@@ -213,6 +323,7 @@ def simulate_trade_exit(
         min_low=min_low,
         hold_days=len(window),
         tp1_reached=tp1_reached,
+        cost=eff_cost,
     )
 
 
@@ -227,8 +338,12 @@ def _finalize_trade(
     min_low: float,
     hold_days: int,
     tp1_reached: bool,
+    cost: Optional[CostConfig] = None,
 ) -> Dict[str, Any]:
-    ret_pct = round((exit_price - entry_price) / entry_price * 100.0, 2)
+    eff_cost = cost if cost is not None else CostConfig.zero()
+    ret_info = calc_roundtrip_net_return(entry_price, exit_price, eff_cost, market_type="CN")
+    gross_pct = round(ret_info["gross_pnl_pct"] * 100.0, 2)
+    ret_pct = round(ret_info["net_pnl_pct"] * 100.0, 2)
     max_up = round((max_high - entry_price) / entry_price * 100.0, 2)
     max_dd = round((min_low - entry_price) / entry_price * 100.0, 2)
     return {
@@ -237,7 +352,9 @@ def _finalize_trade(
         "exit_price": round(exit_price, 2),
         "exit_reason": exit_reason,
         "signal_type": signal_type,
+        "gross_return_pct": gross_pct,
         "return_pct": ret_pct,
+        "cost_bps_roundtrip": round(ret_info["cost_bps_roundtrip"], 2),
         "max_up_pct": max_up,
         "max_drawdown_pct": max_dd,
         "hold_days": int(hold_days),

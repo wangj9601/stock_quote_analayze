@@ -3,6 +3,14 @@ import { getResolvedApiBaseUrl } from '@/config/environment'
 
 const PREFIX = '/smc-events'
 
+export interface SmcZonePreview {
+  direction: 'bullish' | 'bearish' | string | null
+  low: number
+  high: number
+  status?: string | null
+  relevance?: string | null
+}
+
 export interface SmcEventItem {
   id: number
   code: string
@@ -33,6 +41,10 @@ export interface SmcEventItem {
   nearest_fvg_direction: string | null
   nearest_fvg_low: number | null
   nearest_fvg_high: number | null
+  /** 按距收盘价由近到远排序的活跃 OB 预览（最多 3 个） */
+  active_obs?: SmcZonePreview[]
+  /** 按距收盘价由近到远排序的未补 FVG 预览（最多 3 个） */
+  open_fvgs?: SmcZonePreview[]
   smc_summary: string
   updated_at: string | null
   /** 交易级过滤开启时返回 */

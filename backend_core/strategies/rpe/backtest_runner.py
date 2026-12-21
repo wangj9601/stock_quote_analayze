@@ -14,6 +14,7 @@ from .filters import structure_break
 from .listed_board import resolve_limit_pct
 from .strategy_engine import RPEStrategyEngine
 from .trade_structure_plan import evaluate_exit_hints
+from .zscore import relative_ratio_series, rolling_zscore
 
 logger = logging.getLogger(__name__)
 
@@ -345,6 +346,61 @@ def _simulate(
         entry_bar = p["bars"][p["idx"] + 1]
         by_entry_date.setdefault(entry_bar["date"], []).append(p)
 
+    # 为每个涉及到的板块预计算/缓存基准序列，用于持仓期间逐日动态重算 Z-score（修复静态 z_score 导致 z_reversion_exit 永不触发）
+    z_window = max(5, int(strategy_cfg.get("z_window", 40) or 40))
+    board_kind = str((strategy_cfg.get("scan") or {}).get("board_kind") or "concept").strip().lower()
+    bench_cache: Dict[str, Optional[List[Dict[str, float]]]] = {}
+    max_sim_date = all_dates[-1] if all_dates else None
+
+    def _get_sector_benchmark(sector_id: Optional[str]) -> Optional[List[Dict[str, float]]]:
+        if not sector_id:
+            return None
+        sid = str(sector_id)
+        if sid in bench_cache:
+            return bench_cache[sid]
+        bm: Optional[List[Dict[str, float]]] = None
+        try:
+            db = getattr(getattr(engine, "loader", None), "_db", None)
+            if db is not None and board_kind in ("industry", "concept"):
+                from backend_core.board_metrics.sector_slope_store import load_board_index_closes
+                from .sector_benchmark import index_closes_to_benchmark
+
+                closes_idx = load_board_index_closes(
+                    db,
+                    sid,
+                    board_kind=board_kind,
+                    end_date=max_sim_date,
+                    lookback=max(len(all_dates) + z_window + 60, 400),
+                )
+                if closes_idx and len(closes_idx) >= z_window:
+                    bm = index_closes_to_benchmark(closes_idx)
+        except Exception:
+            bm = None
+        bench_cache[sid] = bm
+        return bm
+
+    def _build_z_by_date(sample: Dict[str, Any], bars: List[Dict[str, Any]]) -> Dict[str, float]:
+        if isinstance(sample.get("z_by_date"), dict) and sample["z_by_date"]:
+            return {str(k)[:10]: float(v) for k, v in sample["z_by_date"].items() if v is not None}
+        sid = sample.get("sector_id") or sample.get("board_code")
+        bm = _get_sector_benchmark(sid)
+        if not bm:
+            return {}
+        stock_closes = {
+            str(b["date"])[:10]: float(b["close"])
+            for b in bars
+            if b.get("date") and b.get("close") is not None and float(b["close"]) > 0
+        }
+        rel = relative_ratio_series(stock_closes, bm)
+        if len(rel) < z_window:
+            return {}
+        zs = rolling_zscore([r["ratio"] for r in rel], z_window)
+        return {
+            str(rel[idx]["date"])[:10]: float(zv)
+            for idx, zv in enumerate(zs)
+            if zv is not None
+        }
+
     cash = 1.0
     equity_curve = []
     util_curve = []
@@ -380,13 +436,14 @@ def _simulate(
             limit_pct = resolve_limit_pct(pos["code"], pos.get("name"))
             prev_close = pos.get("prev_close") or pos["entry_px"]
             one_word_down = _is_one_word_limit(bar, float(prev_close), limit_pct, up=False)
+            cur_z = (pos.get("z_by_date") or {}).get(d, pos.get("z_score"))
             hints = evaluate_exit_hints(
                 close=float(bar["close"]),
                 high=float(bar.get("high") or bar["close"]),
                 structure_support=pos.get("support"),
                 structure_resistance=pos.get("resistance"),
                 entry_price=pos["entry_px"],
-                z_score=pos.get("z_score"),
+                z_score=cur_z,
                 hold_days=pos["hold_days"],
                 exit_rules=exit_rules,
             )
@@ -423,6 +480,7 @@ def _simulate(
                 ret = proceeds / pos["cost"] - 1.0 if pos["cost"] else 0.0
                 rec = {
                     "code": pos["code"],
+                    "sector_id": pos.get("sector_id"),
                     "signal_date": pos["signal_date"],
                     "entry_date": pos["entry_date"],
                     "exit_date": d,
@@ -480,6 +538,7 @@ def _simulate(
                 {
                     "code": s["code"],
                     "name": s.get("name"),
+                    "sector_id": s.get("sector_id") or s.get("board_code"),
                     "signal_date": p["signal_date"],
                     "entry_date": d,
                     "entry_px": raw_open,
@@ -490,6 +549,7 @@ def _simulate(
                     "support": s.get("nearest_support"),
                     "resistance": s.get("nearest_resistance"),
                     "z_score": s.get("z_score"),
+                    "z_by_date": _build_z_by_date(s, bars),
                     "sector_slope": s.get("sector_slope"),
                     "sector_corr": detail.get("sector_corr"),
                     "rr": struct.get("rr"),
@@ -515,6 +575,7 @@ def _simulate(
         trades.append(
             {
                 "code": pos["code"],
+                "sector_id": pos.get("sector_id"),
                 "signal_date": pos["signal_date"],
                 "entry_date": pos["entry_date"],
                 "exit_date": all_dates[-1] if all_dates else pos["entry_date"],

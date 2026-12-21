@@ -1722,9 +1722,12 @@ def run_urt_backtest(
                     if hi is None:
                         hi = cl_f
                     hi_f = float(hi)
-                    peak_hold = max(peak_hold, hi_f, cl_f)
                     if bi == 0:
+                        peak_hold = max(peak_hold, hi_f, cl_f)
                         continue
+                    # intraday 保留同日最高价参与判定；next_day/close 仅用前序 peak_hold 防同日反杀
+                    if arm_mode_cfg == "intraday":
+                        peak_hold = max(peak_hold, hi_f, cl_f)
                     # 全路径浮盈保护（含结构正路径；回退路径同样适用）
                     if bool(protect_en):
                         prot = step_structure_fallback_protection(
@@ -1758,6 +1761,8 @@ def run_urt_backtest(
                         stop_basis=cur_stop_basis,
                     )
                     if not hit_exit:
+                        if arm_mode_cfg != "intraday":
+                            peak_hold = max(peak_hold, hi_f, cl_f)
                         continue
 
                     reason = str(hit_exit.get("exit_reason") or "structure_exit")
@@ -1789,6 +1794,8 @@ def run_urt_backtest(
                             exit_reason = str(prot2.get("exit_reason"))
                             bars_held = bi + 1
                             break
+                        if arm_mode_cfg != "intraday":
+                            peak_hold = max(peak_hold, hi_f, cl_f)
                         continue
 
                     # 阻力止盈：可先平部分仓，余仓跟踪
@@ -1834,6 +1841,8 @@ def run_urt_backtest(
                             exit_reason = str(prot2.get("exit_reason"))
                             bars_held = bi + 1
                             break
+                        if arm_mode_cfg != "intraday":
+                            peak_hold = max(peak_hold, hi_f, cl_f)
                         continue
 
                     exit_date = bar.get("date") or exit_date
