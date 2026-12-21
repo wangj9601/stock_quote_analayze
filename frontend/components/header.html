@@ -318,11 +318,6 @@ body:has(#opsNoticeBar:not([hidden])) {
     animation: ops-notice-marquee var(--ops-notice-duration, 56s) linear infinite !important;
 }
 
-.ops-notice-track:hover,
-.ops-notice-track:focus-within {
-    animation-play-state: paused !important;
-}
-
 @keyframes ops-notice-marquee {
     from { transform: translateX(0); }
     to { transform: translateX(-50%); }

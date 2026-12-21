@@ -1,0 +1,79 @@
+[
+  {
+    "start_date": "2023-12-18",
+    "end_date": "2023-12-31",
+    "signal_count": 0,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 0,
+    "win_rate": null,
+    "avg_return_pct": null,
+    "profit_factor": null,
+    "elapsed_sec": 370.67
+  },
+  {
+    "start_date": "2024-01-01",
+    "end_date": "2024-06-30",
+    "signal_count": 25,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 20,
+    "win_rate": 20.0,
+    "avg_return_pct": -2.32,
+    "profit_factor": 0.51,
+    "elapsed_sec": 3920.18
+  },
+  {
+    "start_date": "2024-07-01",
+    "end_date": "2024-12-31",
+    "signal_count": 67,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 36,
+    "win_rate": 44.44,
+    "avg_return_pct": 1.73,
+    "profit_factor": 1.63,
+    "elapsed_sec": 4472.38
+  },
+  {
+    "start_date": "2025-01-01",
+    "end_date": "2025-06-30",
+    "signal_count": 26,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 17,
+    "win_rate": 58.82,
+    "avg_return_pct": 2.48,
+    "profit_factor": 2.18,
+    "elapsed_sec": 4337.31
+  },
+  {
+    "start_date": "2025-07-01",
+    "end_date": "2025-12-31",
+    "signal_count": 23,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 12,
+    "win_rate": 66.67,
+    "avg_return_pct": 3.65,
+    "profit_factor": 3.23,
+    "elapsed_sec": 4550.4
+  },
+  {
+    "start_date": "2026-01-01",
+    "end_date": "2026-06-30",
+    "signal_count": 20,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 12,
+    "win_rate": 25.0,
+    "avg_return_pct": -3.72,
+    "profit_factor": 0.27,
+    "elapsed_sec": 3992.72
+  },
+  {
+    "start_date": "2026-07-01",
+    "end_date": "2026-12-17",
+    "signal_count": 22,
+    "skipped_unfillable_limit_up": 0,
+    "trades": 16,
+    "win_rate": 56.25,
+    "avg_return_pct": 1.34,
+    "profit_factor": 1.5,
+    "elapsed_sec": 4376.47
+  }
+]

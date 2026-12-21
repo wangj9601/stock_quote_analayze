@@ -66,7 +66,7 @@ async function loadHeader(activePage) {
 
     try {
         const headerContainer = document.createElement('div');
-        const resp = await fetchWithRetry('components/header.html');
+        const resp = await fetchWithRetry('components/header.html?v=20261221-notice-scroll');
         headerContainer.innerHTML = await resp.text();
         document.body.prepend(headerContainer);
 
