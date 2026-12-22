@@ -14,13 +14,18 @@
             tracePage: 'stock_urt_trace.html',
             slow: true,
             buildUrl: function (f) {
+                var scope = f.scope === 'watchlist' || f.scope === 'hk' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'cn';
                 var q = new URLSearchParams({
-                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
-                    prefer_cache: 'true',
+                    scope: scope,
+                    prefer_cache: scope === 'cn' || scope === 'hk' ? 'true' : 'false',
                     force_realtime: 'false'
                 });
                 if (f.minScore !== '' && isFinite(Number(f.minScore))) q.set('min_score', f.minScore);
                 if (f.tradeDate) q.set('date', f.tradeDate);
+                if (f.boardSegment) q.set('cn_board_segment', f.boardSegment);
+                if (scope === 'industry_board' && f.boardCode) q.set('industry_board_code', f.boardCode);
+                if (scope === 'concept_board' && f.boardCode) q.set('concept_board_code', f.boardCode);
+                if (f.includeNonBuy) q.set('include_non_buy', 'true');
                 return '/api/screening/urt-strategy?' + q.toString();
             }
         },
@@ -28,13 +33,18 @@
             name: 'CSB 通道突破',
             tracePage: 'stock_csb_trace.html',
             buildUrl: function (f) {
+                var scope = f.scope === 'watchlist' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'market';
                 var q = new URLSearchParams({
-                    scope: f.scope === 'watchlist' ? 'watchlist' : 'market',
-                    entry_only: 'true',
+                    scope: scope,
+                    entry_only: f.entryOnly === false ? 'false' : 'true',
                     trace_only: 'true',
                     max_results: String(f.limit || 200)
                 });
                 if (f.tradeDate) q.set('date', f.tradeDate);
+                if (f.signalType) q.set('signal_type', f.signalType);
+                if (f.boardSegment) q.set('cn_board_segment', f.boardSegment);
+                if (scope === 'industry_board' && f.boardCode) q.set('industry_board_code', f.boardCode);
+                if (scope === 'concept_board' && f.boardCode) q.set('concept_board_code', f.boardCode);
                 return '/api/screening/csb-strategy?' + q.toString();
             }
         },
@@ -43,15 +53,17 @@
             tracePage: 'stock_smc_trace.html',
             needWatchlistCodes: true,
             buildUrl: function (f, extraCodes) {
-                var scope = f.scope === 'watchlist' ? 'watchlist' : 'market';
+                var scope = f.scope === 'watchlist' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'market';
                 var q = new URLSearchParams({
                     scope: scope,
-                    entry_only: 'false',
+                    entry_only: f.entryOnly === true ? 'true' : 'false',
                     strict_quality: 'false',
                     trace_only: 'true'
                 });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
-                if (scope === 'watchlist' && extraCodes && extraCodes.length) {
+                if (f.signalType) q.set('signal_type', f.signalType);
+                if (f.boardSegment) q.set('cn_board_segments', f.boardSegment);
+                if ((scope === 'watchlist' || scope === 'industry_board' || scope === 'concept_board') && extraCodes && extraCodes.length) {
                     q.set('stock_codes', extraCodes.join(','));
                 }
                 return '/api/stock/smc-strategy/screen?' + q.toString();
@@ -62,12 +74,19 @@
             tracePage: 'stock_gms_trace.html',
             slow: true,
             buildUrl: function (f) {
+                var scope = f.scope === 'watchlist' || f.scope === 'hk' || f.scope === 'etf' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'cn';
+                var timeframe = f.timeframe === 'weekly' && scope !== 'hk' && scope !== 'etf' ? 'weekly' : 'daily';
                 var q = new URLSearchParams({
-                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
-                    trace_only: 'true'
+                    scope: scope,
+                    trace_only: 'true',
+                    timeframe: timeframe
                 });
                 if (f.minScore !== '' && isFinite(Number(f.minScore))) q.set('min_score', f.minScore);
                 if (f.tradeDate) q.set('date', f.tradeDate);
+                if (f.buyType) q.set('buy_type_filter', f.buyType);
+                if (f.boardSegment) q.set('cn_board_segment', f.boardSegment);
+                if (scope === 'industry_board' && f.boardCode) q.set('industry_board_code', f.boardCode);
+                if (scope === 'concept_board' && f.boardCode) q.set('concept_board_code', f.boardCode);
                 return '/api/screening/gms-strategy?' + q.toString();
             }
         },
@@ -75,15 +94,19 @@
             name: 'SBBR 做小做底',
             tracePage: 'stock_sbbr_trace.html',
             buildUrl: function (f) {
+                var scope = f.scope === 'watchlist' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'market';
                 var q = new URLSearchParams({
-                    scope: f.scope === 'watchlist' ? 'watchlist' : 'market',
-                    entry_only: 'true',
+                    scope: scope,
+                    entry_only: f.entryOnly === false ? 'false' : 'true',
                     require_bottom: 'true',
                     require_size: 'true',
                     trace_only: 'true',
                     max_results: String(f.limit || 200)
                 });
                 if (f.tradeDate) q.set('date', f.tradeDate);
+                if (f.boardSegment) q.set('cn_board_segment', f.boardSegment);
+                if (scope === 'industry_board' && f.boardCode) q.set('industry_board_code', f.boardCode);
+                if (scope === 'concept_board' && f.boardCode) q.set('concept_board_code', f.boardCode);
                 return '/api/screening/sbbr-strategy?' + q.toString();
             }
         },
@@ -91,14 +114,18 @@
             name: 'RPE 策略',
             tracePage: 'stock_rpe_trace.html',
             buildUrl: function (f) {
+                var scope = f.scope === 'watchlist' || f.scope === 'industry_board' || f.scope === 'concept_board' ? f.scope : 'cn';
                 var q = new URLSearchParams({
-                    scope: f.scope === 'watchlist' ? 'watchlist' : 'cn',
-                    entry_only: 'false',
+                    scope: scope,
+                    entry_only: f.entryOnly === true ? 'true' : 'false',
                     adjust: 'none',
                     trace_only: 'true',
                     max_results: String(f.limit || 200)
                 });
                 if (f.tradeDate) q.set('date', f.tradeDate);
+                if (f.signalType) q.set('signal_type', f.signalType);
+                if (scope === 'industry_board' && f.boardCode) q.set('industry_board_code', f.boardCode);
+                if (scope === 'concept_board' && f.boardCode) q.set('concept_board_code', f.boardCode);
                 return '/api/screening/rpe-strategy?' + q.toString();
             }
         },
@@ -108,6 +135,8 @@
             buildUrl: function (f) {
                 var q = new URLSearchParams({ limit: String(f.limit || 100), offset: '0' });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                if (f.signalType) q.set('status', f.signalType);
+                if (f.boardSegment) q.set('cn_board_segments', f.boardSegment);
                 return '/api/stock/cupb/signals?' + q.toString();
             }
         },
@@ -118,6 +147,8 @@
             buildUrl: function (f) {
                 var q = new URLSearchParams({ limit_codes: '300' });
                 if (f.tradeDate) q.set('trade_date', f.tradeDate);
+                if (f.signalType) q.set('status', f.signalType);
+                if (f.includeForming) q.set('include_forming', 'true');
                 return '/api/stock/sepa/screen?' + q.toString();
             }
         },
@@ -153,6 +184,14 @@
             minScore: '',
             tradeDate: '',
             keyword: '',
+            boardCode: '',
+            boardSegment: '',
+            signalType: '',
+            buyType: '',
+            timeframe: 'daily',
+            entryOnly: false,
+            includeNonBuy: false,
+            includeForming: false,
             limit: 200
         },
         sortKey: 'score',
@@ -318,6 +357,33 @@
                     return;
                 }
             }
+            if (cfg.needWatchlistCodes && (state.filters.scope === 'industry_board' || state.filters.scope === 'concept_board')) {
+                if (!state.filters.boardCode) {
+                    win.MUI.renderEmpty(container, '请先选择板块', '打开筛选条件，选择行业或概念板块后再运行');
+                    return;
+                }
+                var boardPath = state.filters.scope === 'concept_board' ? 'concept_board' : 'industry_board';
+                var stockRes = await win.MApi.get(
+                    '/api/market/' + boardPath + '/' + encodeURIComponent(state.filters.boardCode) +
+                    '/stocks?page=1&page_size=200&board_code_source=tonghuashun',
+                    { skipRedirect: true }
+                );
+                var stockPayload = stockRes && stockRes.data != null ? stockRes.data : stockRes;
+                var stockList = Array.isArray(stockPayload) ? stockPayload
+                    : (stockPayload && Array.isArray(stockPayload.stocks) ? stockPayload.stocks
+                        : (stockPayload && Array.isArray(stockPayload.items) ? stockPayload.items : win.MParse.pickList(stockRes)));
+                extraCodes = stockList.map(function (s) { return String(s.code || s.stock_code || '').trim(); }).filter(Boolean);
+                if (!extraCodes.length) {
+                    state.rawItems = [];
+                    state.lastMeta = '该板块暂无成分股';
+                    renderList();
+                    return;
+                }
+            }
+            if ((state.filters.scope === 'industry_board' || state.filters.scope === 'concept_board') && !state.filters.boardCode) {
+                win.MUI.renderEmpty(container, '请先选择板块', '打开筛选条件，选择行业或概念板块后再运行');
+                return;
+            }
             var url = cfg.buildUrl(state.filters, extraCodes);
             var res = await win.MApi.get(url, {
                 signal: state.abortCtrl ? state.abortCtrl.signal : undefined,
@@ -335,18 +401,123 @@
         }
     }
 
+    function defaultFilters() {
+        return {
+            scope: 'all',
+            minScore: '',
+            tradeDate: '',
+            keyword: '',
+            boardCode: '',
+            boardSegment: '',
+            signalType: '',
+            buyType: '',
+            timeframe: 'daily',
+            entryOnly: false,
+            includeNonBuy: false,
+            includeForming: false,
+            limit: 200
+        };
+    }
+
+    function scopeOptions(strategy) {
+        if (strategy === 'gms') {
+            return [
+                ['all', '全市场 A 股'],
+                ['hk', '港股'],
+                ['etf', 'ETF'],
+                ['watchlist', '我的自选股'],
+                ['industry_board', '行业板块'],
+                ['concept_board', '概念板块']
+            ];
+        }
+        if (strategy === 'urt') {
+            return [
+                ['all', '全市场 A 股'],
+                ['hk', '港股'],
+                ['watchlist', '我的自选股'],
+                ['industry_board', '行业板块'],
+                ['concept_board', '概念板块']
+            ];
+        }
+        if (strategy === 'pvfrs') {
+            return [
+                ['all', '全市场'],
+                ['watchlist', '我的自选股']
+            ];
+        }
+        if (strategy === 'cupb' || strategy === 'sepa' || strategy === 'vsb') {
+            return [['all', '全市场']];
+        }
+        return [
+            ['all', '全市场'],
+            ['watchlist', '我的自选股'],
+            ['industry_board', '行业板块'],
+            ['concept_board', '概念板块']
+        ];
+    }
+
+    function signalOptions(strategy) {
+        if (strategy === 'gms') return [['', '不限买点'], ['buy_only', '仅左右侧买点'], ['left', '仅左侧'], ['right', '仅右侧']];
+        if (strategy === 'csb') return [['', '不限信号'], ['CSB_PROBE', '试探'], ['CSB_BREAKOUT', '突破']];
+        if (strategy === 'smc') return [['', '不限信号'], ['SMC_SETUP', '结构准备'], ['SMC_RETEST_CONFIRM', '回踩确认'], ['SMC_IDM_REVERSAL', '诱多反转'], ['SMC_BOS_PULLBACK', '突破回踩']];
+        if (strategy === 'rpe') return [['', '不限信号'], ['catch_up', '补涨'], ['lead', '领涨']];
+        if (strategy === 'cupb') return [['', '全部形态'], ['forming', '形成中'], ['confirmed', '已确认']];
+        if (strategy === 'sepa') return [['', '默认就位'], ['ready', '就位'], ['quiet', '收缩'], ['breakout', '突破'], ['forming', '形成中'], ['extended', '远离枢轴']];
+        return [];
+    }
+
+    async function fillBoardSelect(selectEl, scope, selected) {
+        if (!selectEl) return;
+        selectEl.innerHTML = '<option value="">加载板块…</option>';
+        try {
+            var url = scope === 'concept_board'
+                ? '/api/market/concept_board/list?board_code_source=tonghuashun'
+                : '/api/market/industry_board/catalog?board_code_source=tonghuashun';
+            var res = await win.MApi.get(url, { skipRedirect: true });
+            var list = win.MParse.pickList(res);
+            selectEl.innerHTML = '<option value="">请选择板块</option>' + list.map(function (b) {
+                var code = b.board_code || b.code || '';
+                var name = b.board_name || b.name || code;
+                return '<option value="' + esc(code) + '"' + (code === selected ? ' selected' : '') + '>' + esc(name) + '</option>';
+            }).join('');
+        } catch (err) {
+            selectEl.innerHTML = '<option value="">板块列表加载失败</option>';
+        }
+    }
+
     function openFilterDrawer() {
         var f = state.filters;
+        var strategy = state.strategy;
+        var scopes = scopeOptions(strategy);
+        var signals = signalOptions(strategy);
+        var showBoardScope = scopes.some(function (s) { return s[0] === 'industry_board'; });
         var drawer = win.MDrawer.open({
-            title: '筛选条件（' + STRATEGIES[state.strategy].name + '）',
+            title: '筛选条件（' + STRATEGIES[strategy].name + '）',
             content:
                 '<div class="m-field">' +
                     '<label class="m-label">选股范围</label>' +
                     '<select class="m-select" id="mFScope">' +
-                        '<option value="all"' + (f.scope === 'all' ? ' selected' : '') + '>全市场 A 股（预计算秒出）</option>' +
-                        '<option value="watchlist"' + (f.scope === 'watchlist' ? ' selected' : '') + '>我的自选股</option>' +
+                        scopes.map(function (s) {
+                            return '<option value="' + s[0] + '"' + (f.scope === s[0] ? ' selected' : '') + '>' + s[1] + '</option>';
+                        }).join('') +
                     '</select>' +
                 '</div>' +
+                (showBoardScope ? '<div class="m-field" id="mFBoardWrap"' + ((f.scope === 'industry_board' || f.scope === 'concept_board') ? '' : ' hidden') + '>' +
+                    '<label class="m-label">板块</label><select class="m-select" id="mFBoard"></select></div>' : '') +
+                (strategy === 'gms' ? '<div class="m-field"><label class="m-label">周期</label><select class="m-select" id="mFTimeframe"><option value="daily"' + (f.timeframe !== 'weekly' ? ' selected' : '') + '>日线</option><option value="weekly"' + (f.timeframe === 'weekly' ? ' selected' : '') + '>周线</option></select></div>' : '') +
+                (signals.length ? '<div class="m-field"><label class="m-label">信号类型</label><select class="m-select" id="mFSignal">' +
+                    signals.map(function (s) {
+                        var current = strategy === 'gms' ? f.buyType : f.signalType;
+                        return '<option value="' + s[0] + '"' + (current === s[0] ? ' selected' : '') + '>' + s[1] + '</option>';
+                    }).join('') + '</select></div>' : '') +
+                ((strategy === 'csb' || strategy === 'sbbr' || strategy === 'rpe' || strategy === 'smc')
+                    ? '<div class="m-field"><label class="m-label">仅入场信号</label><select class="m-select" id="mFEntry"><option value="1"' + (f.entryOnly ? ' selected' : '') + '>是</option><option value="0"' + (!f.entryOnly ? ' selected' : '') + '>否</option></select></div>'
+                    : '') +
+                (strategy === 'urt' ? '<div class="m-field"><label class="m-label">包含非买点高分行</label><select class="m-select" id="mFNonBuy"><option value="0"' + (!f.includeNonBuy ? ' selected' : '') + '>否</option><option value="1"' + (f.includeNonBuy ? ' selected' : '') + '>是</option></select></div>' : '') +
+                (strategy === 'sepa' ? '<div class="m-field"><label class="m-label">包含形成中</label><select class="m-select" id="mFForming"><option value="0"' + (!f.includeForming ? ' selected' : '') + '>否</option><option value="1"' + (f.includeForming ? ' selected' : '') + '>是</option></select></div>' : '') +
+                (strategy !== 'sepa' && strategy !== 'vsb' && strategy !== 'pvfrs'
+                    ? '<div class="m-field"><label class="m-label">A股板型</label><select class="m-select" id="mFSegment"><option value="">不限</option><option value="MAIN"' + (f.boardSegment === 'MAIN' ? ' selected' : '') + '>主板</option><option value="CYB"' + (f.boardSegment === 'CYB' ? ' selected' : '') + '>创业板</option><option value="KCB"' + (f.boardSegment === 'KCB' ? ' selected' : '') + '>科创板</option><option value="BJ"' + (f.boardSegment === 'BJ' ? ' selected' : '') + '>北交所</option></select></div>'
+                    : '') +
                 '<div class="m-field">' +
                     '<label class="m-label">最低评分（可选）</label>' +
                     '<input type="number" inputmode="decimal" class="m-input" id="mFMinScore" value="' + esc(f.minScore) + '" placeholder="例如 70">' +
@@ -364,16 +535,47 @@
                 '<button type="button" class="m-btn m-btn-gold" style="flex:1" data-act="apply">应用并筛选</button>'
         });
 
+        var scopeEl = drawer.bodyEl.querySelector('#mFScope');
+        var boardWrap = drawer.bodyEl.querySelector('#mFBoardWrap');
+        var boardEl = drawer.bodyEl.querySelector('#mFBoard');
+        function syncBoard() {
+            if (!boardWrap || !scopeEl) return;
+            var need = scopeEl.value === 'industry_board' || scopeEl.value === 'concept_board';
+            boardWrap.hidden = !need;
+            if (need) fillBoardSelect(boardEl, scopeEl.value, f.boardCode);
+        }
+        if (scopeEl) scopeEl.addEventListener('change', syncBoard);
+        syncBoard();
+
         drawer.footerEl.querySelector('[data-act="reset"]').addEventListener('click', function () {
-            state.filters = { scope: 'all', minScore: '', tradeDate: '', keyword: '', limit: 200 };
+            state.filters = defaultFilters();
+            state.filters.entryOnly = defaultEntryOnly(state.strategy);
             drawer.close();
             runScreening();
         });
         drawer.footerEl.querySelector('[data-act="apply"]').addEventListener('click', function () {
-            state.filters.scope = drawer.bodyEl.querySelector('#mFScope').value;
+            state.filters.scope = scopeEl ? scopeEl.value : 'all';
+            state.filters.boardCode = boardEl && !boardWrap.hidden ? boardEl.value : '';
             state.filters.minScore = drawer.bodyEl.querySelector('#mFMinScore').value.trim();
             state.filters.tradeDate = drawer.bodyEl.querySelector('#mFDate').value.trim();
             state.filters.keyword = drawer.bodyEl.querySelector('#mFKeyword').value.trim();
+            var tf = drawer.bodyEl.querySelector('#mFTimeframe');
+            state.filters.timeframe = tf ? tf.value : 'daily';
+            var sig = drawer.bodyEl.querySelector('#mFSignal');
+            if (strategy === 'gms') state.filters.buyType = sig ? sig.value : '';
+            else state.filters.signalType = sig ? sig.value : '';
+            var entry = drawer.bodyEl.querySelector('#mFEntry');
+            if (entry) state.filters.entryOnly = entry.value === '1';
+            var nonBuy = drawer.bodyEl.querySelector('#mFNonBuy');
+            if (nonBuy) state.filters.includeNonBuy = nonBuy.value === '1';
+            var forming = drawer.bodyEl.querySelector('#mFForming');
+            if (forming) state.filters.includeForming = forming.value === '1';
+            var seg = drawer.bodyEl.querySelector('#mFSegment');
+            state.filters.boardSegment = seg ? seg.value : '';
+            if ((state.filters.scope === 'industry_board' || state.filters.scope === 'concept_board') && !state.filters.boardCode) {
+                win.MUI.toast('请选择板块', 'warn');
+                return;
+            }
             drawer.close();
             runScreening();
         });
@@ -398,9 +600,22 @@
         });
     }
 
+    function defaultEntryOnly(strategy) {
+        return strategy === 'csb' || strategy === 'sbbr' || strategy === 'smc';
+    }
+
     function selectStrategy(key) {
         if (!STRATEGIES[key]) key = 'urt';
         state.strategy = key;
+        state.filters.entryOnly = defaultEntryOnly(key);
+        state.filters.signalType = '';
+        state.filters.buyType = '';
+        if (key !== 'gms') state.filters.timeframe = 'daily';
+        var allowed = scopeOptions(key).map(function (s) { return s[0]; });
+        if (allowed.indexOf(state.filters.scope) === -1) {
+            state.filters.scope = 'all';
+            state.filters.boardCode = '';
+        }
         doc.querySelectorAll('#mScreenTabs [data-strategy]').forEach(function (b) {
             b.classList.toggle('active', b.dataset.strategy === key);
         });

@@ -1,0 +1,31 @@
+/* 移动端 AI 助手：全屏抽屉，沿用桌面会话能力 */
+
+.m-agent-trigger {
+    color: var(--m-gold);
+    font-weight: 700;
+}
+
+.agent-backdrop {
+    z-index: 10040;
+}
+
+.agent-drawer {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    z-index: 10050;
+}
+
+.agent-header-actions {
+    flex-wrap: wrap;
+}
+
+.agent-textarea {
+    font-size: 16px;
+}
+
+.agent-input-hint {
+    display: none;
+}

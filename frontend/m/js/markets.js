@@ -12,6 +12,16 @@
         rankType: 'rise',
         boardKind: 'industry',
         special: 'heatmap',
+        specialKind: 'industry',
+        dragonDate: '',
+        dragonType: 'all',
+        auctionDate: '',
+        auctionStage: 'final',
+        heatmapBoardCode: null,
+        heatmapPayload: null,
+        rotationPayload: null,
+        rotationIndex: 0,
+        chartCtrl: null,
         page: 1,
         pageSize: 40,
         items: [],
@@ -69,12 +79,26 @@
             return;
         }
         if (state.tab === 'special') {
-            wrap.innerHTML = SPECIAL_PILLS.map(function (p) {
+            var html = SPECIAL_PILLS.map(function (p) {
                 return '<button type="button" class="m-chip' + (state.special === p.key ? ' active' : '') + '" data-sp="' + p.key + '">' + p.label + '</button>';
             }).join('');
+            if (state.special === 'heatmap' || state.special === 'fund' || state.special === 'rotation') {
+                html += '<button type="button" class="m-chip' + (state.specialKind === 'industry' ? ' active' : '') + '" data-skind="industry">行业</button>' +
+                    '<button type="button" class="m-chip' + (state.specialKind === 'concept' ? ' active' : '') + '" data-skind="concept">概念</button>';
+            }
+            wrap.innerHTML = html;
             wrap.querySelectorAll('[data-sp]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
                     state.special = btn.dataset.sp;
+                    state.heatmapBoardCode = null;
+                    renderSubPills();
+                    loadSpecial();
+                });
+            });
+            wrap.querySelectorAll('[data-skind]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    state.specialKind = btn.dataset.skind;
+                    state.heatmapBoardCode = null;
                     renderSubPills();
                     loadSpecial();
                 });
@@ -296,44 +320,403 @@
         listWrap.innerHTML = '<div class="m-card" style="padding:0;overflow:hidden;">' + rows.join('') + '</div>';
     }
 
+    function disposeChart() {
+        if (state.chartCtrl && typeof state.chartCtrl.dispose === 'function') {
+            try { state.chartCtrl.dispose(); } catch (_) {}
+        }
+        state.chartCtrl = null;
+    }
+
+    function boardHref(code, name) {
+        return '/m/board_detail.html?code=' + encodeURIComponent(code) +
+            '&name=' + encodeURIComponent(name || code) +
+            '&kind=' + encodeURIComponent(state.specialKind || 'industry') +
+            '&board_code_source=tonghuashun';
+    }
+
+    function signedPct(v) {
+        var n = Number(v);
+        if (!isFinite(n)) return '--';
+        return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+    }
+
+    function bubbleSize(yi) {
+        var mag = Math.abs(Number(yi) || 0);
+        var size = 10 + 13 * Math.log10(1 + mag);
+        return Math.max(10, Math.min(42, size));
+    }
+
+    var QUAD_COLOR = {
+        leading: '#d61f28',
+        weakening: '#c9a227',
+        lagging: '#0f9d5c',
+        improving: '#6f8cff',
+        neutral: '#8b9aab'
+    };
+
+    function mountSpecialChart(host, height) {
+        disposeChart();
+        if (!host || !win.MChart) return null;
+        state.chartCtrl = win.MChart.create(host, {
+            height: height || 320,
+            showReadout: false,
+            allowFullscreen: true
+        });
+        return state.chartCtrl;
+    }
+
+    function renderHeatmapChart() {
+        var payload = state.heatmapPayload || { boards: [] };
+        var board = null;
+        if (state.heatmapBoardCode) {
+            board = (payload.boards || []).filter(function (b) { return b.board_code === state.heatmapBoardCode; })[0] || null;
+        }
+        var host = doc.getElementById('mMarketsChart');
+        var ctrl = mountSpecialChart(host, 380);
+        if (!ctrl) return;
+        var nodes = board
+            ? (board.stocks || []).map(function (stock) {
+                return {
+                    name: stock.name,
+                    code: stock.code,
+                    value: stock.value,
+                    change_percent: stock.change_percent,
+                    itemStyle: { color: stock.color || '#2a3140' }
+                };
+            })
+            : (payload.boards || []).map(function (item) {
+                return {
+                    name: item.board_name,
+                    board_code: item.board_code,
+                    change_percent: item.change_percent,
+                    value: item.value,
+                    itemStyle: { color: '#161c24' },
+                    children: (item.stocks || []).map(function (stock) {
+                        return {
+                            name: stock.name,
+                            code: stock.code,
+                            value: stock.value,
+                            change_percent: stock.change_percent,
+                            itemStyle: { color: stock.color || '#2a3140' }
+                        };
+                    })
+                };
+            });
+        if (!nodes.length) {
+            ctrl.setReadout('暂无热力图数据');
+            return;
+        }
+        var marketView = !board;
+        ctrl.setOption({
+            tooltip: {
+                trigger: 'item',
+                confine: true,
+                formatter: function (params) {
+                    var d = params.data || {};
+                    if (d.code) return d.name + ' ' + d.code + '<br/>' + signedPct(d.change_percent);
+                    return (d.name || '') + '<br/>' + signedPct(d.change_percent);
+                }
+            },
+            series: [{
+                type: 'treemap',
+                roam: false,
+                nodeClick: false,
+                breadcrumb: { show: false },
+                left: 0, right: 0, top: 0, bottom: 0,
+                label: {
+                    show: true,
+                    color: '#f7fafc',
+                    fontSize: 10,
+                    formatter: function (params) {
+                        var d = params.data || {};
+                        if (!d.code) return '';
+                        return d.name + '\n' + signedPct(d.change_percent);
+                    }
+                },
+                upperLabel: {
+                    show: marketView,
+                    height: 20,
+                    color: '#d9e2ec',
+                    fontSize: 11,
+                    backgroundColor: '#121820',
+                    formatter: function (params) {
+                        var d = params.data || {};
+                        return (d.name || '') + '  ' + signedPct(d.change_percent);
+                    }
+                },
+                itemStyle: { borderColor: '#0e141b', borderWidth: 1, gapWidth: marketView ? 2 : 1 },
+                data: nodes
+            }]
+        });
+        var chart = ctrl.getInstance();
+        if (chart) {
+            chart.off('click');
+            chart.on('click', function (params) {
+                var d = (params && params.data) || {};
+                if (d.code) {
+                    win.location.href = '/m/stock.html?code=' + encodeURIComponent(d.code) + '&name=' + encodeURIComponent(d.name || '');
+                    return;
+                }
+                if (d.board_code && !state.heatmapBoardCode) {
+                    state.heatmapBoardCode = d.board_code;
+                    renderHeatmapPanel();
+                }
+            });
+        }
+    }
+
+    function renderHeatmapPanel() {
+        var heat = doc.getElementById('mMarketsBoardHeat');
+        var listWrap = doc.getElementById('mMarketsListWrap');
+        var payload = state.heatmapPayload || {};
+        var board = null;
+        if (state.heatmapBoardCode) {
+            board = (payload.boards || []).filter(function (b) { return b.board_code === state.heatmapBoardCode; })[0] || null;
+        }
+        if (heat) {
+            heat.innerHTML =
+                '<div class="m-card" style="margin-bottom:10px;">' +
+                    '<div class="m-card-header" style="margin-bottom:8px;">' +
+                        '<div class="m-card-title">热力图</div>' +
+                        '<span style="font-size:11px;color:var(--m-text-muted)">' + esc(payload.trade_date || '') +
+                            ' · ' + esc(payload.board_count || 0) + ' 个板块</span>' +
+                    '</div>' +
+                    (board
+                        ? '<button type="button" class="m-chip" id="mHeatmapBack">← 返回全市场 · ' + esc(board.board_name) + '</button>'
+                        : '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">点击板块标题下钻，点击个股进入详情</div>') +
+                    '<div id="mMarketsChart" style="margin-top:8px;"></div>' +
+                '</div>';
+            var back = doc.getElementById('mHeatmapBack');
+            if (back) {
+                back.addEventListener('click', function () {
+                    state.heatmapBoardCode = null;
+                    renderHeatmapPanel();
+                });
+            }
+        }
+        renderHeatmapChart();
+        var boards = (payload.boards || []).slice().sort(function (a, b) {
+            return Number(b.change_percent || 0) - Number(a.change_percent || 0);
+        }).slice(0, 20);
+        if (board) {
+            renderSimpleRows(listWrap, (board.stocks || []).slice(0, 40).map(function (s) {
+                var href = '/m/stock.html?code=' + encodeURIComponent(s.code || '') + '&name=' + encodeURIComponent(s.name || '');
+                return '<a class="m-quote-row" href="' + href + '">' +
+                    '<div style="min-width:0"><div class="m-quote-name">' + esc(s.name || s.code) + '</div><div class="m-quote-code m-num">' + esc(s.code || '') + '</div></div>' +
+                    '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(s.current_price) + '</div></div>' +
+                    '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(s.change_percent) + '">' + win.MFormat.pct(s.change_percent) + '</div></a>';
+            }));
+            return;
+        }
+        renderSimpleRows(listWrap, boards.map(function (b) {
+            return '<a class="m-quote-row" href="' + boardHref(b.board_code, b.board_name) + '">' +
+                '<div style="min-width:0"><div class="m-quote-name">' + esc(b.board_name || b.board_code) + '</div><div class="m-quote-code">热力图</div></div>' +
+                '<div class="m-quote-mid"><div class="m-quote-sub m-num">' + esc(b.board_code || '') + '</div></div>' +
+                '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(b.change_percent) + '">' + win.MFormat.pct(b.change_percent) + '</div></a>';
+        }));
+    }
+
+    function renderFundChart(payload) {
+        var items = (payload && payload.items) || [];
+        var host = doc.getElementById('mMarketsChart');
+        var ctrl = mountSpecialChart(host, 340);
+        if (!ctrl) return;
+        if (!items.length) return;
+        var labeled = {};
+        items.slice().sort(function (a, b) {
+            return Math.abs(b.main_net_yi) - Math.abs(a.main_net_yi);
+        }).slice(0, 8).forEach(function (it) { labeled[it.board_code] = 1; });
+        ctrl.setOption({
+            grid: { left: 46, right: 12, top: 28, bottom: 36 },
+            tooltip: {
+                trigger: 'item',
+                confine: true,
+                formatter: function (params) {
+                    var d = params.data || {};
+                    var v = params.value || [];
+                    return (d.name || '') + '<br/>涨跌幅 ' + signedPct(v[0]) + '<br/>净流入 ' + (v[1] != null ? Number(v[1]).toFixed(2) + '亿' : '--');
+                }
+            },
+            xAxis: {
+                type: 'value',
+                name: '涨跌幅%',
+                nameTextStyle: { color: '#8b9aab', fontSize: 10 },
+                axisLabel: { color: '#8b9aab', fontSize: 10 },
+                splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }
+            },
+            yAxis: {
+                type: 'value',
+                name: '净流入(亿)',
+                nameTextStyle: { color: '#8b9aab', fontSize: 10 },
+                axisLabel: { color: '#8b9aab', fontSize: 10 },
+                splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }
+            },
+            series: [{
+                type: 'scatter',
+                data: items.map(function (item) {
+                    var color = item.direction === 'in' ? '#d61f28' : (item.direction === 'out' ? '#0f9d5c' : '#8b9aab');
+                    return {
+                        name: item.board_name,
+                        board_code: item.board_code,
+                        value: [item.change_percent, item.main_net_yi],
+                        itemStyle: { color: color, opacity: 0.82 }
+                    };
+                }),
+                symbolSize: function (value) { return bubbleSize(value[1]); },
+                label: {
+                    show: true,
+                    color: '#f7fafc',
+                    fontSize: 10,
+                    formatter: function (params) {
+                        var d = params.data || {};
+                        return labeled[d.board_code] ? d.name : '';
+                    }
+                },
+                labelLayout: { hideOverlap: true },
+                markLine: {
+                    silent: true,
+                    symbol: 'none',
+                    lineStyle: { color: 'rgba(217,226,236,0.35)', type: 'dashed' },
+                    data: [{ xAxis: 0 }, { yAxis: 0 }]
+                }
+            }]
+        });
+        var chart = ctrl.getInstance();
+        if (chart) {
+            chart.off('click');
+            chart.on('click', function (params) {
+                var d = (params && params.data) || {};
+                if (d.board_code) win.location.href = boardHref(d.board_code, d.name);
+            });
+        }
+    }
+
+    function renderRotationChart() {
+        var payload = state.rotationPayload || {};
+        var dates = payload.dates || [];
+        var boards = payload.boards || [];
+        var index = state.rotationIndex;
+        if (index < 0 || index >= dates.length) index = Math.max(0, dates.length - 1);
+        state.rotationIndex = index;
+        var host = doc.getElementById('mMarketsChart');
+        var ctrl = mountSpecialChart(host, 340);
+        if (!ctrl) return;
+        var trail = 5;
+        var series = [{
+            type: 'line',
+            data: [],
+            silent: true,
+            markLine: {
+                silent: true,
+                symbol: 'none',
+                lineStyle: { color: 'rgba(217,226,236,0.35)' },
+                data: [{ xAxis: 100 }, { yAxis: 100 }]
+            }
+        }];
+        var minX = 100, maxX = 100, minY = 100, maxY = 100;
+        boards.forEach(function (board) {
+            var pts = Array.isArray(board.points) ? board.points : [];
+            var slice = pts.slice(Math.max(0, index - trail + 1), index + 1).filter(function (p) {
+                return p && p.rs_ratio != null && p.rs_momentum != null;
+            });
+            if (!slice.length) return;
+            slice.forEach(function (p) {
+                minX = Math.min(minX, Number(p.rs_ratio));
+                maxX = Math.max(maxX, Number(p.rs_ratio));
+                minY = Math.min(minY, Number(p.rs_momentum));
+                maxY = Math.max(maxY, Number(p.rs_momentum));
+            });
+            var head = slice[slice.length - 1];
+            var tone = QUAD_COLOR[head.quadrant] || QUAD_COLOR.neutral;
+            series.push({
+                name: board.board_name,
+                type: 'line',
+                data: slice.map(function (p) { return [p.rs_ratio, p.rs_momentum]; }),
+                showSymbol: true,
+                symbolSize: 7,
+                lineStyle: { width: 1.4, color: tone },
+                itemStyle: { color: tone },
+                board_code: board.board_code
+            });
+        });
+        var padX = Math.max(0.8, (maxX - minX) * 0.12);
+        var padY = Math.max(0.8, (maxY - minY) * 0.12);
+        ctrl.setOption({
+            grid: { left: 42, right: 12, top: 20, bottom: 32 },
+            tooltip: { trigger: 'item', confine: true },
+            xAxis: {
+                type: 'value', min: minX - padX, max: maxX + padX, name: '相对强弱',
+                nameTextStyle: { color: '#8b9aab', fontSize: 10 },
+                axisLabel: { color: '#8b9aab', fontSize: 10, formatter: function (v) { return Number(v).toFixed(1); } },
+                splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }
+            },
+            yAxis: {
+                type: 'value', min: minY - padY, max: maxY + padY, name: '相对动量',
+                nameTextStyle: { color: '#8b9aab', fontSize: 10 },
+                axisLabel: { color: '#8b9aab', fontSize: 10, formatter: function (v) { return Number(v).toFixed(1); } },
+                splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }
+            },
+            series: series
+        });
+        var chart = ctrl.getInstance();
+        if (chart) {
+            chart.off('click');
+            chart.on('click', function (params) {
+                var code = params && params.seriesName
+                    ? ((boards.filter(function (b) { return b.board_name === params.seriesName; })[0] || {}).board_code)
+                    : null;
+                if (code) win.location.href = boardHref(code, params.seriesName);
+            });
+        }
+    }
+
     async function loadSpecial() {
         var heat = doc.getElementById('mMarketsBoardHeat');
         var listWrap = doc.getElementById('mMarketsListWrap');
+        disposeChart();
         if (heat) heat.innerHTML = '';
         win.MUI.renderSkeleton(listWrap, 6, 'cards');
+        var kind = state.specialKind === 'concept' ? 'concept' : 'industry';
         try {
             if (state.special === 'heatmap') {
-                var hm = await win.MApi.get('/api/market/heatmap?board_kind=industry', { skipRedirect: true });
-                var hmData = (hm && hm.data) ? hm.data : hm;
-                var boards = win.MParse.pickList(hmData && hmData.boards ? { data: hmData.boards } : hm);
-                if (!boards.length) boards = win.MParse.pickList(hm);
-                boards = boards.slice().sort(function (a, b) {
-                    return Number(b.change_percent || b.pct || 0) - Number(a.change_percent || a.pct || 0);
-                }).slice(0, 40);
-                renderSimpleRows(listWrap, boards.map(function (b) {
-                    var name = b.name || b.board_name || b.code || '--';
-                    var code = b.board_code || b.code || name;
-                    var pct = b.change_percent != null ? b.change_percent : b.pct;
-                    var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=industry';
-                    return '<a class="m-quote-row" href="' + href + '">' +
-                        '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code">热力图 · 行业</div></div>' +
-                        '<div class="m-quote-mid"><div class="m-quote-sub m-num">' + esc(code) + '</div></div>' +
-                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
-                }));
+                var hm = await win.MApi.get('/api/market/heatmap?board_kind=' + encodeURIComponent(kind), { skipRedirect: true });
+                state.heatmapPayload = (hm && hm.data) ? hm.data : hm;
+                if (!(state.heatmapPayload && Array.isArray(state.heatmapPayload.boards) && state.heatmapPayload.boards.length)) {
+                    win.MUI.renderEmpty(listWrap, '暂无热力图数据');
+                    return;
+                }
+                renderHeatmapPanel();
                 return;
             }
             if (state.special === 'fund') {
-                var fb = await win.MApi.get('/api/market/fund-bubbles?board_kind=industry', { skipRedirect: true });
+                var fb = await win.MApi.get('/api/market/fund-bubbles?board_kind=' + encodeURIComponent(kind), { skipRedirect: true });
                 var fbData = (fb && fb.data) ? fb.data : fb;
-                var bubbles = win.MParse.pickList(fb);
-                bubbles = bubbles.slice(0, 40);
-                renderSimpleRows(listWrap, bubbles.map(function (b) {
+                var bubbles = Array.isArray(fbData.items) ? fbData.items : win.MParse.pickList(fb);
+                if (!bubbles.length) {
+                    win.MUI.renderEmpty(listWrap, '暂无资金气泡数据');
+                    return;
+                }
+                if (heat) {
+                    heat.innerHTML =
+                        '<div class="m-card" style="margin-bottom:10px;">' +
+                            '<div class="m-card-header" style="margin-bottom:8px;">' +
+                                '<div class="m-card-title">资金气泡</div>' +
+                                '<span style="font-size:11px;color:var(--m-text-muted)">' + esc(fbData.trade_date || '') +
+                                    ' · 流入 ' + esc(fbData.in_count || 0) + ' · 流出 ' + esc(fbData.out_count || 0) + '</span>' +
+                            '</div>' +
+                            '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">横轴涨跌幅，纵轴主力净流入。气泡大小表示资金规模。</div>' +
+                            '<div id="mMarketsChart"></div>' +
+                        '</div>';
+                }
+                renderFundChart(fbData);
+                renderSimpleRows(listWrap, bubbles.slice().sort(function (a, b) {
+                    return Math.abs(b.main_net_yi || 0) - Math.abs(a.main_net_yi || 0);
+                }).slice(0, 30).map(function (b) {
                     var name = b.board_name || b.name || '--';
                     var code = b.board_code || b.code || name;
                     var net = win.MParse.netInflow(b);
                     var pct = b.change_percent != null ? b.change_percent : b.pct;
-                    var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=industry';
-                    return '<a class="m-quote-row" href="' + href + '">' +
+                    return '<a class="m-quote-row" href="' + boardHref(code, name) + '">' +
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
                         '<div class="m-quote-code">净流入 ' + esc(win.MFormat.amount(net)) + '</div></div>' +
                         '<div class="m-quote-mid"><div class="m-quote-sub m-num">' + esc(code) + '</div></div>' +
@@ -342,32 +725,44 @@
                 return;
             }
             if (state.special === 'rotation') {
-                var rot = await win.MApi.get('/api/market/rotation?window=10&lookback=250&board_kind=industry', { skipRedirect: true });
+                var rot = await win.MApi.get('/api/market/rotation?window=10&lookback=250&board_kind=' + encodeURIComponent(kind), { skipRedirect: true });
                 var rotData = (rot && rot.data) ? rot.data : rot;
-                var items = win.MParse.pickList(rot);
-                if (!items.length && rotData && typeof rotData === 'object') {
-                    var series = rotData.series || rotData.days;
-                    if (Array.isArray(series) && series.length) {
-                        var last = series[series.length - 1];
-                        items = (last && (last.boards || last.items || last.data)) || [];
+                state.rotationPayload = rotData;
+                var items = Array.isArray(rotData.boards) ? rotData.boards : win.MParse.pickList(rot);
+                if (!items.length) {
+                    win.MUI.renderEmpty(listWrap, '暂无相对轮动数据');
+                    return;
+                }
+                var dates = rotData.dates || [];
+                state.rotationIndex = Math.max(0, dates.length - 1);
+                if (heat) {
+                    heat.innerHTML =
+                        '<div class="m-card" style="margin-bottom:10px;">' +
+                            '<div class="m-card-header" style="margin-bottom:8px;">' +
+                                '<div class="m-card-title">相对轮动</div>' +
+                                '<span style="font-size:11px;color:var(--m-text-muted)">' + esc(dates[state.rotationIndex] || '') +
+                                    ' · 相对' + esc(rotData.benchmark_name || '沪深300') + '</span>' +
+                            '</div>' +
+                            '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">横轴相对强弱，纵轴相对动量。拖动日期可回看轨迹。</div>' +
+                            '<input type="range" id="mRotationSlider" min="0" max="' + Math.max(0, dates.length - 1) + '" value="' + state.rotationIndex + '" style="width:100%;margin-bottom:8px;">' +
+                            '<div id="mMarketsChart"></div>' +
+                        '</div>';
+                    var slider = doc.getElementById('mRotationSlider');
+                    if (slider) {
+                        slider.addEventListener('input', function () {
+                            state.rotationIndex = Number(slider.value) || 0;
+                            renderRotationChart();
+                        });
                     }
                 }
-                items = items.slice(0, 40);
-                renderSimpleRows(listWrap, items.map(function (b) {
+                renderRotationChart();
+                renderSimpleRows(listWrap, items.slice(0, 30).map(function (b) {
                     var name = b.board_name || b.name || '--';
                     var code = b.board_code || b.code || name;
-                    var tip = null;
-                    if (Array.isArray(b.points) && b.points.length) {
-                        tip = b.points[b.points.length - 1];
-                    }
-                    var rs = tip
-                        ? (tip.rs_ratio != null ? tip.rs_ratio : (tip.rs != null ? tip.rs : tip.rs_momentum))
-                        : (b.rs != null ? b.rs : (b.rs_ratio != null ? b.rs_ratio : b.relative_strength));
-                    var quad = win.MParse.quadrantLabel(tip
-                        ? (tip.quadrant || tip.stage || '')
-                        : (b.quadrant || b.stage || ''));
-                    var href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '&kind=industry';
-                    return '<a class="m-quote-row" href="' + href + '">' +
+                    var tip = (Array.isArray(b.points) && b.points.length) ? b.points[b.points.length - 1] : {};
+                    var rs = tip.rs_ratio;
+                    var quad = win.MParse.quadrantLabel(tip.quadrant || '');
+                    return '<a class="m-quote-row" href="' + boardHref(code, name) + '">' +
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
                         '<div class="m-quote-code">' + esc(quad || '相对轮动') + '</div></div>' +
                         '<div class="m-quote-mid"><div class="m-quote-price m-num">RS ' + esc(rs != null ? win.MFormat.price(rs, 2) : '--') + '</div></div>' +
@@ -376,12 +771,34 @@
                 return;
             }
             if (state.special === 'dragon') {
-                var dt = await win.MApi.get('/api/market/dragon-tiger?board_type=all', { skipRedirect: true });
+                var dtUrl = '/api/market/dragon-tiger?board_type=' + encodeURIComponent(state.dragonType || 'all');
+                if (state.dragonDate) dtUrl += '&date=' + encodeURIComponent(state.dragonDate);
+                var dt = await win.MApi.get(dtUrl, { skipRedirect: true });
                 var dtData = (dt && dt.data) ? dt.data : dt;
                 var stocks = win.MParse.pickList(dt);
-                if (heat && dtData && dtData.trade_date) {
-                    heat.innerHTML = '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">披露日 ' + esc(dtData.trade_date) +
-                        (dtData.stock_count != null ? (' · ' + dtData.stock_count + ' 只') : '') + '</div>';
+                if (heat) {
+                    heat.innerHTML =
+                        '<div class="m-date-filter-row">' +
+                            '<input class="m-date-input" id="mDragonDate" type="date" value="' + esc(state.dragonDate || (dtData && dtData.trade_date) || '') + '">' +
+                            '<button type="button" class="m-chip' + (state.dragonType === 'all' ? ' active' : '') + '" data-lhb="all">全部</button>' +
+                            '<button type="button" class="m-chip' + (state.dragonType === 'org' ? ' active' : '') + '" data-lhb="org">机构</button>' +
+                            '<button type="button" class="m-chip' + (state.dragonType === 'hot_money' ? ' active' : '') + '" data-lhb="hot_money">游资</button>' +
+                        '</div>' +
+                        '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">披露日 ' + esc((dtData && dtData.trade_date) || '--') +
+                        (dtData && dtData.stock_count != null ? (' · ' + dtData.stock_count + ' 只') : '') + '</div>';
+                    var dragonDateEl = heat.querySelector('#mDragonDate');
+                    if (dragonDateEl) {
+                        dragonDateEl.addEventListener('change', function () {
+                            state.dragonDate = dragonDateEl.value || '';
+                            loadSpecial();
+                        });
+                    }
+                    heat.querySelectorAll('[data-lhb]').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            state.dragonType = btn.getAttribute('data-lhb') || 'all';
+                            loadSpecial();
+                        });
+                    });
                 }
                 renderSimpleRows(listWrap, stocks.slice(0, 50).map(function (s) {
                     var code = s.code || '';
@@ -397,11 +814,32 @@
                 return;
             }
             if (state.special === 'auction') {
-                var aq = await win.MApi.get('/api/market/auction/list?page=1&page_size=40', { skipRedirect: true });
+                var aqUrl = '/api/market/auction/list?page=1&page_size=40&stage=' + encodeURIComponent(state.auctionStage || 'final');
+                if (state.auctionDate) aqUrl += '&date=' + encodeURIComponent(state.auctionDate);
+                var aq = await win.MApi.get(aqUrl, { skipRedirect: true });
                 var aqItems = win.MParse.pickList(aq);
-                if (heat && aq && aq.trade_date) {
-                    heat.innerHTML = '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">竞价日 ' + esc(aq.trade_date) +
-                        (aq.total != null ? (' · ' + aq.total + ' 只') : '') + '</div>';
+                if (heat) {
+                    heat.innerHTML =
+                        '<div class="m-date-filter-row">' +
+                            '<input class="m-date-input" id="mAuctionDate" type="date" value="' + esc(state.auctionDate || (aq && aq.trade_date) || '') + '">' +
+                            '<button type="button" class="m-chip' + (state.auctionStage === 'final' ? ' active' : '') + '" data-aq-stage="final">收盘竞价</button>' +
+                            '<button type="button" class="m-chip' + (state.auctionStage === 'live' ? ' active' : '') + '" data-aq-stage="live">实时竞价</button>' +
+                        '</div>' +
+                        '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">竞价日 ' + esc((aq && aq.trade_date) || '--') +
+                        (aq && aq.total != null ? (' · ' + aq.total + ' 只') : '') + '</div>';
+                    var auctionDateEl = heat.querySelector('#mAuctionDate');
+                    if (auctionDateEl) {
+                        auctionDateEl.addEventListener('change', function () {
+                            state.auctionDate = auctionDateEl.value || '';
+                            loadSpecial();
+                        });
+                    }
+                    heat.querySelectorAll('[data-aq-stage]').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            state.auctionStage = btn.getAttribute('data-aq-stage') || 'final';
+                            loadSpecial();
+                        });
+                    });
                 }
                 renderSimpleRows(listWrap, aqItems.map(function (s) {
                     var code = s.code || '';
@@ -423,6 +861,7 @@
     }
 
     function switchTab(tab) {
+        disposeChart();
         state.tab = tab;
         state.page = 1;
         state.items = [];

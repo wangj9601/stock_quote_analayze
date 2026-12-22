@@ -15,8 +15,12 @@
         quote: null,
         period: 'daily',
         adjust: 'qfq',
+        mainInd: 'ma',
+        subInd: 'vol',
+        auctionDate: '',
         deepTab: 'diag',
         klineRows: [],
+        klineInd: null,
         minuteRows: [],
         inWatchlist: false,
         chartCtrl: null,
@@ -63,6 +67,8 @@
         doc.getElementById('mQOpen').textContent = win.MFormat.price(q.open);
         doc.getElementById('mQHigh').textContent = win.MFormat.price(q.high);
         doc.getElementById('mQLow').textContent = win.MFormat.price(q.low);
+        var prevEl = doc.getElementById('mQPrev');
+        if (prevEl) prevEl.textContent = win.MFormat.price(q.pre_close != null ? q.pre_close : q.yesterday_close);
         doc.getElementById('mQVol').textContent = win.MFormat.volume(q.volume);
         doc.getElementById('mQAmt').textContent = win.MFormat.amount(q.turnover != null ? q.turnover : q.amount);
         doc.getElementById('mQTurn').textContent = (q.turnover_rate != null || q.rate != null)
@@ -149,59 +155,26 @@
             }
 
             var endDate = win.MParse.localDate();
-            var startDate = state.period === 'daily' ? '2024-01-01' : '2018-01-01';
+            var startDate = state.period === 'daily' ? '2023-01-01' : '2015-01-01';
             var kUrl = (isHk ? '/api/stock/hk/kline_hist' : '/api/stock/kline_hist') +
                 '?code=' + encodeURIComponent(stockCode) +
                 '&period=' + encodeURIComponent(state.period) +
                 '&start_date=' + startDate +
                 '&end_date=' + endDate +
-                '&adjust=' + encodeURIComponent(state.adjust);
+                '&adjust=' + encodeURIComponent(isHk ? '' : state.adjust) +
+                '&indicator=macd,kdj,rsi,boll';
 
             var kRes = await win.MApi.get(kUrl, { skipRedirect: true });
             var rows = (kRes && Array.isArray(kRes.data)) ? kRes.data : [];
             state.klineRows = rows;
+            state.klineInd = (win.MKlineInd && rows.length) ? win.MKlineInd.enrich(rows) : null;
             state.chartCtrl.hideLoading();
             if (!rows.length) {
                 state.chartCtrl.setReadout('暂无K线数据');
                 return;
             }
-            var dates = rows.map(function (r) { return r.date || r.trade_date; });
-            var ohlc = rows.map(function (r) { return [Number(r.open), Number(r.close), Number(r.low), Number(r.high)]; });
-            var kVols = rows.map(function (r) {
-                var up = Number(r.close) >= Number(r.open);
-                return { value: Number(r.volume || 0), itemStyle: { color: up ? 'rgba(242,54,69,0.65)' : 'rgba(8,153,129,0.65)' } };
-            });
-            var startPct = rows.length > 90 ? Math.max(0, Math.round((1 - 90 / rows.length) * 100)) : 0;
-
-            state.chartCtrl.setOption({
-                grid: [
-                    { left: 48, right: 10, top: 12, height: '58%' },
-                    { left: 48, right: 10, top: '75%', height: '18%' }
-                ],
-                tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, showContent: false },
-                dataZoom: [
-                    { type: 'inside', xAxisIndex: [0, 1], start: startPct, end: 100 }
-                ],
-                xAxis: [
-                    { type: 'category', data: dates, axisLine: { lineStyle: { color: '#2b3547' } }, axisLabel: { color: '#637083', fontSize: 10 } },
-                    { type: 'category', gridIndex: 1, data: dates, axisLabel: { show: false }, axisLine: { show: false } }
-                ],
-                yAxis: [
-                    { scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
-                    { gridIndex: 1, splitNumber: 2, axisLabel: { show: false }, splitLine: { show: false } }
-                ],
-                series: [
-                    {
-                        type: 'candlestick',
-                        data: ohlc,
-                        itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' }
-                    },
-                    { type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: kVols }
-                ]
-            });
-
-            var lastRow = rows[rows.length - 1];
-            state.chartCtrl.setReadout(formatKlineReadout(lastRow));
+            renderKlineChart(rows);
+            state.chartCtrl.setReadout(formatKlineReadout(rows[rows.length - 1], rows.length - 1));
             var paBox = doc.getElementById('mStockPaBox');
             if (paBox && state.bundleData && win.MPaView && state.deepTab === 'diag') {
                 win.MPaView.render(paBox, state.bundleData, {
@@ -217,14 +190,180 @@
         }
     }
 
-    function formatKlineReadout(r) {
+    function lineSeries(name, data, color, axis) {
+        return {
+            name: name,
+            type: 'line',
+            data: data,
+            showSymbol: false,
+            xAxisIndex: axis || 0,
+            yAxisIndex: axis || 0,
+            lineStyle: { width: 1.2, color: color }
+        };
+    }
+
+    function renderKlineChart(rows) {
+        var dates = rows.map(function (r) { return r.date || r.trade_date; });
+        var ohlc = rows.map(function (r) { return [Number(r.open), Number(r.close), Number(r.low), Number(r.high)]; });
+        var ind = state.klineInd || {};
+        var startPct = rows.length > 90 ? Math.max(0, Math.round((1 - 90 / rows.length) * 100)) : 0;
+        var series = [
+            {
+                name: 'K线',
+                type: 'candlestick',
+                data: ohlc,
+                itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' }
+            }
+        ];
+        if (state.mainInd === 'ema') {
+            series.push(lineSeries('EMA12', ind.ema12, '#fbbf24'));
+            series.push(lineSeries('EMA26', ind.ema26, '#3b82f6'));
+        } else if (state.mainInd === 'boll') {
+            series.push(lineSeries('BOLL上', ind.boll_upper, '#f59e0b'));
+            series.push(lineSeries('BOLL中', ind.boll_mid, '#a855f7'));
+            series.push(lineSeries('BOLL下', ind.boll_lower, '#22d3ee'));
+        } else {
+            series.push(lineSeries('MA5', ind.ma5, '#fbbf24'));
+            series.push(lineSeries('MA10', ind.ma10, '#3b82f6'));
+            series.push(lineSeries('MA20', ind.ma20, '#a855f7'));
+            series.push(lineSeries('MA60', ind.ma60, '#10b981'));
+        }
+
+        if (state.subInd === 'macd') {
+            series.push({
+                name: 'MACD',
+                type: 'bar',
+                xAxisIndex: 1,
+                yAxisIndex: 1,
+                data: (ind.macd || []).map(function (v) {
+                    var n = Number(v);
+                    return { value: isFinite(n) ? n : null, itemStyle: { color: n >= 0 ? 'rgba(242,54,69,0.7)' : 'rgba(8,153,129,0.7)' } };
+                })
+            });
+            series.push(lineSeries('DIF', ind.dif, '#fbbf24', 1));
+            series.push(lineSeries('DEA', ind.dea, '#3b82f6', 1));
+        } else if (state.subInd === 'kdj') {
+            series.push(lineSeries('K', ind.k, '#fbbf24', 1));
+            series.push(lineSeries('D', ind.d, '#3b82f6', 1));
+            series.push(lineSeries('J', ind.j, '#a855f7', 1));
+        } else if (state.subInd === 'rsi') {
+            series.push(lineSeries('RSI6', ind.rsi6, '#fbbf24', 1));
+            series.push(lineSeries('RSI12', ind.rsi12, '#3b82f6', 1));
+            series.push(lineSeries('RSI24', ind.rsi24, '#a855f7', 1));
+        } else {
+            var kVols = rows.map(function (r) {
+                var up = Number(r.close) >= Number(r.open);
+                return { value: Number(r.volume || 0), itemStyle: { color: up ? 'rgba(242,54,69,0.65)' : 'rgba(8,153,129,0.65)' } };
+            });
+            series.push({ name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: kVols });
+            series.push(lineSeries('MAVOL5', ind.mavol5, '#fbbf24', 1));
+            series.push(lineSeries('MAVOL10', ind.mavol10, '#3b82f6', 1));
+        }
+
+        state.chartCtrl.setOption({
+            grid: [
+                { left: 48, right: 10, top: 12, height: '58%' },
+                { left: 48, right: 10, top: '75%', height: '18%' }
+            ],
+            tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, showContent: false },
+            dataZoom: [
+                { type: 'inside', xAxisIndex: [0, 1], start: startPct, end: 100 }
+            ],
+            xAxis: [
+                { type: 'category', data: dates, axisLine: { lineStyle: { color: '#2b3547' } }, axisLabel: { color: '#637083', fontSize: 10 } },
+                { type: 'category', gridIndex: 1, data: dates, axisLabel: { show: false }, axisLine: { show: false } }
+            ],
+            yAxis: [
+                { scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                { gridIndex: 1, splitNumber: 2, axisLabel: { show: false }, splitLine: { show: false } }
+            ],
+            series: series
+        });
+    }
+
+    function indText(arr, idx, digits) {
+        if (!arr || arr[idx] == null || !isFinite(Number(arr[idx]))) return '--';
+        return Number(arr[idx]).toFixed(digits == null ? 2 : digits);
+    }
+
+    function formatKlineReadout(r, idx) {
         if (!r) return '';
         var d = r.date || r.trade_date || '';
-        return '<span>' + esc(d) + '</span>' +
+        var html = '<span>' + esc(d) + '</span>' +
             '<span>开 ' + win.MFormat.price(r.open) + '</span>' +
             '<span>高 ' + win.MFormat.price(r.high) + '</span>' +
             '<span>低 ' + win.MFormat.price(r.low) + '</span>' +
             '<span class="' + win.MFormat.trendClass(Number(r.close) - Number(r.open)) + '">收 ' + win.MFormat.price(r.close) + '</span>';
+        var ind = state.klineInd;
+        if (!ind || idx == null) return html;
+        if (state.mainInd === 'ema') html += '<span>EMA12 ' + indText(ind.ema12, idx) + '</span>';
+        else if (state.mainInd === 'boll') html += '<span>BOLL ' + indText(ind.boll_mid, idx) + '</span>';
+        else html += '<span>MA5 ' + indText(ind.ma5, idx) + '</span>';
+        if (state.subInd === 'macd') html += '<span>DIF ' + indText(ind.dif, idx, 3) + '</span>';
+        else if (state.subInd === 'kdj') html += '<span>K ' + indText(ind.k, idx, 1) + '</span>';
+        else if (state.subInd === 'rsi') html += '<span>RSI6 ' + indText(ind.rsi6, idx, 1) + '</span>';
+        return html;
+    }
+
+    function syncIndicatorBars() {
+        var mainBar = doc.getElementById('mStockMainIndBar');
+        var subBar = doc.getElementById('mStockSubIndBar');
+        var hide = state.period === 'minute';
+        if (mainBar) mainBar.style.display = hide ? 'none' : '';
+        if (subBar) subBar.style.display = hide ? 'none' : '';
+    }
+
+    function boardHref(board, kind) {
+        var code = board.board_code || '';
+        var name = board.board_name || code;
+        return '/m/board_detail.html?code=' + encodeURIComponent(code) +
+            '&name=' + encodeURIComponent(name) +
+            '&kind=' + encodeURIComponent(kind) +
+            '&board_code_source=' + encodeURIComponent(board.board_code_source || 'tonghuashun');
+    }
+
+    function renderBoardTags(list, kind) {
+        return (list || []).map(function (b) {
+            var name = b.board_name || b.board_code || '';
+            if (!name) return '';
+            return '<a class="m-stock-board-tag" href="' + boardHref(b, kind) + '">' + esc(name) + '</a>';
+        }).join('');
+    }
+
+    async function loadIndustryBoards() {
+        var box = doc.getElementById('mStockBoards');
+        if (!box || isHk || !stockCode) return;
+        try {
+            var res = await win.MApi.get(
+                '/api/market/stock/' + encodeURIComponent(stockCode) + '/industry_boards?board_code_source=tonghuashun',
+                { skipRedirect: true }
+            );
+            var payload = (res && res.data) ? res.data : res;
+            var industry = (payload && payload.industry_boards) || [];
+            var concept = (payload && payload.concept_boards) || [];
+            if (!industry.length && !concept.length && payload && Array.isArray(payload.boards)) {
+                industry = payload.boards.filter(function (b) { return String(b.board_type || '') === 'industry'; });
+                concept = payload.boards.filter(function (b) { return String(b.board_type || '') === 'concept'; });
+            }
+            if (!industry.length && !concept.length) {
+                box.hidden = true;
+                box.innerHTML = '';
+                return;
+            }
+            var html = '';
+            if (industry.length) {
+                html += '<div class="m-stock-board-row"><span class="m-stock-board-label">行业</span><div class="m-stock-board-tags">' +
+                    renderBoardTags(industry, 'industry') + '</div></div>';
+            }
+            if (concept.length) {
+                html += '<div class="m-stock-board-row"><span class="m-stock-board-label">概念</span><div class="m-stock-board-tags">' +
+                    renderBoardTags(concept.slice(0, 8), 'concept') + '</div></div>';
+            }
+            box.innerHTML = html;
+            box.hidden = false;
+        } catch (_) {
+            box.hidden = true;
+        }
     }
 
     function zoneText(z) {
@@ -252,11 +391,23 @@
 
     async function renderDiagFromBundle(body) {
         var res;
+        function renderPublicDiagFallback(title) {
+            body.innerHTML =
+                '<div class="m-state-box"><div class="m-state-title">' + esc(title) + '</div>' +
+                '<div class="m-state-desc">集合竞价、主力资金流向与两融仍可查看；SMC 与阻力支撑需分析权限。</div></div>' +
+                '<div id="mStockAuctionBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+                '<div id="mStockMainForceBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+                '<div id="mStockMarginBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>';
+            loadAuctionCard();
+            loadMainForceCard();
+            loadMarginCard();
+        }
+
         try {
             res = await win.MApi.get('/api/analysis/stock-analysis-bundle?code=' + encodeURIComponent(stockCode) + '&use_realtime=false', { skipRedirect: true });
         } catch (err) {
             if (isAuthFailure(err)) {
-                body.innerHTML = '<div class="m-state-box"><div class="m-state-title">无个股分析权限或未登录</div></div>';
+                renderPublicDiagFallback('无个股分析权限或未登录');
                 return;
             }
             win.MUI.renderError(body, err.message, function () { loadDeepTab('diag'); });
@@ -264,7 +415,7 @@
         }
         if (res && res.success === false) {
             if (isAuthFailure({ status: res.status, message: res.message || res.detail })) {
-                body.innerHTML = '<div class="m-state-box"><div class="m-state-title">无个股分析权限或未登录</div></div>';
+                renderPublicDiagFallback('无个股分析权限或未登录');
                 return;
             }
             win.MUI.renderError(body, res.message || '个股分析失败', function () { loadDeepTab('diag'); });
@@ -350,7 +501,10 @@
                 '</div>' +
                 '<a class="m-btn m-btn-ghost" style="margin-top:8px;display:inline-flex;" href="/m/stock_rs_trace.html?' + qs + '">RS 追溯</a>';
         }
-        html += '</div><div id="mStockPaBox"></div>';
+        html += '</div><div id="mStockPaBox"></div>' +
+            '<div id="mStockAuctionBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+            '<div id="mStockMainForceBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
+            '<div id="mStockMarginBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>';
         body.innerHTML = html;
         if (win.MPaView) {
             win.MPaView.render(doc.getElementById('mStockPaBox'), data, {
@@ -360,6 +514,77 @@
                 fallbackCloses: state.klineRows
             });
         }
+        loadAuctionCard(data.auction);
+        loadMainForceCard();
+        loadMarginCard();
+    }
+
+    function fmtAuctionVol(v) {
+        var n = Number(v);
+        if (!isFinite(n)) return '--';
+        if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(2) + '万手';
+        return n.toFixed(0) + '手';
+    }
+
+    async function loadAuctionCard(bundleAuction) {
+        var box = doc.getElementById('mStockAuctionBox');
+        if (!box) return;
+        win.MUI.renderSkeleton(box, 3, 'lines');
+        var auctionDay = state.auctionDate || '';
+        try {
+            var data = (!state.auctionDate && bundleAuction && bundleAuction.ok && bundleAuction.data) ? bundleAuction.data : null;
+            if (data && data.trade_date) auctionDay = data.trade_date;
+            if (!data) {
+                if (!auctionDay) {
+                    try {
+                        var latest = await win.MApi.get('/api/market/auction/list?page=1&page_size=1&stage=final', { skipRedirect: true });
+                        auctionDay = (latest && latest.trade_date) || '';
+                    } catch (_) {}
+                }
+                var aq = '/api/market/auction/stock/' + encodeURIComponent(stockCode);
+                if (auctionDay) aq += '?date=' + encodeURIComponent(auctionDay);
+                var res = await win.MApi.get(aq, { skipRedirect: true });
+                data = (res && res.data) ? res.data : null;
+                if (data && data.trade_date) auctionDay = data.trade_date;
+            }
+            var dateBar = '<div class="m-date-filter-row"><label class="m-stock-board-label" for="mStockAuctionDate">竞价日</label>' +
+                '<input class="m-date-input" id="mStockAuctionDate" type="date" value="' + esc(auctionDay) + '"></div>';
+            if (!data) {
+                box.innerHTML = '<div class="m-card-title">集合竞价</div>' + dateBar + '<div class="m-stock-auction-empty"></div>';
+                bindAuctionDate(box);
+                win.MUI.renderEmpty(box.querySelector('.m-stock-auction-empty'), '暂无集合竞价数据');
+                return;
+            }
+            box.innerHTML =
+                '<div class="m-card-title" style="margin-bottom:8px;">集合竞价</div>' +
+                dateBar +
+                '<div class="m-flow-cards">' +
+                    '<div class="m-pa-stat"><span>竞价价格</span><strong class="m-num">' + win.MFormat.price(data.auction_price) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>竞价涨幅</span><strong class="m-num ' + win.MFormat.trendClass(data.auction_pct) + '">' + win.MFormat.pct(data.auction_pct) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>竞价成交量</span><strong class="m-num">' + fmtAuctionVol(data.auction_volume) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>竞价量比</span><strong class="m-num">' + win.MFormat.price(data.auction_volume_ratio) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>未匹配量</span><strong class="m-num">' + fmtAuctionVol(data.auction_unmatched) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>相对昨成交</span><strong class="m-num">' + win.MFormat.pct(data.auction_yesterday_ratio_pct) + '</strong></div>' +
+                '</div>' +
+                '<p class="m-pa-note">竞价日 ' + esc(data.trade_date || '--') + ' · 阶段 ' + esc(data.auction_phase || data.data_status || '--') + '</p>';
+            bindAuctionDate(box);
+        } catch (err) {
+            box.innerHTML = '<div class="m-card-title">集合竞价</div>' +
+                '<div class="m-date-filter-row"><label class="m-stock-board-label" for="mStockAuctionDate">竞价日</label>' +
+                '<input class="m-date-input" id="mStockAuctionDate" type="date" value="' + esc(auctionDay || state.auctionDate || '') + '"></div>' +
+                '<div class="m-stock-auction-error"></div>';
+            bindAuctionDate(box);
+            win.MUI.renderError(box.querySelector('.m-stock-auction-error'), err.message, function () { loadAuctionCard(bundleAuction); });
+        }
+    }
+
+    function bindAuctionDate(box) {
+        var input = box && box.querySelector('#mStockAuctionDate');
+        if (!input) return;
+        input.addEventListener('change', function () {
+            state.auctionDate = input.value || '';
+            loadAuctionCard(null);
+        });
     }
 
     function hkMainForceMsg(msg) {
@@ -375,6 +600,128 @@
         return r.main_force_net;
     }
 
+    async function loadMainForceCard() {
+        var box = doc.getElementById('mStockMainForceBox');
+        if (!box) return;
+        win.MUI.renderSkeleton(box, 3, 'lines');
+        if (isHk) {
+            box.innerHTML = '<div class="m-card-title">主力资金流向</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
+            return;
+        }
+        try {
+            var emSeries = [];
+            var mfe = (state.bundleData && state.bundleData.main_force_entry && state.bundleData.main_force_entry.data) || null;
+            var emRes = await win.MApi.get('/api/stock_fund_flow/em/daily?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
+                if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
+                throw err;
+            });
+            if (emRes && emRes.success === false && hkMainForceMsg(emRes.message)) {
+                box.innerHTML = '<div class="m-card-title">主力资金流向</div><div class="m-state-desc">' + esc(emRes.message || '主力入场判定一期仅支持 A 股') + '</div>';
+                return;
+            }
+            var emData = emRes && emRes.data;
+            if (emData && Array.isArray(emData.series)) emSeries = emData.series;
+            else if (Array.isArray(emData)) emSeries = emData;
+            if (!mfe) {
+                var mfeRes = await win.MApi.get('/api/stock_fund_flow/main_force_entry?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
+                    if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
+                    return null;
+                });
+                if (mfeRes && mfeRes.success === false && hkMainForceMsg(mfeRes.message)) {
+                    box.innerHTML = '<div class="m-card-title">主力资金流向</div><div class="m-state-desc">' + esc(mfeRes.message) + '</div>';
+                    return;
+                }
+                mfe = mfeRes && mfeRes.data ? mfeRes.data : mfe;
+            }
+            if (!emSeries.length) {
+                win.MUI.renderEmpty(box, '暂无主力资金流向数据');
+                return;
+            }
+            var last = emSeries[emSeries.length - 1] || {};
+            var last10 = emSeries.slice(-10);
+            var sum10 = last10.reduce(function (acc, r) { return acc + (Number(r.main_net_inflow) || 0); }, 0);
+            box.innerHTML =
+                '<div class="m-card-title" style="margin-bottom:8px;">主力资金流向</div>' +
+                '<div class="m-flow-cards">' +
+                    '<div class="m-pa-stat"><span>最新主力</span><strong class="m-num ' + win.MFormat.trendClass(last.main_net_inflow) + '">' + win.MFormat.amount(last.main_net_inflow) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>超大单</span><strong class="m-num ' + win.MFormat.trendClass(last.super_large_net_inflow) + '">' + win.MFormat.amount(last.super_large_net_inflow) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>大单</span><strong class="m-num ' + win.MFormat.trendClass(last.large_net_inflow) + '">' + win.MFormat.amount(last.large_net_inflow) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>近10日主力合计</span><strong class="m-num ' + win.MFormat.trendClass(sum10) + '">' + win.MFormat.amount(sum10) + '</strong></div>' +
+                '</div>' +
+                (mfe && (mfe.verdict_label || mfe.verdict) ? '<p class="m-pa-note">结论：' + esc(mfe.verdict_label || mfe.verdict) + '</p>' : '') +
+                '<div id="mStockMainForceChart"></div>';
+            var chartBox = doc.getElementById('mStockMainForceChart');
+            var ctrl = win.MChart.create(chartBox, { height: 220 });
+            ctrl.setOption({
+                legend: { data: ['主力净流入', '大单净流入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
+                grid: { left: 52, right: 10, top: 28, bottom: 26 },
+                tooltip: { trigger: 'axis', showContent: false },
+                xAxis: { type: 'category', data: emSeries.map(function (r) { return r.trade_date || r.date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
+                yAxis: { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                series: [
+                    { name: '主力净流入', type: 'bar', data: emSeries.map(function (r) { return Number(r.main_net_inflow) || 0; }), itemStyle: { color: '#f23645' } },
+                    { name: '大单净流入', type: 'line', data: emSeries.map(function (r) { return r.large_net_inflow != null ? Number(r.large_net_inflow) : null; }), showSymbol: false, lineStyle: { color: '#e5b342' } }
+                ]
+            });
+        } catch (err) {
+            if (hkMainForceMsg(err.message)) {
+                box.innerHTML = '<div class="m-card-title">主力资金流向</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
+                return;
+            }
+            win.MUI.renderError(box, err.message, loadMainForceCard);
+        }
+    }
+
+    async function loadMarginCard() {
+        var box = doc.getElementById('mStockMarginBox');
+        if (!box) return;
+        win.MUI.renderSkeleton(box, 3, 'lines');
+        var riskMap = { none: '未见踩踏旁证', low: '踩踏风险偏低', mid: '踩踏风险中等', high: '踩踏风险偏高' };
+        try {
+            var pair = await Promise.all([
+                win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin', { skipRedirect: true }),
+                win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin/signal', { skipRedirect: true })
+            ]);
+            var rows = (pair[0] && Array.isArray(pair[0].data)) ? pair[0].data : [];
+            var sig = (pair[1] && pair[1].data) ? pair[1].data : pair[1];
+            if (!rows.length && !(sig && sig.available)) {
+                win.MUI.renderEmpty(box, '暂无两融数据');
+                return;
+            }
+            var risk = (sig && sig.squeeze_risk) || 'none';
+            box.innerHTML =
+                '<div class="m-card-title" style="margin-bottom:8px;">两融</div>' +
+                '<div class="m-badge m-pill-gold">' + esc((sig && sig.squeeze_label) || riskMap[risk] || riskMap.none) + '</div>' +
+                (sig && sig.rzye != null ? '<div class="m-flow-cards" style="margin-top:8px;">' +
+                    '<div class="m-pa-stat"><span>融资余额</span><strong class="m-num">' + win.MFormat.amount(sig.rzye) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>融资净买入</span><strong class="m-num ' + win.MFormat.trendClass(sig.rz_net) + '">' + win.MFormat.amount(sig.rz_net) + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>拥挤度</span><strong class="m-num">' + (sig.crowding != null ? (Number(sig.crowding) * 100).toFixed(2) + '%' : '--') + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>披露日</span><strong class="m-num">' + esc(sig.trade_date || '--') + '</strong></div>' +
+                '</div>' : '') +
+                (sig && sig.reading ? '<p class="m-pa-note">' + esc(sig.reading) + '</p>' : '') +
+                '<div id="mStockMarginChart" style="margin-top:8px;"></div>';
+            if (!rows.length) return;
+            var chartBox = doc.getElementById('mStockMarginChart');
+            var ctrl = win.MChart.create(chartBox, { height: 220 });
+            ctrl.setOption({
+                legend: { data: ['融资余额', '融资净买入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
+                grid: { left: 52, right: 44, top: 28, bottom: 26 },
+                tooltip: { trigger: 'axis', showContent: false },
+                xAxis: { type: 'category', data: rows.map(function (r) { return r.trade_date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
+                yAxis: [
+                    { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                    { splitLine: { show: false }, axisLabel: { color: '#9aa5b5', fontSize: 10 } }
+                ],
+                series: [
+                    { name: '融资余额', type: 'line', data: rows.map(function (r) { return r.rzye; }), showSymbol: false, yAxisIndex: 0, lineStyle: { color: '#3b82f6' } },
+                    { name: '融资净买入', type: 'bar', data: rows.map(function (r) { return r.rz_net; }), yAxisIndex: 1, itemStyle: { color: '#e5b342' } }
+                ]
+            });
+        } catch (err) {
+            win.MUI.renderError(box, err.message, loadMarginCard);
+        }
+    }
+
     async function renderFlowTab(body) {
         var foldFlow = false;
         body.innerHTML =
@@ -383,74 +730,7 @@
             '<div id="mStockMarginBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>';
 
         async function loadMainForce() {
-            var box = doc.getElementById('mStockMainForceBox');
-            win.MUI.renderSkeleton(box, 3, 'lines');
-            if (isHk) {
-                box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
-                return;
-            }
-            try {
-                var emSeries = [];
-                var mfe = (state.bundleData && state.bundleData.main_force_entry && state.bundleData.main_force_entry.data) || null;
-                var emRes = await win.MApi.get('/api/stock_fund_flow/em/daily?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
-                    if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
-                    throw err;
-                });
-                if (emRes && emRes.success === false && hkMainForceMsg(emRes.message)) {
-                    box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">' + esc(emRes.message || '主力入场判定一期仅支持 A 股') + '</div>';
-                    return;
-                }
-                var emData = emRes && emRes.data;
-                if (emData && Array.isArray(emData.series)) emSeries = emData.series;
-                else if (Array.isArray(emData)) emSeries = emData;
-                if (!mfe) {
-                    var mfeRes = await win.MApi.get('/api/stock_fund_flow/main_force_entry?code=' + encodeURIComponent(stockCode) + '&days=60', { skipRedirect: true }).catch(function (err) {
-                        if (hkMainForceMsg(err && err.message)) return { success: false, message: err.message };
-                        return null;
-                    });
-                    if (mfeRes && mfeRes.success === false && hkMainForceMsg(mfeRes.message)) {
-                        box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">' + esc(mfeRes.message) + '</div>';
-                        return;
-                    }
-                    mfe = mfeRes && mfeRes.data ? mfeRes.data : mfe;
-                }
-                if (!emSeries.length) {
-                    win.MUI.renderEmpty(box, '暂无主力分档数据');
-                    return;
-                }
-                var last = emSeries[emSeries.length - 1] || {};
-                var last10 = emSeries.slice(-10);
-                var sum10 = last10.reduce(function (acc, r) { return acc + (Number(r.main_net_inflow) || 0); }, 0);
-                box.innerHTML =
-                    '<div class="m-card-title" style="margin-bottom:8px;">主力分档</div>' +
-                    '<div class="m-flow-cards">' +
-                        '<div class="m-pa-stat"><span>最新主力</span><strong class="m-num ' + win.MFormat.trendClass(last.main_net_inflow) + '">' + win.MFormat.amount(last.main_net_inflow) + '</strong></div>' +
-                        '<div class="m-pa-stat"><span>超大单</span><strong class="m-num ' + win.MFormat.trendClass(last.super_large_net_inflow) + '">' + win.MFormat.amount(last.super_large_net_inflow) + '</strong></div>' +
-                        '<div class="m-pa-stat"><span>大单</span><strong class="m-num ' + win.MFormat.trendClass(last.large_net_inflow) + '">' + win.MFormat.amount(last.large_net_inflow) + '</strong></div>' +
-                        '<div class="m-pa-stat"><span>近10日主力合计</span><strong class="m-num ' + win.MFormat.trendClass(sum10) + '">' + win.MFormat.amount(sum10) + '</strong></div>' +
-                    '</div>' +
-                    (mfe && (mfe.verdict_label || mfe.verdict) ? '<p class="m-pa-note">结论：' + esc(mfe.verdict_label || mfe.verdict) + '</p>' : '') +
-                    '<div id="mStockMainForceChart"></div>';
-                var chartBox = doc.getElementById('mStockMainForceChart');
-                var ctrl = win.MChart.create(chartBox, { height: 220 });
-                ctrl.setOption({
-                    legend: { data: ['主力净流入', '大单净流入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
-                    grid: { left: 52, right: 10, top: 28, bottom: 26 },
-                    tooltip: { trigger: 'axis', showContent: false },
-                    xAxis: { type: 'category', data: emSeries.map(function (r) { return r.trade_date || r.date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
-                    yAxis: { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
-                    series: [
-                        { name: '主力净流入', type: 'bar', data: emSeries.map(function (r) { return Number(r.main_net_inflow) || 0; }), itemStyle: { color: '#f23645' } },
-                        { name: '大单净流入', type: 'line', data: emSeries.map(function (r) { return r.large_net_inflow != null ? Number(r.large_net_inflow) : null; }), showSymbol: false, lineStyle: { color: '#e5b342' } }
-                    ]
-                });
-            } catch (err) {
-                if (hkMainForceMsg(err.message)) {
-                    box.innerHTML = '<div class="m-card-title">主力分档</div><div class="m-state-desc">主力入场判定一期仅支持 A 股</div>';
-                    return;
-                }
-                win.MUI.renderError(box, err.message, loadMainForce);
-            }
+            return loadMainForceCard();
         }
 
         async function loadFund() {
@@ -504,45 +784,7 @@
         }
 
         async function loadMargin() {
-            var box = doc.getElementById('mStockMarginBox');
-            win.MUI.renderSkeleton(box, 3, 'lines');
-            var riskMap = { none: '未见踩踏旁证', low: '踩踏风险偏低', mid: '踩踏风险中等', high: '踩踏风险偏高' };
-            try {
-                var pair = await Promise.all([
-                    win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin', { skipRedirect: true }),
-                    win.MApi.get('/api/stock/' + encodeURIComponent(stockCode) + '/margin/signal', { skipRedirect: true })
-                ]);
-                var rows = (pair[0] && Array.isArray(pair[0].data)) ? pair[0].data : [];
-                var sig = (pair[1] && pair[1].data) ? pair[1].data : pair[1];
-                if (!rows.length && !(sig && sig.available)) {
-                    win.MUI.renderEmpty(box, '暂无两融数据');
-                    return;
-                }
-                var risk = (sig && sig.squeeze_risk) || 'none';
-                box.innerHTML =
-                    '<div class="m-card-title" style="margin-bottom:8px;">两融</div>' +
-                    '<div class="m-badge m-pill-gold">' + esc(riskMap[risk] || riskMap.none) + '</div>' +
-                    '<div id="mStockMarginChart" style="margin-top:8px;"></div>';
-                if (!rows.length) return;
-                var chartBox = doc.getElementById('mStockMarginChart');
-                var ctrl = win.MChart.create(chartBox, { height: 220 });
-                ctrl.setOption({
-                    legend: { data: ['融资余额', '融资净买入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
-                    grid: { left: 52, right: 44, top: 28, bottom: 26 },
-                    tooltip: { trigger: 'axis', showContent: false },
-                    xAxis: { type: 'category', data: rows.map(function (r) { return r.trade_date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
-                    yAxis: [
-                        { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
-                        { splitLine: { show: false }, axisLabel: { color: '#9aa5b5', fontSize: 10 } }
-                    ],
-                    series: [
-                        { name: '融资余额', type: 'line', data: rows.map(function (r) { return r.rzye; }), showSymbol: false, yAxisIndex: 0, lineStyle: { color: '#3b82f6' } },
-                        { name: '融资净买入', type: 'bar', data: rows.map(function (r) { return r.rz_net; }), yAxisIndex: 1, itemStyle: { color: '#e5b342' } }
-                    ]
-                });
-            } catch (err) {
-                win.MUI.renderError(box, err.message, loadMargin);
-            }
+            return loadMarginCard();
         }
 
         await Promise.all([loadMainForce(), loadFund(), loadMargin()]);
@@ -745,13 +987,13 @@
         doc.getElementById('mStockMoreQuoteBtn').addEventListener('click', openMoreQuoteDrawer);
 
         state.chartCtrl = win.MChart.create(doc.getElementById('mStockChartBox'), {
-            height: 270,
+            height: 300,
             onReadout: function (idx) {
                 if (state.period === 'minute') {
                     var m = state.minuteRows[idx];
                     return m ? ('时间 ' + esc(m.time) + ' · 价格 ' + win.MFormat.price(m.price) + ' · 量 ' + win.MFormat.volume(m.volume)) : null;
                 }
-                return formatKlineReadout(state.klineRows[idx]);
+                return formatKlineReadout(state.klineRows[idx], idx);
             }
         });
 
@@ -760,7 +1002,32 @@
                 doc.querySelectorAll('#mStockPeriodBar [data-period]').forEach(function (b) { b.classList.remove('active'); });
                 btn.classList.add('active');
                 state.period = btn.dataset.period;
+                syncIndicatorBars();
                 loadChart();
+            });
+        });
+
+        doc.querySelectorAll('#mStockMainIndBar [data-main-ind]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                doc.querySelectorAll('#mStockMainIndBar [data-main-ind]').forEach(function (b) { b.classList.remove('active'); });
+                btn.classList.add('active');
+                state.mainInd = btn.dataset.mainInd;
+                if (state.klineRows.length) {
+                    renderKlineChart(state.klineRows);
+                    state.chartCtrl.setReadout(formatKlineReadout(state.klineRows[state.klineRows.length - 1], state.klineRows.length - 1));
+                }
+            });
+        });
+
+        doc.querySelectorAll('#mStockSubIndBar [data-sub-ind]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                doc.querySelectorAll('#mStockSubIndBar [data-sub-ind]').forEach(function (b) { b.classList.remove('active'); });
+                btn.classList.add('active');
+                state.subInd = btn.dataset.subInd;
+                if (state.klineRows.length) {
+                    renderKlineChart(state.klineRows);
+                    state.chartCtrl.setReadout(formatKlineReadout(state.klineRows[state.klineRows.length - 1], state.klineRows.length - 1));
+                }
             });
         });
 
@@ -779,8 +1046,10 @@
         });
 
         loadQuote();
+        loadIndustryBoards();
         loadChart();
         loadDeepTab('diag');
         syncWatchlistState();
+        syncIndicatorBars();
     });
 })(window, document);

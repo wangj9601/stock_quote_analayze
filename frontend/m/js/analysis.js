@@ -10,10 +10,32 @@
     var subState = {
         boardKind: 'industry',
         flowKind: 'board',
+        flowBoardKind: 'industry',
+        flowPeriod: 'day',
+        flowView: 'rank',
         rotationKind: 'industry',
         rsMarket: 'CN',
-        reviewDate: win.MParse.localDate()
+        reviewKind: 'day',
+        reviewDate: win.MParse.localDate(),
+        reviewDateSynced: false
     };
+    var flowChartCtrl = null;
+
+    function disposeFlowChart() {
+        if (flowChartCtrl) {
+            try { flowChartCtrl.dispose(); } catch (_) {}
+            flowChartCtrl = null;
+        }
+    }
+
+    function toYi(v) {
+        var n = Number(v);
+        return isFinite(n) ? n / 1e8 : null;
+    }
+
+    function chip(active, attr, value, label) {
+        return '<button type="button" class="m-chip' + (active ? ' active' : '') + '" ' + attr + '="' + value + '">' + label + '</button>';
+    }
 
     var EXTRA_LABELS = {
         code: '股票代码', stock_code: '股票代码', name: '股票名称', stock_name: '股票名称',
@@ -271,24 +293,115 @@
         }
     }
 
+    function renderRankChart(list) {
+        var box = doc.getElementById('mAnaFlowChart');
+        if (!box || !win.MChart) return;
+        disposeFlowChart();
+        flowChartCtrl = win.MChart.create(box, { height: 240, defaultReadout: '主力净流入，单位亿元' });
+        var top = list.slice(0, 12);
+        var names = top.map(function (it) { return it.board_name || it.name || it.stock_name || it.board_code || it.code || '--'; });
+        var values = top.map(function (it) {
+            var yi = toYi(win.MParse.netInflow(it));
+            return {
+                value: yi,
+                itemStyle: { color: yi >= 0 ? 'rgba(242,54,69,0.75)' : 'rgba(8,153,129,0.75)' }
+            };
+        });
+        flowChartCtrl.setOption({
+            grid: { left: 72, right: 12, top: 12, bottom: 28 },
+            tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, showContent: false },
+            xAxis: { type: 'value', axisLabel: { color: '#9aa5b5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } } },
+            yAxis: { type: 'category', data: names.slice().reverse(), axisLabel: { color: '#d9e2ec', fontSize: 10, width: 64, overflow: 'truncate' } },
+            series: [{ type: 'bar', data: values.slice().reverse(), barWidth: 12 }]
+        });
+        flowChartCtrl.setReadout('净流入前 ' + top.length + ' · 单位亿元');
+    }
+
+    function renderTrendChart(trend, isBoard) {
+        var box = doc.getElementById('mAnaFlowChart');
+        if (!box || !win.MChart) return;
+        disposeFlowChart();
+        flowChartCtrl = win.MChart.create(box, { height: 240, defaultReadout: '按住图表查看净流入' });
+        var dates = (trend && trend.dates) || [];
+        var agg = trend && trend.aggregate ? trend.aggregate : {};
+        var aggSeries = isBoard ? (agg.main_net_inflow || []) : (agg.net_amount || []);
+        var series = [{
+            name: '合计净流入',
+            type: 'line',
+            showSymbol: false,
+            data: aggSeries.map(toYi),
+            lineStyle: { width: 2, color: '#e5b342' }
+        }];
+        ((trend && trend.top_entities) || []).slice(0, 3).forEach(function (ent, idx) {
+            var colors = ['#3b82f6', '#a855f7', '#22d3ee'];
+            var raw = isBoard ? (ent.main_net_inflow || []) : (ent.net_amount || []);
+            series.push({
+                name: ent.board_name || ent.name || ent.board_code || ent.code || ('Top' + (idx + 1)),
+                type: 'line',
+                showSymbol: false,
+                data: raw.map(toYi),
+                lineStyle: { width: 1.2, color: colors[idx] }
+            });
+        });
+        flowChartCtrl.setOption({
+            grid: { left: 42, right: 10, top: 28, bottom: 28 },
+            legend: { top: 0, textStyle: { color: '#9aa5b5', fontSize: 10 } },
+            tooltip: { trigger: 'axis', showContent: false },
+            xAxis: { type: 'category', data: dates, axisLabel: { color: '#637083', fontSize: 10 } },
+            yAxis: { scale: true, axisLabel: { color: '#9aa5b5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } } },
+            series: series
+        });
+        var last = aggSeries.length ? toYi(aggSeries[aggSeries.length - 1]) : null;
+        flowChartCtrl.setReadout((trend.start_date || '') + ' 至 ' + (trend.end_date || '') + ' · 最新合计 ' + (last != null ? last.toFixed(2) : '--') + ' 亿');
+    }
+
     // 3. 大盘与资金排行
     async function loadMarketAnalysis(box) {
+        var isBoard = subState.flowKind !== 'stock';
         var sub = renderSubBar(
-            '<button type="button" class="m-chip' + (subState.flowKind === 'board' ? ' active' : '') + '" data-fk="board">板块资金排行</button>' +
-            '<button type="button" class="m-chip' + (subState.flowKind === 'stock' ? ' active' : '') + '" data-fk="stock">个股资金排行</button>'
+            chip(isBoard, 'data-fk', 'board', '板块资金') +
+            chip(!isBoard, 'data-fk', 'stock', '个股资金') +
+            (isBoard ? chip(subState.flowBoardKind !== 'concept', 'data-fbk', 'industry', '行业') + chip(subState.flowBoardKind === 'concept', 'data-fbk', 'concept', '概念') : '') +
+            chip(subState.flowPeriod === 'day', 'data-fp', 'day', '日') +
+            chip(subState.flowPeriod === 'week', 'data-fp', 'week', '周') +
+            chip(subState.flowPeriod === 'month', 'data-fp', 'month', '月') +
+            chip(subState.flowView !== 'trend', 'data-fv', 'rank', '排行') +
+            chip(subState.flowView === 'trend', 'data-fv', 'trend', '趋势')
         );
-        sub.querySelectorAll('[data-fk]').forEach(function (b) {
+        sub.querySelectorAll('[data-fk],[data-fbk],[data-fp],[data-fv]').forEach(function (b) {
             b.addEventListener('click', function () {
-                subState.flowKind = b.dataset.fk;
+                if (b.dataset.fk) subState.flowKind = b.dataset.fk;
+                if (b.dataset.fbk) subState.flowBoardKind = b.dataset.fbk;
+                if (b.dataset.fp) subState.flowPeriod = b.dataset.fp;
+                if (b.dataset.fv) subState.flowView = b.dataset.fv;
                 loadModule('market-analysis');
             });
         });
 
         win.MUI.renderSkeleton(box, 5, 'cards');
         try {
-            var url = subState.flowKind === 'board'
-                ? '/api/board_fund_flow/rank?board_kind=industry&period=day'
-                : '/api/stock_fund_flow/rank?period=day&sides=50';
+            var period = subState.flowPeriod || 'day';
+            if (subState.flowView === 'trend') {
+                var trendUrl = isBoard
+                    ? '/api/board_fund_flow/trend_series?board_kind=' + encodeURIComponent(subState.flowBoardKind || 'industry') +
+                        '&period=' + encodeURIComponent(period) + '&board_code_source=tonghuashun&top_n=5'
+                    : '/api/stock_fund_flow/trend_series?period=' + encodeURIComponent(period) + '&top_n=5';
+                var trendRes = await win.MApi.get(trendUrl, { skipRedirect: true });
+                var trend = (trendRes && trendRes.data) ? trendRes.data : trendRes;
+                if (!trend || !Array.isArray(trend.dates) || !trend.dates.length) {
+                    win.MUI.renderEmpty(box, '暂无资金趋势数据');
+                    return;
+                }
+                box.innerHTML = '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">' +
+                    (isBoard ? '板块' : '个股') + '资金趋势</div><div id="mAnaFlowChart"></div></div>';
+                renderTrendChart(trend, isBoard);
+                return;
+            }
+
+            var url = isBoard
+                ? '/api/board_fund_flow/rank?board_kind=' + encodeURIComponent(subState.flowBoardKind || 'industry') +
+                    '&period=' + encodeURIComponent(period) + '&board_code_source=tonghuashun'
+                : '/api/stock_fund_flow/rank?period=' + encodeURIComponent(period) + '&sides=50';
             var res = await win.MApi.get(url, { skipRedirect: true });
             var list = win.MParse.pickList(res);
             if (!list.length) {
@@ -298,20 +411,24 @@
             list = list.slice().sort(function (a, b) {
                 return Number(win.MParse.netInflow(b) || 0) - Number(win.MParse.netInflow(a) || 0);
             });
-            box.innerHTML = '<div class="m-card" style="padding:0;overflow:hidden;">' + list.slice(0, 50).map(function (it) {
+            box.innerHTML = '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">净流入排行</div><div id="mAnaFlowChart"></div></div>' +
+                '<div class="m-card" style="padding:0;overflow:hidden;">' + list.slice(0, 50).map(function (it) {
                 var name = it.board_name || it.name || it.stock_name || '--';
                 var code = it.board_code || it.code || it.stock_code || '';
                 var net = win.MParse.netInflow(it);
                 var pct = it.change_percent != null ? it.change_percent : it.pct_chg;
-                var href = subState.flowKind === 'board'
-                    ? ('/m/board_detail.html?code=' + encodeURIComponent(code || name) + '&name=' + encodeURIComponent(name))
+                var href = isBoard
+                    ? ('/m/board_detail.html?code=' + encodeURIComponent(code || name) + '&name=' + encodeURIComponent(name) +
+                        '&kind=' + encodeURIComponent(subState.flowBoardKind || 'industry') + '&board_code_source=tonghuashun')
                     : ('/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name));
                 return '<a class="m-quote-row" href="' + href + '">' +
-                    '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code m-num">' + esc(code) + '</div></div>' +
+                    '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code m-num">' + esc(code) +
+                    (it.inflow_amount != null ? (' · 流入 ' + win.MFormat.amount(it.inflow_amount)) : '') + '</div></div>' +
                     '<div class="m-quote-mid"><div class="m-num ' + win.MFormat.trendClass(net) + '" style="font-size:13px;font-weight:700">' + win.MFormat.amount(net) + '</div><div class="m-quote-sub">主力净流入</div></div>' +
                     '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
                 '</a>';
             }).join('') + '</div>';
+            renderRankChart(list);
         } catch (err) {
             win.MUI.renderError(box, err.message, function () { loadModule('market-analysis'); });
         }
@@ -383,11 +500,161 @@
         return board || {};
     }
 
-    // 5. 每日复盘
+    function fmtNum(v, digits) {
+        if (v == null || v === '') return '';
+        if (typeof v === 'boolean') return v ? '是' : '否';
+        var n = Number(v);
+        if (!isFinite(n)) return String(v);
+        if (Number.isInteger(n) && digits == null) return String(n);
+        return n.toFixed(digits == null ? 2 : digits);
+    }
+
+    function kvRows(pairs) {
+        return '<div class="m-kv-list">' + pairs.filter(function (p) { return p[1] != null && p[1] !== ''; }).map(function (p) {
+            var val = p[1];
+            if (typeof val === 'number' || (typeof val === 'string' && val !== '' && isFinite(Number(val)) && String(val).indexOf('/') === -1)) {
+                val = fmtNum(val);
+            } else if (typeof val === 'boolean') {
+                val = val ? '是' : '否';
+            }
+            return '<div class="m-kv-item"><span class="m-kv-key">' + esc(p[0]) + '</span><span class="m-kv-val m-num">' + esc(val) + '</span></div>';
+        }).join('') + '</div>';
+    }
+
+    function textCard(title, text) {
+        if (!text) return '';
+        return '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">' + esc(title) + '</div><div style="font-size:13px;line-height:1.65;white-space:pre-wrap;">' + esc(text) + '</div></div>';
+    }
+
+    function renderDailyReview(d) {
+        var rules = d.rules_json || {};
+        var env = rules.market_env || {};
+        var breadth = env.breadth || {};
+        var tape = rules.tape || {};
+        var gates = d.hard_gates || {};
+        var mainline = d.mainline_json || {};
+        var html = '';
+        html += textCard('复盘核心结论', d.viewpoint_md || rules.summary || '');
+        html += textCard('操作建议', d.advice_md || '');
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">盘面与广度</div>' + kvRows([
+            ['交易日', d.trade_date],
+            ['季节', d.season],
+            ['盘面', tape.label],
+            ['成交额(万亿)', d.vol_trillion],
+            ['涨停 / 跌停', (d.limit_up_count != null ? d.limit_up_count : '--') + ' / ' + (breadth.limit_down_count != null ? breadth.limit_down_count : '--')],
+            ['上涨 / 下跌 / 平盘', (breadth.up_count != null ? breadth.up_count : '--') + ' / ' + (breadth.down_count != null ? breadth.down_count : '--') + ' / ' + (breadth.flat_count != null ? breadth.flat_count : '--')],
+            ['上涨占比', breadth.up_ratio != null ? (Number(breadth.up_ratio) * 100).toFixed(1) + '%' : ''],
+            ['阿姆士 TRIN', breadth.trin],
+            ['连板 / 高度', (d.cb_count != null ? d.cb_count : '--') + ' / ' + (d.height != null ? d.height : '--')],
+            ['昨连板收益%', d.prev_cb_return],
+            ['Lo / Hi / Sp', [d.lo_value, d.hi_value, d.sp_value].map(function (v) { return v != null ? fmtNum(v) : '--'; }).join(' / ')]
+        ]) + '</div>';
+        var gateItems = Array.isArray(gates.items) ? gates.items : [];
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">硬门槛 ' + esc(gates.rate || ((gates.passed != null && gates.total != null) ? (gates.passed + '/' + gates.total) : '')) + '</div>';
+        html += gateItems.length ? kvRows(gateItems.map(function (g) {
+            var gateVal = g.value;
+            if (typeof gateVal === 'boolean') gateVal = gateVal ? '是' : '否';
+            else if (gateVal != null && isFinite(Number(gateVal))) gateVal = fmtNum(gateVal);
+            return [(g.name || g.id || '门槛') + (g.standard ? (' · ' + g.standard) : ''), (g.passed ? '达标' : '未达标') + (gateVal != null && gateVal !== '' ? (' · ' + gateVal) : '')];
+        })) : '<div class="m-state-desc">暂无硬门槛明细</div>';
+        html += '</div>';
+        var rows = Array.isArray(mainline.rows) ? mainline.rows.slice(0, 8) : [];
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">主线</div>' +
+            (mainline.summary ? '<p class="m-pa-note">' + esc(mainline.summary) + '</p>' : '') +
+            (rows.length ? kvRows(rows.map(function (r) {
+                return [r.board_name || r.board_code || '主线', (r.tier_label || '') + (r.today_status ? (' · ' + r.today_status) : '') + (r.hits_10d != null ? (' · 近10日 ' + r.hits_10d) : '')];
+            })) : '<div class="m-state-desc">暂无主线明细</div>') + '</div>';
+        var startup = mainline.startup;
+        var stockStartup = mainline.stock_startup;
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">启动观察</div>';
+        if (!startup && !stockStartup) {
+            html += '<div class="m-state-desc">这份复盘还没有启动观察，重算当日复盘后显示。</div>';
+        } else {
+            if (startup && startup.summary) html += '<p class="m-pa-note">' + esc(startup.summary) + '</p>';
+            var srows = (startup && Array.isArray(startup.rows) ? startup.rows : []).slice(0, 8);
+            if (srows.length) html += kvRows(srows.map(function (r) {
+                return [r.board_name || r.board_code || '板块', (r.stance || '') + (r.signal_label ? (' · ' + r.signal_label) : '')];
+            }));
+            if (stockStartup && stockStartup.summary) html += '<p class="m-pa-note">' + esc(stockStartup.summary) + '</p>';
+            var strows = (stockStartup && Array.isArray(stockStartup.rows) ? stockStartup.rows : []).slice(0, 8);
+            if (strows.length) html += kvRows(strows.map(function (r) {
+                return [(r.name || r.stock_name || r.code || '个股'), (r.stance || '') + (r.signal_label ? (' · ' + r.signal_label) : '')];
+            }));
+        }
+        html += '</div>';
+        return html;
+    }
+
+    function renderPeriodReview(d) {
+        var html = '';
+        html += textCard('区间结论', d.viewpoint_md || d.note || '');
+        html += textCard('操作建议', d.advice_md || '');
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">区间指标</div>' + kvRows([
+            ['区间', d.period_key || ''],
+            ['日均成交(万亿)', d.vol_avg],
+            ['上期日均(万亿)', d.prev_vol_avg],
+            ['期末季节', d.end_season],
+            ['季节切换', d.season_switches],
+            ['季节路径', Array.isArray(d.seasons) ? d.seasons.join(' → ') : '']
+        ]) + '</div>';
+        var breadth = d.breadth || {};
+        var startB = breadth.start || {};
+        var endB = breadth.end || {};
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">区间广度</div>' + kvRows([
+            ['日均上涨占比', breadth.avg_up_ratio != null ? (Number(breadth.avg_up_ratio) * 100).toFixed(1) + '%' : ''],
+            ['普涨 / 分歧 / 普跌', (breadth.broad_up_days != null ? breadth.broad_up_days : '--') + ' / ' + (breadth.mixed_days != null ? breadth.mixed_days : '--') + ' / ' + (breadth.broad_down_days != null ? breadth.broad_down_days : '--')],
+            ['日均 TRIN', breadth.avg_trin],
+            ['区间合成 TRIN', breadth.period_trin],
+            ['期初上涨占比', startB.up_ratio != null ? (Number(startB.up_ratio) * 100).toFixed(1) + '%' : ''],
+            ['期末上涨占比', endB.up_ratio != null ? (Number(endB.up_ratio) * 100).toFixed(1) + '%' : ''],
+            ['说明', breadth.gap_note || d.note || '']
+        ]) + '</div>';
+        var gates = Array.isArray(d.gates) ? d.gates.slice(0, 8) : [];
+        if (gates.length) {
+            html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">硬门槛达标天数</div>' +
+                kvRows(gates.map(function (g) {
+                    return [g.name || g.id || '门槛', (g.passed_days != null ? g.passed_days : 0) + '/' + (g.total_days != null ? g.total_days : '--')];
+                })) + '</div>';
+        }
+        var lines = Array.isArray(d.mainlines) ? d.mainlines.slice(0, 8) : [];
+        html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">区间主线</div>' +
+            (lines.length ? kvRows(lines.map(function (r) {
+                var days = r.hit_days != null ? r.hit_days : r.days;
+                return [r.board_name || r.name || r.board_code || '主线', (days != null ? ('上榜 ' + days + ' 日') : '') + (r.tier_label || r.end_label ? (' · ' + (r.tier_label || r.end_label)) : '') + (r.persistent ? ' · 持续' : '')];
+            })) : '<div class="m-state-desc">暂无区间主线</div>') + '</div>';
+        var startup = d.startup;
+        var stockStartup = d.stock_startup;
+        if (startup || stockStartup) {
+            html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">启动观察</div>';
+            if (startup && startup.summary) html += '<p class="m-pa-note">' + esc(startup.summary) + '</p>';
+            var srows = (startup && Array.isArray(startup.rows) ? startup.rows : []).slice(0, 8);
+            if (srows.length) html += kvRows(srows.map(function (r) {
+                return [r.board_name || r.board_code || '板块', (r.startup_days != null ? ('启动 ' + r.startup_days + ' 日') : (r.stance || '')) + (r.signal_label ? (' · ' + r.signal_label) : '')];
+            }));
+            if (stockStartup && stockStartup.summary) html += '<p class="m-pa-note">' + esc(stockStartup.summary) + '</p>';
+            var strows = (stockStartup && Array.isArray(stockStartup.rows) ? stockStartup.rows : []).slice(0, 8);
+            if (strows.length) html += kvRows(strows.map(function (r) {
+                return [(r.name || r.stock_name || r.code || '个股'), (r.startup_days != null ? ('启动 ' + r.startup_days + ' 日') : (r.stance || ''))];
+            }));
+            html += '</div>';
+        }
+        return html;
+    }
+
+    // 5. 每日 / 周 / 月复盘
     async function loadDailyReview(box) {
         var sub = renderSubBar(
-            '<input type="date" id="mReviewDateInput" class="m-input" style="min-height:34px;padding:4px 10px;width:auto;" value="' + esc(subState.reviewDate) + '">'
+            chip(subState.reviewKind === 'day', 'data-rknd', 'day', '日复盘') +
+            chip(subState.reviewKind === 'week', 'data-rknd', 'week', '周复盘') +
+            chip(subState.reviewKind === 'month', 'data-rknd', 'month', '月复盘') +
+            '<input type="date" id="mReviewDateInput" class="m-date-input" value="' + esc(subState.reviewDate) + '">'
         );
+        sub.querySelectorAll('[data-rknd]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                subState.reviewKind = b.dataset.rknd;
+                loadModule('market-review');
+            });
+        });
         var inp = sub.querySelector('#mReviewDateInput');
         if (inp) {
             inp.addEventListener('change', function () {
@@ -398,47 +665,49 @@
 
         win.MUI.renderSkeleton(box, 4, 'cards');
         try {
+            if (!subState.reviewDateSynced) {
+                try {
+                    var latestRes = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
+                    var resolved = (latestRes && (latestRes.resolved_trade_date || (latestRes.data && latestRes.data.trade_date))) || '';
+                    if (resolved) subState.reviewDate = String(resolved).slice(0, 10);
+                    if (inp && subState.reviewDate) inp.value = subState.reviewDate;
+                } catch (_) {}
+                subState.reviewDateSynced = true;
+            }
+            if (subState.reviewKind === 'week' || subState.reviewKind === 'month') {
+                var pres = await win.MApi.get(
+                    '/api/market_review/period?type=' + encodeURIComponent(subState.reviewKind) +
+                    '&date=' + encodeURIComponent(subState.reviewDate),
+                    { skipRedirect: true }
+                );
+                var pd = (pres && pres.data) ? pres.data : pres;
+                if (!pd || typeof pd !== 'object') {
+                    win.MUI.renderEmpty(box, '该区间暂无复盘报告');
+                    return;
+                }
+                box.innerHTML = renderPeriodReview(pd);
+                return;
+            }
             var res = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
             var d = (res && res.data) ? res.data : res;
             if (!d || typeof d !== 'object') {
                 win.MUI.renderEmpty(box, '当日暂无复盘报告');
                 return;
             }
-            var summary = d.viewpoint_md || d.summary || d.conclusion || d.market_summary || '';
-            var skipKeys = {
-                summary: 1, conclusion: 1, market_summary: 1, viewpoint_md: 1, advice_md: 1,
-                markdown: 1, id: 1
-            };
-            var preferKeys = [
-                'trade_date', 'season', 'vol_trillion', 'vol_delta_yi', 'limit_up_count', 'cb_count',
-                'height', 'prev_cb_return', 'lo_value', 'hi_value', 'sp_value',
-                'lo_percentile', 'hi_percentile', 'sp_percentile', 'limit_source'
-            ];
-            var seen = {};
-            var entries = [];
-            preferKeys.forEach(function (k) {
-                if (d[k] != null && d[k] !== '' && typeof d[k] !== 'object') {
-                    entries.push([k, d[k]]);
-                    seen[k] = true;
-                }
-            });
-            Object.entries(d).forEach(function (kv) {
-                if (seen[kv[0]] || skipKeys[kv[0]]) return;
-                if (kv[1] == null || kv[1] === '' || typeof kv[1] === 'object') return;
-                entries.push(kv);
-            });
-            entries = entries.slice(0, 16);
-            box.innerHTML =
-                (summary ? '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">复盘核心结论</div><div style="font-size:13px;line-height:1.65;white-space:pre-wrap;">' + esc(summary) + '</div></div>' : '') +
-                '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">复盘关键指标</div><div class="m-kv-list">' +
-                entries.map(function (kv) {
-                    var shown = typeof kv[1] === 'boolean' ? (kv[1] ? '是' : '否') : kv[1];
-                    if (kv[0] === 'limit_source') {
-                        shown = shown === 'em_zt_pool' ? '东方财富涨停池' : (shown === 'hist_proxy' ? '日终涨幅代理' : shown);
-                    }
-                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(labelOf(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(shown) + '</span></div>';
-                }).join('') + '</div></div>';
+            var resolvedDay = (res && res.resolved_trade_date) || d.trade_date || subState.reviewDate;
+            if (resolvedDay) {
+                subState.reviewDate = String(resolvedDay).slice(0, 10);
+                if (inp) inp.value = subState.reviewDate;
+            }
+            var fallbackNote = (res && res.fallback_used)
+                ? '<div class="m-card"><div class="m-state-desc">所选日期暂无快照，已显示 ' + esc(subState.reviewDate) + ' 的复盘。</div></div>'
+                : '';
+            box.innerHTML = fallbackNote + renderDailyReview(d);
         } catch (err) {
+            if (err && err.status === 404) {
+                win.MUI.renderEmpty(box, subState.reviewKind === 'day' ? '当日暂无复盘报告' : '该区间暂无复盘快照', err.message || '');
+                return;
+            }
             win.MUI.renderError(box, err.message, function () { loadModule('market-review'); });
         }
     }
@@ -500,6 +769,7 @@
         });
         var box = doc.getElementById('mAnaContainer');
         if (!box) return;
+        if (tab !== 'market-analysis') disposeFlowChart();
         if (tab === 'board-analysis') return loadBoardAnalysis(box);
         if (tab === 'leader-mid') return loadLeaderMid(box);
         if (tab === 'market-analysis') return loadMarketAnalysis(box);

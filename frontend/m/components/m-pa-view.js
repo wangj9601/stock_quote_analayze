@@ -145,11 +145,35 @@
         }
         if (!bars.length && payload && Array.isArray(payload.zigzag)) bars = payload.zigzag;
         return bars.map(function (r) {
+            var close = r.close != null ? Number(r.close) : (r.price != null ? Number(r.price) : (r.last_close != null ? Number(r.last_close) : null));
             return {
                 date: r.date || r.trade_date || r.bar_date || '',
-                close: r.close != null ? Number(r.close) : (r.price != null ? Number(r.price) : (r.last_close != null ? Number(r.last_close) : null))
+                open: r.open != null ? Number(r.open) : close,
+                high: r.high != null ? Number(r.high) : close,
+                low: r.low != null ? Number(r.low) : close,
+                close: close
             };
         }).filter(function (r) { return r.close != null && isFinite(r.close); });
+    }
+
+    function eventMarks(smc, closes) {
+        var events = (smc && smc.events) || [];
+        var byDate = {};
+        (closes || []).forEach(function (r, idx) { if (r.date) byDate[String(r.date).slice(0, 10)] = idx; });
+        return events.map(function (ev) {
+            var date = String(ev.bar_date || ev.date || ev.trade_date || '').slice(0, 10);
+            var idx = byDate[date];
+            if (idx == null) return null;
+            var kind = String(ev.type || ev.event || ev.kind || '').toUpperCase();
+            var bull = String(ev.direction || ev.bias || '').toLowerCase().indexOf('bull') >= 0
+                || String(ev.direction || '').toLowerCase() === 'up';
+            return {
+                name: kind.indexOf('CHOCH') >= 0 ? 'CHOCH' : (kind.indexOf('BOS') >= 0 ? 'BOS' : (kind || '事件')),
+                coord: [closes[idx].date, closes[idx].close],
+                value: kind,
+                itemStyle: { color: bull ? '#f23645' : '#089981' }
+            };
+        }).filter(Boolean).slice(-12);
     }
 
     function markAreas(smc) {
@@ -354,10 +378,11 @@
             var resists = d.resistance_levels || [];
             var visS = foldItems(supports, !!expanded.supports, limit);
             var visR = foldItems(resists, !!expanded.resists, limit);
-            html += '<section class="m-card m-pa-card"><div class="m-card-title">关位定攻防</div>' +
-                '<div class="m-kv-list">' +
-                    '<div class="m-kv-item"><span class="m-kv-key">近端支撑</span><span class="m-kv-val m-num">' + F.price(d.nearest_support) + '</span></div>' +
-                    '<div class="m-kv-item"><span class="m-kv-key">近端阻力</span><span class="m-kv-val m-num">' + F.price(d.nearest_resistance) + '</span></div>' +
+            html += '<section class="m-card m-pa-card"><div class="m-card-title">阻力支撑位</div>' +
+                '<div class="m-levels-hero">' +
+                    '<div class="m-levels-card is-support"><span>近端支撑</span><strong class="m-num">' + F.price(d.nearest_support) + '</strong></div>' +
+                    '<div class="m-levels-card is-price"><span>现价</span><strong class="m-num">' + F.price(d.current_price) + '</strong></div>' +
+                    '<div class="m-levels-card is-resist"><span>近端阻力</span><strong class="m-num">' + F.price(d.nearest_resistance) + '</strong></div>' +
                 '</div>' +
                 '<div class="m-pa-sub"><div class="m-pa-sub-title">支撑</div>' +
                 listHtml(visS, function (x) {
@@ -417,23 +442,47 @@
             var smc = (ms && ms.smc) || {};
             var closes = closesFrom(payload, opt.fallbackCloses);
             if (!closes.length) return;
-            var ctrl = win.MChart.create(host, { height: 240, allowFullscreen: true });
+            var hasOhlc = closes.some(function (r) { return r.open != null && r.high != null && r.low != null && r.open !== r.close; });
+            var marks = eventMarks(smc, closes);
+            var ctrl = win.MChart.create(host, { height: 260, allowFullscreen: true });
+            var series = hasOhlc ? {
+                type: 'candlestick',
+                data: closes.map(function (r) { return [r.open, r.close, r.low, r.high]; }),
+                itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' },
+                markArea: {
+                    silent: true,
+                    itemStyle: { color: 'rgba(229, 179, 66, 0.12)' },
+                    data: markAreas(smc)
+                },
+                markPoint: {
+                    symbol: 'pin',
+                    symbolSize: 36,
+                    label: { fontSize: 9, color: '#fff' },
+                    data: marks
+                }
+            } : {
+                type: 'line',
+                data: closes.map(function (r) { return r.close; }),
+                showSymbol: false,
+                lineStyle: { color: '#3b82f6', width: 1.5 },
+                markArea: {
+                    silent: true,
+                    itemStyle: { color: 'rgba(229, 179, 66, 0.12)' },
+                    data: markAreas(smc)
+                },
+                markPoint: {
+                    symbol: 'pin',
+                    symbolSize: 36,
+                    label: { fontSize: 9, color: '#fff' },
+                    data: marks
+                }
+            };
             ctrl.setOption({
                 grid: { left: 48, right: 10, top: 16, bottom: 26 },
                 tooltip: { trigger: 'axis', showContent: false },
                 xAxis: { type: 'category', data: closes.map(function (r) { return r.date; }), axisLabel: { color: '#637083', fontSize: 10 } },
                 yAxis: { scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
-                series: [{
-                    type: 'line',
-                    data: closes.map(function (r) { return r.close; }),
-                    showSymbol: false,
-                    lineStyle: { color: '#3b82f6', width: 1.5 },
-                    markArea: {
-                        silent: true,
-                        itemStyle: { color: 'rgba(229, 179, 66, 0.12)' },
-                        data: markAreas(smc)
-                    }
-                }]
+                series: [series]
             });
         } catch (_) {}
     }

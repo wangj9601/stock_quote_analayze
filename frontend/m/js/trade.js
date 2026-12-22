@@ -6,6 +6,26 @@
 
     var esc = function (s) { return win.MFormat.escapeHtml(s); };
     var currentTab = 'position';
+    var observeSource = '';
+    var OBSERVE_SOURCES = [
+        ['', '全部来源'],
+        ['gms', 'GMS'],
+        ['urt', 'URT'],
+        ['sbbr', 'SBBR'],
+        ['rpe', 'RPE'],
+        ['csb', '通道突破'],
+        ['smc', '聪明钱结构'],
+        ['triple_volume', '3倍量'],
+        ['stock_analysis', '个股分析'],
+        ['gann_trend', '江恩趋势'],
+        ['recommend', '策略推荐'],
+        ['market_review', '复盘启动']
+    ];
+
+    function sourceLabel(src) {
+        var hit = OBSERVE_SOURCES.filter(function (x) { return x[0] === src; })[0];
+        return hit ? hit[1] : (src || '');
+    }
 
     function openPlanDrawer(presetCode, presetName) {
         if (!win.MApi.isLoggedIn()) {
@@ -99,7 +119,8 @@
                 var pct = it.pnl_percent != null ? it.pnl_percent
                     : (it.profit_pct != null ? it.profit_pct
                         : (it.change_percent != null ? it.change_percent : it.pct_chg));
-                var note = it.notes || it.note || extra.note || it.trade_hint || it.reason || it.strategy || it.source || '';
+                var srcLabel = sourceLabel(it.source);
+                var note = it.notes || it.note || extra.note || it.trade_hint || it.reason || it.strategy || '';
                 var card = doc.createElement('a');
                 card.className = 'm-card';
                 card.style.display = 'block';
@@ -107,6 +128,7 @@
                 card.innerHTML =
                     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
                         '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
+                        (srcLabel && currentTab === 'observe' ? '<span class="m-badge m-pill-blue" style="margin-top:4px;">' + esc(srcLabel) + '</span>' : '') +
                         (note ? '<div style="font-size:12px;color:var(--m-text-secondary);margin-top:4px;" class="m-ellipsis">' + esc(note) + '</div>' : '') + '</div>' +
                         '<div style="text-align:right;flex-shrink:0">' +
                             '<div class="m-num" style="font-weight:700">' + win.MFormat.price(price) + '</div>' +
@@ -140,9 +162,27 @@
                 return;
             }
             if (tab === 'observe') {
-                var oRes = await win.MApi.get('/api/stock/trade-observe/list?page=1&page_size=200', { skipRedirect: true });
+                box.innerHTML = '<div class="m-hscroll" id="mObserveSourceBar" style="margin-bottom:10px;">' +
+                    OBSERVE_SOURCES.map(function (s) {
+                        return '<button type="button" class="m-chip' + (observeSource === s[0] ? ' active' : '') + '" data-src="' + esc(s[0]) + '">' + esc(s[1]) + '</button>';
+                    }).join('') + '</div><div id="mObserveList"></div>';
+                box.querySelectorAll('[data-src]').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        observeSource = btn.getAttribute('data-src') || '';
+                        loadTab('observe');
+                    });
+                });
+                var listBox = box.querySelector('#mObserveList');
+                if (!win.MApi.isLoggedIn()) {
+                    win.MUI.renderEmpty(listBox, '请先登录后查看交易观察', '登录后可按来源筛选观察池');
+                    return;
+                }
+                win.MUI.renderSkeleton(listBox, 3, 'cards');
+                var oUrl = '/api/stock/trade-observe/list?page=1&page_size=200';
+                if (observeSource) oUrl += '&source=' + encodeURIComponent(observeSource);
+                var oRes = await win.MApi.get(oUrl, { skipRedirect: true });
                 var oList = win.MParse.pickList(oRes);
-                renderStockCards(box, oList, '暂无交易观察标的');
+                renderStockCards(listBox, oList, observeSource ? '该来源暂无交易观察标的' : '暂无交易观察标的');
                 return;
             }
             if (tab === 'records') {

@@ -51,11 +51,83 @@
     var MORE_ITEMS = [
         { label: '分析', href: '/m/analysis.html', icon: '研', perm: 'channel.analyze' },
         { label: '交易', href: '/m/trade.html', icon: '交', perm: 'channel.trade' },
+        { label: 'AI助手', href: '#agent', icon: '助', perm: '', action: 'agent' },
         { label: '我的', href: '/m/profile.html', icon: '我', perm: '' },
         { label: '五日涨跌', href: '/m/five_day_change_calculator.html', icon: '算', perm: '' },
         { label: '三倍量观察', href: '/m/triple_volume_observe.html', icon: '量', perm: 'channel.screening' },
         { label: '资讯', href: '/m/news.html', icon: '讯', perm: 'channel.news' }
     ];
+
+    var agentLoading = null;
+
+    function assetPrefix() {
+        return (win.location.pathname || '').indexOf('/m/') === 0 ? '../' : '';
+    }
+
+    function loadCssOnce(href) {
+        if (doc.querySelector('link[href="' + href + '"]')) return;
+        var link = doc.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        doc.head.appendChild(link);
+    }
+
+    function loadScriptOnce(src) {
+        return new Promise(function (resolve, reject) {
+            if (doc.querySelector('script[src="' + src + '"]')) {
+                resolve();
+                return;
+            }
+            var el = doc.createElement('script');
+            el.src = src;
+            el.onload = function () { resolve(); };
+            el.onerror = function () { reject(new Error('脚本加载失败: ' + src)); };
+            doc.body.appendChild(el);
+        });
+    }
+
+    function ensureAgent() {
+        if (win.BuiltinAgent) return Promise.resolve(win.BuiltinAgent);
+        if (agentLoading) return agentLoading;
+        var prefix = assetPrefix();
+        loadCssOnce(prefix + 'css/agent_drawer.css?v=20261222a');
+        loadCssOnce('css/m-agent.css?v=20261222a');
+        agentLoading = loadScriptOnce(prefix + 'js/agent_drawer.js?v=20261222a').then(function () {
+            if (win.BuiltinAgent && typeof win.BuiltinAgent.init === 'function') {
+                win.BuiltinAgent.init();
+            }
+            return win.BuiltinAgent;
+        }).catch(function (err) {
+            agentLoading = null;
+            throw err;
+        });
+        return agentLoading;
+    }
+
+    function openAgent() {
+        ensureAgent().then(function (agent) {
+            if (agent && typeof agent.open === 'function') agent.open();
+            else if (win.MUI) win.MUI.toast('AI 助手加载失败', 'error');
+        }).catch(function (err) {
+            if (win.MUI) win.MUI.toast((err && err.message) || 'AI 助手加载失败', 'error');
+        });
+    }
+
+    function agentBtnHtml() {
+        return '<button type="button" class="m-topbar-icon-btn m-agent-trigger" aria-label="打开 AI 投研助手" title="AI助手">助</button>';
+    }
+
+    function bindAgentButtons(root) {
+        var scope = root || doc;
+        scope.querySelectorAll('.m-agent-trigger').forEach(function (btn) {
+            if (btn.dataset.agentBound === '1') return;
+            btn.dataset.agentBound = '1';
+            btn.addEventListener('click', function (e) {
+                e.preventDefault();
+                openAgent();
+            });
+        });
+    }
 
     function esc(s) {
         return win.MFormat ? win.MFormat.escapeHtml(s) : String(s || '');
@@ -263,6 +335,12 @@
         var itemsHtml = MORE_ITEMS.map(function (item) {
             var hidden = !hasPerm(item.perm) ? ' style="display:none"' : '';
             var permAttr = item.perm ? ' data-perm="' + esc(item.perm) + '"' : '';
+            if (item.action === 'agent') {
+                return '<button type="button" class="m-more-item m-agent-trigger"' + permAttr + hidden + '>' +
+                    '<span class="m-more-icon">' + esc(item.icon) + '</span>' +
+                    '<span>' + esc(item.label) + '</span>' +
+                '</button>';
+            }
             return '<a class="m-more-item" href="' + esc(item.href) + '"' + permAttr + hidden + '>' +
                 '<span class="m-more-icon">' + esc(item.icon) + '</span>' +
                 '<span>' + esc(item.label) + '</span>' +
@@ -290,6 +368,12 @@
                 }
             });
         }
+        drawer.bodyEl.querySelectorAll('.m-agent-trigger').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                drawer.close();
+                openAgent();
+            });
+        });
     }
 
     /**
@@ -313,10 +397,12 @@
             (opts.showSearch
                 ? '<button type="button" class="m-topbar-search-pill" aria-label="搜索股票"><span>⌕</span><span>搜代码 / 名称</span></button>'
                 : '<div style="flex:1"></div>') +
+            agentBtnHtml() +
             '<a class="m-topbar-icon-btn" href="' + userHref + '" aria-label="个人中心"><span class="m-topbar-avatar">' + esc(getUserInitial()) + '</span></a>';
 
         var searchBtn = topbar.querySelector('.m-topbar-search-pill');
         if (searchBtn) searchBtn.addEventListener('click', openSearch);
+        bindAgentButtons(topbar);
         doc.body.insertBefore(topbar, doc.body.firstChild);
 
         var tabbar = doc.createElement('nav');
@@ -367,6 +453,7 @@
             '</div>' +
             '<div class="m-topbar-actions">' +
                 (opts.actionsHtml || '') +
+                agentBtnHtml() +
                 (opts.showSearch ? '<button type="button" class="m-topbar-icon-btn m-sec-search-btn" aria-label="搜股">⌕</button>' : '') +
             '</div>';
 
@@ -381,6 +468,7 @@
 
         var secSearch = topbar.querySelector('.m-sec-search-btn');
         if (secSearch) secSearch.addEventListener('click', openSearch);
+        bindAgentButtons(topbar);
 
         doc.body.insertBefore(topbar, doc.body.firstChild);
         initPermissions();
@@ -437,6 +525,7 @@
         mountSecondary: mountSecondary,
         mountNoticeBar: mountNoticeBar,
         openSearch: openSearch,
-        openMore: openMoreDrawer
+        openMore: openMoreDrawer,
+        openAgent: openAgent
     };
 })(window, document);

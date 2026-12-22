@@ -130,15 +130,44 @@
         var slopeCtrl = null;
         var flowCtrl = null;
 
+        function fmtBoardAmount(v) {
+            if (v == null || v === '') return '--';
+            var n = Number(v);
+            if (!isFinite(n)) return '--';
+            if (Math.abs(n) >= 1e6) return win.MFormat.amount(n);
+            return n.toFixed(2) + '亿';
+        }
+
+        function fmtBoardVolume(v) {
+            if (v == null || v === '') return '--';
+            var n = Number(v);
+            if (!isFinite(n)) return '--';
+            if (Math.abs(n) >= 1e6) return win.MFormat.volume(n);
+            return n.toFixed(2);
+        }
+
         function renderQuote(detail, meta, list) {
-            var pct = (detail && detail.change_percent != null) ? detail.change_percent : (meta && meta.board_change_percent_est);
-            var pctLabel = (detail && detail.change_percent != null) ? '涨跌幅' : '估算涨跌幅';
+            var src = detail || {};
+            var pct = (src.change_percent != null) ? src.change_percent : (meta && meta.board_change_percent_est);
+            var pctLabel = (src.change_percent != null) ? '涨跌幅' : '估算涨跌幅';
             var pctCls = win.MFormat.trendClass(pct);
+            var members = src.member_count != null ? src.member_count : (src.stock_count != null ? src.stock_count : (meta && meta.total != null ? meta.total : (list ? list.length : '--')));
+            var up = src.up_count;
+            var down = src.down_count;
+            var flat = src.flat_count;
             quoteBox.innerHTML =
                 '<div class="m-kv-list">' +
+                    '<div class="m-kv-item"><span class="m-kv-key">指数点位</span><span class="m-kv-val m-num">' + win.MFormat.price(src.latest_price) + '</span></div>' +
                     '<div class="m-kv-item"><span class="m-kv-key">' + pctLabel + '</span><span class="m-kv-val m-num ' + pctCls + '">' + win.MFormat.pct(pct) + '</span></div>' +
-                    '<div class="m-kv-item"><span class="m-kv-key">成分股数</span><span class="m-kv-val m-num">' + (meta.total != null ? meta.total : (list ? list.length : '--')) + '</span></div>' +
-                    '<div class="m-kv-item"><span class="m-kv-key">数据源</span><span class="m-kv-val">' + esc(meta.data_source || meta.board_code_source_label || source) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">涨跌额</span><span class="m-kv-val m-num ' + win.MFormat.trendClass(src.change_amount) + '">' + (src.change_amount != null ? win.MFormat.signed(src.change_amount) : '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">成交额</span><span class="m-kv-val m-num">' + fmtBoardAmount(src.amount) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">成交量</span><span class="m-kv-val m-num">' + fmtBoardVolume(src.volume) + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">换手率</span><span class="m-kv-val m-num">' + (src.turnover_rate != null ? win.MFormat.price(src.turnover_rate) + '%' : '--') + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">涨跌家数</span><span class="m-kv-val m-num">' +
+                        (up != null || down != null ? ('<span class="m-up">' + (up != null ? up : '--') + '</span> / <span class="m-down">' + (down != null ? down : '--') + '</span>' + (flat != null ? (' / ' + flat) : '')) : '--') +
+                    '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">成分股数</span><span class="m-kv-val m-num">' + members + '</span></div>' +
+                    '<div class="m-kv-item"><span class="m-kv-key">数据源</span><span class="m-kv-val">' + esc((meta && (meta.data_source || meta.board_code_source_label)) || src.board_code_source_label || source) + '</span></div>' +
                 '</div>';
         }
 

@@ -285,9 +285,11 @@
 
         backdrop.addEventListener('click', closeDrawer);
         state.els.fullscreenBtn.addEventListener('click', () => {
+            const onMobile = (window.location.pathname || '').indexOf('/m/') === 0;
+            const base = onMobile ? '/agent.html' : 'agent.html';
             const url = state.conversationId
-                ? `agent.html?conversation_id=${encodeURIComponent(state.conversationId)}`
-                : 'agent.html';
+                ? `${base}?conversation_id=${encodeURIComponent(state.conversationId)}${onMobile ? '&view=desktop' : ''}`
+                : `${base}${onMobile ? '?view=desktop' : ''}`;
             window.open(url, '_blank', 'noopener');
         });
         state.els.closeBtn.addEventListener('click', closeDrawer);

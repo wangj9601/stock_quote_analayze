@@ -523,3 +523,89 @@
     gap: 8px;
     margin-bottom: 10px;
 }
+
+.m-levels-hero {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 8px 0 10px;
+}
+
+.m-levels-card {
+    border-radius: var(--m-radius-md);
+    padding: 10px 8px;
+    background: var(--m-surface-elevated);
+    border: 1px solid var(--m-border);
+    text-align: center;
+}
+
+.m-levels-card span {
+    display: block;
+    font-size: 11px;
+    color: var(--m-text-muted);
+    margin-bottom: 4px;
+}
+
+.m-levels-card strong {
+    font-size: 16px;
+}
+
+.m-levels-card.is-support { border-color: rgba(8, 153, 129, 0.45); }
+.m-levels-card.is-resist { border-color: rgba(242, 54, 69, 0.45); }
+.m-levels-card.is-price { border-color: rgba(229, 179, 66, 0.45); }
+
+.m-stock-boards {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--m-border);
+}
+
+.m-stock-board-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.m-stock-board-label {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--m-text-muted);
+    line-height: 28px;
+}
+
+.m-stock-board-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.m-stock-board-tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: var(--m-radius-pill);
+    border: 1px solid var(--m-border);
+    background: var(--m-surface-elevated);
+    color: var(--m-text);
+    font-size: 12px;
+}
+
+.m-date-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.m-date-input {
+    height: 32px;
+    padding: 0 8px;
+    border-radius: var(--m-radius-md);
+    border: 1px solid var(--m-border);
+    background: var(--m-surface-elevated);
+    color: var(--m-text);
+    font-size: 12px;
+}

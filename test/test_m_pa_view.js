@@ -123,6 +123,7 @@ assert(html.includes('行业0') && html.includes('行业4'), '默认应展示前
 assert(!html.includes('行业5'), '默认不应露出第 6 条行业贡献');
 assert(!html.includes('OB5'), '默认 OB 列表不应露出第 6 条');
 assert(html.includes('形态识别失败'), '形态失败应只替换该子块');
+assert(html.includes('阻力支撑位'), '关位区块标题应为阻力支撑位');
 assert(html.includes('近端支撑') || html.includes('10.2'), '形态失败后关位仍应展示');
 assert(html.includes('9.8'), '支撑列表应能渲染数值型 support_levels');
 assert(html.includes('13.1'), '阻力列表应能渲染数值型 resistance_levels');
@@ -131,6 +132,10 @@ assert(!html.includes('>uptrend<') && !/>\s*uptrend\s*</.test(html), '趋势主�
 assert(html.includes('2026-12-17') && html.includes('BOS'), 'SMC 事件应展示 bar_date');
 assert(html.includes('1x1 几何参考') || html.includes('1x1'), '江恩区应给出关键角度或 scale 说明');
 assert(sandbox.window.__chartOptions.length > 0, '无 bars 时应能用 zigzag 或回退收盘序列画波段图');
+const swingOpt = sandbox.window.__chartOptions[0] || {};
+const swingSeries = (swingOpt.series && swingOpt.series[0]) || {};
+assert(swingSeries.markPoint && Array.isArray(swingSeries.markPoint.data) && swingSeries.markPoint.data.length > 0, 'SMC 图应标注 BOS/CHOCH 事件');
+assert(String((swingSeries.markPoint.data[0] && swingSeries.markPoint.data[0].name) || '').indexOf('BOS') >= 0, '事件标记应显示 BOS');
 
 host.clickToggle('sector_contrib');
 assert(host.innerHTML.includes('行业5') && host.innerHTML.includes('行业6'), '展开行业贡献后应显示全部');
@@ -165,5 +170,20 @@ MPaView.render(patternHost, {
 assert(patternHost.innerHTML.includes('双底'), '形态列表应把 pattern_type 译成中文名');
 assert(patternHost.innerHTML.includes('12.3'), '形态列表应展示关键价位');
 assert(patternHost.innerHTML.includes('双底确认后短线偏多'), '形态结论应读取 tactical.rationale');
+
+sandbox.window.__chartOptions = [];
+const ohlcHost = makeHost();
+MPaView.render(ohlcHost, bundle, {
+  assetType: 'stock',
+  showSectorContrib: false,
+  foldLimit: 5,
+  fallbackCloses: [
+    { date: '2026-12-16', open: 10.0, high: 10.3, low: 9.9, close: 10.1 },
+    { date: '2026-12-17', open: 10.1, high: 10.5, low: 10.0, close: 10.4 }
+  ]
+});
+const ohlcSeries = ((sandbox.window.__chartOptions[0] || {}).series || [])[0] || {};
+assert(ohlcSeries.type === 'candlestick', '有 OHLC 回退序列时应绘制 K 线');
+assert(ohlcSeries.markPoint && ohlcSeries.markPoint.data && ohlcSeries.markPoint.data.length > 0, 'K 线应叠加 SMC 事件标记');
 
 console.log('test_m_pa_view: ok');

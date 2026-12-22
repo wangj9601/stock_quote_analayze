@@ -12,6 +12,32 @@
 
     var esc = function (s) { return win.MFormat.escapeHtml(s); };
 
+    var SCORE_KEYS = [
+        'score_total', 'total_score', 'score', 'sbbr_score', 'composite_score',
+        'rs_rating', 'final_score', 'grade_score'
+    ];
+    var CLOSE_KEYS = [
+        'close', 'price', 'last_close', 'close_price', 'breakout_close', 'boom_close', 'current_price'
+    ];
+    var DATE_KEYS = ['trade_date', 'date', 'signal_date', 'asof_date', 'search_date'];
+    var SKIP_KEYS = {
+        success: 1, configs: 1, message: 1, warning: 1, source: 1, source_label: 1,
+        cached_days: 1, computed_days: 1, recomputed_days: 1, trade_days: 1,
+        total_trading_days: 1, gms_config_meta: 1, config_warning: 1,
+        _from_cache: 1, phase_state_json: 1, signal_reminders_json: 1, boards_json: 1,
+        detail: 1, items: 1, data: 1, rows: 1, history: 1, records: 1, signals: 1
+    };
+    var SIGNAL_TEXT = {
+        catch_up: '补涨',
+        lead: '领涨',
+        confirmed: '已确认',
+        forming: '形成中',
+        watching: '观察中',
+        SMC_SETUP: '结构观察',
+        buy: '买点',
+        sell: '卖出'
+    };
+
     function extractRows(res) {
         if (!res) return [];
         if (Array.isArray(res)) return res;
@@ -28,18 +54,116 @@
         return [];
     }
 
+    function toNumber(v) {
+        if (v == null || v === '') return null;
+        var n = Number(v);
+        return isFinite(n) ? n : null;
+    }
+
     function pickScore(obj) {
         if (!obj || typeof obj !== 'object') return null;
-        var keys = ['total_score', 'score', 'composite_score', 'rs_rating', 'final_score', 'grade_score'];
-        for (var i = 0; i < keys.length; i++) {
-            if (obj[keys[i]] != null && isFinite(Number(obj[keys[i]]))) return Number(obj[keys[i]]);
+        for (var i = 0; i < SCORE_KEYS.length; i++) {
+            var n = toNumber(obj[SCORE_KEYS[i]]);
+            if (n != null) return n;
         }
         return null;
     }
 
+    function pickClose(obj) {
+        if (!obj || typeof obj !== 'object') return null;
+        for (var i = 0; i < CLOSE_KEYS.length; i++) {
+            var n = toNumber(obj[CLOSE_KEYS[i]]);
+            if (n != null) return n;
+        }
+        return null;
+    }
+
+    function pickDate(obj) {
+        if (!obj || typeof obj !== 'object') return '';
+        for (var i = 0; i < DATE_KEYS.length; i++) {
+            var v = obj[DATE_KEYS[i]];
+            if (v) return String(v).slice(0, 10);
+        }
+        return '';
+    }
+
+    function textOf(v) {
+        if (v == null || v === false || v === true) return '';
+        var s = String(v).trim();
+        if (!s || s === '--' || s === '无' || s === 'null' || s === 'undefined') return '';
+        return s;
+    }
+
+    function mapSignalText(s) {
+        if (!s) return '';
+        return SIGNAL_TEXT[s] || s;
+    }
+
+    function clipSignal(s) {
+        s = String(s || '').trim();
+        if (s.length <= 18) return s;
+        var cut = s.split(/[：:—]/)[0].trim();
+        if (cut && cut.length <= 18) return cut;
+        return s.slice(0, 16);
+    }
+
     function pickSignal(obj) {
         if (!obj || typeof obj !== 'object') return '';
-        return obj.signal || obj.signal_label || obj.grade || obj.action || obj.event_type || obj.stage || obj.status || '';
+        var labeled = textOf(obj.signal_label) || textOf(obj.signal_type_label) || textOf(obj.signal);
+        if (labeled) return clipSignal(mapSignalText(labeled));
+        var buyType = textOf(obj.buy_type);
+        if (buyType) return clipSignal(buyType);
+        if (obj.left_buy_signal) return '左侧买点';
+        if (obj.right_buy_signal) return '右侧买点';
+        if (obj.sell_signal) return '卖出';
+        var strength = textOf(obj.signal_strength_level) || textOf(obj.strength_label);
+        var buyText = textOf(obj.buy_signal);
+        if (strength && buyText) return clipSignal(strength + ' · 买点');
+        if (strength) return clipSignal(strength);
+        if (obj.entry_signal === true) return '入场';
+        if (obj.buy_signal === true) return '买点';
+        if (buyText) return clipSignal(buyText.indexOf('买点') >= 0 ? '买点' : buyText);
+        var typed = textOf(obj.signal_type);
+        if (typed) return clipSignal(mapSignalText(typed));
+        if (obj.bottom_matched === true) return textOf(obj.bottom_mode) || '筑底';
+        var grade = textOf(obj.grade);
+        var status = textOf(obj.status);
+        if (status) return clipSignal(mapSignalText(status) + (grade ? ' · ' + grade : ''));
+        if (grade) return clipSignal(grade);
+        return clipSignal(textOf(obj.action) || textOf(obj.event_type) || textOf(obj.retest_pattern_label) || textOf(obj.stage) || '');
+    }
+
+    function isDetailPayload(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+        if (Array.isArray(obj.data) || Array.isArray(obj.items) || Array.isArray(obj.history) || Array.isArray(obj.rows)) return false;
+        if (obj.data && typeof obj.data === 'object' && (Array.isArray(obj.data.items) || Array.isArray(obj.data.history))) return false;
+        return obj.score != null || obj.score_total != null || obj.score_detail != null || obj.fields != null || obj.buy_logic != null;
+    }
+
+    function sortRowsByDate(rows, desc) {
+        return (rows || []).slice().sort(function (a, b) {
+            var da = pickDate(a);
+            var db = pickDate(b);
+            if (da === db) return 0;
+            if (!da) return 1;
+            if (!db) return -1;
+            return desc ? (da < db ? 1 : -1) : (da < db ? -1 : 1);
+        });
+    }
+
+    function filterRowsByRange(rows, range) {
+        if (!range || !range.start || !range.end) return rows || [];
+        return (rows || []).filter(function (r) {
+            var d = pickDate(r);
+            if (!d) return true;
+            return d >= range.start && d <= range.end;
+        });
+    }
+
+    function rowDateSpan(rows, fallback) {
+        var dates = (rows || []).map(pickDate).filter(Boolean).sort();
+        if (!dates.length) return fallback || { start: '', end: '' };
+        return { start: dates[0], end: dates[dates.length - 1] };
     }
 
     var FIELD_LABELS = {
@@ -58,23 +182,34 @@
         close: '收盘价',
         price: '现价',
         current_price: '现价',
+        last_close: '收盘价',
+        close_price: '收盘价',
+        breakout_close: '突破收盘价',
+        boom_close: '放量日收盘价',
         change: '涨跌额',
         change_percent: '涨跌幅(%)',
         pct_chg: '涨跌幅(%)',
+        current_change_percent: '涨跌幅(%)',
         volume: '成交量',
         amount: '成交额',
         turnover: '成交额',
         turnover_rate: '换手率(%)',
         volume_ratio: '量比',
         total_score: '综合评分',
+        score_total: '综合评分',
         score: '评分',
+        sbbr_score: 'SBBR评分',
         composite_score: '综合分',
         final_score: '最终评分',
         grade_score: '评级分',
         rs_rating: 'RS 强度评级',
         signal: '信号',
         signal_type: '信号类型',
+        signal_type_label: '信号类型',
         signal_label: '信号标签',
+        signal_strength: '信号强度',
+        signal_strength_level: '信号强度',
+        strength_label: '强弱标签',
         grade: '评级',
         stage: '阶段',
         status: '状态',
@@ -82,6 +217,9 @@
         entry_signal: '入场信号',
         buy_signal: '买点信号',
         buy_type: '买点类型',
+        left_buy_signal: '左侧买点',
+        right_buy_signal: '右侧买点',
+        sell_signal: '卖出信号',
         z_score: 'Z-Score 偏离度',
         nearest_support: '最近支撑位',
         nearest_resistance: '最近阻力位',
@@ -146,7 +284,10 @@
         volume_shrink_ratio: '缩量比',
         breakout_pct: '突破幅度(%)',
         cup_depth: '杯深(%)',
+        cup_depth_pct: '杯深(%)',
         handle_depth: '柄深(%)',
+        handle_retrace_pct: '柄回撤(%)',
+        volume_score: '量能评分',
         channel_upper: '通道上轨',
         channel_lower: '通道下轨',
         channel_mid: '通道中轨',
@@ -155,13 +296,27 @@
         factor: '因子名',
         factor_value: '因子值',
         weight: '权重',
-        contribution: '贡献分'
+        contribution: '贡献分',
+        score_accumulation: '吸筹评分',
+        score_momentum: '动量评分',
+        accumulation_grade: '吸筹评级',
+        momentum_grade: '动量评级',
+        score_detail: '得分明细',
+        buy_logic: '买点逻辑',
+        filter_ok: '过滤通过',
+        score_ok: '评分达标',
+        filter_reason: '过滤原因',
+        support_levels: '支撑位列表',
+        resistance_levels: '阻力位列表',
+        bottom_matched: '筑底匹配',
+        bottom_mode: '筑底模式',
+        size_ok: '市值达标',
+        fields: '评分字段'
     };
 
-    function formatKey(k) {
+    function humanizeKey(k) {
         if (!k) return '';
         if (FIELD_LABELS[k]) return FIELD_LABELS[k];
-        // 常见 snake_case 兜底：去掉无意义前后缀，保留可读性
         return String(k)
             .replace(/_/g, ' ')
             .replace(/\bma(\d+)\b/gi, 'MA$1')
@@ -169,44 +324,162 @@
             .replace(/\bmavol(\d+)\b/gi, '成交量MA$1');
     }
 
+    function formatKey(k) {
+        if (!k) return '';
+        if (FIELD_LABELS[k]) return FIELD_LABELS[k];
+        var raw = String(k);
+        var parts = raw.split('.');
+        var leaf = parts[parts.length - 1];
+        var leafBare = leaf.replace(/\[\d+\]/g, '');
+        var leafLabel = (leafBare === 'name' && parts.length > 1)
+            ? '名称'
+            : (FIELD_LABELS[leafBare] || humanizeKey(leafBare));
+        if (parts.length === 1) return leafLabel;
+        var parent = parts[parts.length - 2];
+        var parentBare = parent.replace(/\[\d+\]/g, '');
+        var idx = (parent.match(/\[(\d+)\]/) || [])[1];
+        var parentLabel = FIELD_LABELS[parentBare] || humanizeKey(parentBare);
+        if (idx != null) parentLabel += '[' + idx + ']';
+        return parentLabel + ' · ' + leafLabel;
+    }
+
     function formatVal(v) {
         if (typeof v === 'boolean') return v ? '是' : '否';
         if (typeof v === 'number' && isFinite(v)) {
             return Number.isInteger(v) ? String(v) : v.toFixed(2);
         }
+        if (Array.isArray(v)) {
+            if (!v.length) return '--';
+            if (v.every(function (x) { return x == null || typeof x !== 'object'; })) {
+                return v.map(function (x) { return formatVal(x); }).join('、');
+            }
+            return v.length + ' 项';
+        }
+        if (v && typeof v === 'object') return '明细';
         return String(v);
+    }
+
+    function flattenFactorEntries(raw, prefix, depth, out) {
+        out = out || [];
+        depth = depth || 0;
+        if (raw == null || depth > 3) return out;
+        if (Array.isArray(raw)) {
+            if (!raw.length) return out;
+            if (raw.every(function (x) { return x == null || typeof x !== 'object'; })) {
+                out.push([prefix || 'list', raw]);
+            } else {
+                raw.slice(0, 12).forEach(function (item, idx) {
+                    flattenFactorEntries(item, (prefix || 'item') + '[' + idx + ']', depth + 1, out);
+                });
+            }
+            return out;
+        }
+        if (typeof raw !== 'object') {
+            if (prefix) out.push([prefix, raw]);
+            return out;
+        }
+        Object.keys(raw).forEach(function (k) {
+            if (SKIP_KEYS[k] || String(k).charAt(0) === '_') return;
+            var v = raw[k];
+            if (v == null || v === '') return;
+            var key = prefix ? (prefix + '.' + k) : k;
+            if (typeof v !== 'object') {
+                out.push([key, v]);
+            } else {
+                flattenFactorEntries(v, key, depth + 1, out);
+            }
+        });
+        return out;
+    }
+
+    function localYmd(d) {
+        var x = d instanceof Date ? d : new Date();
+        var m = x.getMonth() + 1;
+        var day = x.getDate();
+        return x.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
     }
 
     function calcDateRange(days) {
         var end = new Date();
-        var start = new Date(end.getTime() - (Number(days) || 90) * 86400000);
+        var start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (Number(days) || 90));
         return {
-            start: start.toISOString().split('T')[0],
-            end: end.toISOString().split('T')[0]
+            start: localYmd(start),
+            end: localYmd(end)
         };
     }
 
+    function kvHtml(entries) {
+        return '<div class="m-kv-list">' + entries.map(function (kv) {
+            return '<div class="m-kv-item"><span class="m-kv-key">' + esc(formatKey(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(formatVal(kv[1])) + '</span></div>';
+        }).join('') + '</div>';
+    }
+
     function openFactorDrawer(title, raw) {
-        var entries = Object.entries(raw || {}).filter(function (kv) {
-            return kv[1] != null && typeof kv[1] !== 'object';
-        });
+        var entries = flattenFactorEntries(raw);
         win.MDrawer.open({
             title: title || '原始因子明细',
             content: entries.length
-                ? '<div class="m-kv-list">' + entries.map(function (kv) {
-                    return '<div class="m-kv-item"><span class="m-kv-key">' + esc(formatKey(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(formatVal(kv[1])) + '</span></div>';
-                }).join('') + '</div>'
+                ? kvHtml(entries)
                 : '<div class="m-state-desc">无更多原始字段</div>'
         });
+    }
+
+    function isHkCode(code, market) {
+        return String(market || '').toLowerCase() === 'hk' || /^\d{5}$/.test(String(code || ''));
+    }
+
+    async function fillMissingCloses(rows, code, market, range) {
+        var need = (rows || []).some(function (r) { return pickClose(r) == null && pickDate(r); });
+        if (!need || !rows.length) return rows;
+        var span = rowDateSpan(rows, range);
+        if (!span.start || !span.end) return rows;
+        try {
+            var hk = isHkCode(code, market);
+            var url = (hk ? '/api/stock/hk/kline_hist' : '/api/stock/kline_hist') +
+                '?code=' + encodeURIComponent(code) +
+                '&period=daily&start_date=' + encodeURIComponent(span.start) +
+                '&end_date=' + encodeURIComponent(span.end) +
+                '&adjust=' + (hk ? '' : 'qfq');
+            var kRes = await win.MApi.get(url, { skipRedirect: true, timeoutMs: 40000 });
+            var krows = (kRes && Array.isArray(kRes.data)) ? kRes.data : [];
+            var map = {};
+            krows.forEach(function (kr) {
+                var d = pickDate(kr);
+                var c = pickClose(kr);
+                if (d && c != null) map[d] = c;
+            });
+            return rows.map(function (r) {
+                if (pickClose(r) != null) return r;
+                var d = pickDate(r);
+                if (d && map[d] != null) {
+                    var copy = {};
+                    Object.keys(r).forEach(function (k) { copy[k] = r[k]; });
+                    copy.close = map[d];
+                    return copy;
+                }
+                return r;
+            });
+        } catch (_) {
+            return rows;
+        }
+    }
+
+    function scoreCaption(obj) {
+        if (obj && obj.rs_rating != null && obj.score == null && obj.score_total == null && obj.total_score == null) {
+            return 'RS评级';
+        }
+        return '综合评分';
     }
 
     function mount(cfg) {
         var params = new URLSearchParams(win.location.search || '');
         var code = (params.get('code') || params.get('symbol') || '').trim();
         var name = (params.get('name') || '').trim();
+        var market = (params.get('market') || '').trim();
         var days = Number(params.get('days') || cfg.defaultDays || 90);
+        var rangeChoices = cfg.rangeChoices || [30, 60, 90, 180, 365];
 
-        var stockHref = code ? ('/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name)) : '/m/index.html';
+        var stockHref = code ? ('/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + (isHkCode(code, market) ? '&market=hk' : '')) : '/m/index.html';
         win.MShell.mountSecondary({
             title: (name || code || cfg.strategyName),
             subtitle: [code, cfg.strategyName].filter(Boolean).join(' · '),
@@ -223,7 +496,7 @@
         main.innerHTML =
             (cfg.hideRange ? '' :
                 '<div class="m-hscroll" id="mTraceRangeBar" style="margin-bottom:10px;">' +
-                    [30, 60, 90, 180].map(function (d) {
+                    rangeChoices.map(function (d) {
                         return '<button type="button" class="m-chip' + (d === days ? ' active' : '') + '" data-days="' + d + '">近' + d + '日</button>';
                     }).join('') +
                 '</div>') +
@@ -248,11 +521,18 @@
                 var url = cfg.buildUrl(code, days, range);
                 var res = await win.MApi.get(url, { skipRedirect: true, timeoutMs: 40000 });
                 var rows = extractRows(res);
-                var summaryObj = (res && res.summary) || (res && res.data && !Array.isArray(res.data) ? res.data : (rows[0] || res || {}));
+                if (!cfg.hideRange) rows = filterRowsByRange(rows, range);
+                rows = await fillMissingCloses(rows, code, market, range);
+                var newestFirst = sortRowsByDate(rows, true);
+                var chrono = sortRowsByDate(rows, false);
+                var latest = newestFirst[0] || null;
+                var detailObj = (!rows.length && isDetailPayload(res)) ? res : null;
+                var summaryObj = detailObj || latest || {};
 
                 var heroScore = pickScore(summaryObj);
                 var heroSignal = pickSignal(summaryObj);
-                var hitDate = summaryObj.trade_date || summaryObj.date || summaryObj.signal_date || '';
+                var hitDate = pickDate(summaryObj);
+                var heroClose = pickClose(summaryObj);
 
                 heroEl.innerHTML =
                     '<div class="m-score-hero">' +
@@ -263,23 +543,19 @@
                             '</div>' +
                             '<div style="font-size:12px;color:var(--m-text-secondary);margin-top:6px;">' +
                                 esc(hitDate ? ('最新回溯日：' + hitDate) : ('标的：' + (name || code))) +
+                                (heroClose != null ? (' · 收盘 ' + win.MFormat.price(heroClose)) : '') +
                             '</div>' +
                         '</div>' +
                         '<div style="text-align:right;flex-shrink:0;">' +
                             '<div class="m-score-big m-num">' + (heroScore != null ? win.MFormat.price(heroScore, 1) : '--') + '</div>' +
-                            '<div style="font-size:11px;color:var(--m-text-muted)">综合评分</div>' +
+                            '<div style="font-size:11px;color:var(--m-text-muted)">' + esc(scoreCaption(summaryObj)) + '</div>' +
                         '</div>' +
                     '</div>';
 
-                // 渲染走势图（当有时间序列时）
-                if (rows.length >= 2 && win.echarts) {
-                    var ordered = rows.slice().reverse();
-                    var dates = ordered.map(function (r) { return r.trade_date || r.date || r.signal_date || ''; });
-                    var scores = ordered.map(function (r) { return pickScore(r); });
-                    var closes = ordered.map(function (r) {
-                        var c = r.close != null ? r.close : r.price;
-                        return c != null ? Number(c) : null;
-                    });
+                if (chrono.length >= 2 && win.echarts) {
+                    var dates = chrono.map(function (r) { return pickDate(r); });
+                    var scores = chrono.map(function (r) { return pickScore(r); });
+                    var closes = chrono.map(function (r) { return pickClose(r); });
                     var hasScore = scores.some(function (v) { return v != null; });
                     var hasClose = closes.some(function (v) { return v != null; });
 
@@ -305,7 +581,7 @@
                             yAxis: yAxes,
                             series: series
                         });
-                        chartCtrl.setReadout(cfg.strategyName + ' · 共 ' + ordered.length + ' 期走势');
+                        chartCtrl.setReadout(cfg.strategyName + ' · 共 ' + chrono.length + ' 期走势');
                     } else {
                         chartWrap.innerHTML = '';
                     }
@@ -313,22 +589,22 @@
                     chartWrap.innerHTML = '';
                 }
 
-                // 渲染逐日/分项列表
                 if (batchCtrl) {
                     batchCtrl.destroy();
                     batchCtrl = null;
                 }
-                if (rows.length) {
-                    countEl.textContent = '共 ' + rows.length + ' 条';
+                if (newestFirst.length) {
+                    countEl.textContent = '共 ' + newestFirst.length + ' 条';
                     batchCtrl = win.MUI.createBatchList({
                         container: listEl,
-                        items: rows,
+                        items: newestFirst,
                         batchSize: 30,
                         renderItem: function (r) {
-                            var d = r.trade_date || r.date || r.signal_date || r.name || r.factor || '--';
+                            var d = pickDate(r) || r.name || r.factor || '--';
                             var sc = pickScore(r);
                             var sig = pickSignal(r);
-                            var pct = r.change_percent != null ? r.change_percent : r.pct_chg;
+                            var cl = pickClose(r);
+                            var pct = r.change_percent != null ? r.change_percent : (r.pct_chg != null ? r.pct_chg : r.current_change_percent);
                             var row = doc.createElement('div');
                             row.className = 'm-kv-item';
                             row.style.cursor = 'pointer';
@@ -339,6 +615,7 @@
                                 '</div>' +
                                 '<div style="text-align:right;">' +
                                     (sc != null ? '<div class="m-num m-gold" style="font-weight:700">分 ' + win.MFormat.price(sc, 1) + '</div>' : '') +
+                                    (cl != null ? '<div class="m-num" style="font-size:12px;">收 ' + win.MFormat.price(cl) + '</div>' : '') +
                                     (pct != null ? '<div class="m-num ' + win.MFormat.trendClass(pct) + '" style="font-size:12px;">' + win.MFormat.pct(pct) + '</div>' : '') +
                                     '<div style="font-size:11px;color:var(--m-text-muted)">点击看因子 ›</div>' +
                                 '</div>';
@@ -348,16 +625,14 @@
                             return row;
                         }
                     });
-                } else if (summaryObj && typeof summaryObj === 'object' && Object.keys(summaryObj).length) {
-                    // 评分详情单对象模式（如 stock_urt_score_detail）
-                    var entries = Object.entries(summaryObj).filter(function (kv) { return kv[1] != null && typeof kv[1] !== 'object'; });
+                } else if (detailObj) {
+                    var entries = flattenFactorEntries(detailObj);
                     countEl.textContent = entries.length + ' 项因子';
-                    listEl.innerHTML = '<div class="m-kv-list">' + entries.map(function (kv) {
-                        return '<div class="m-kv-item"><span class="m-kv-key">' + esc(formatKey(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(formatVal(kv[1])) + '</span></div>';
-                    }).join('') + '</div>';
+                    listEl.innerHTML = entries.length ? kvHtml(entries) : '';
+                    if (!entries.length) win.MUI.renderEmpty(listEl, '暂无策略追溯记录');
                 } else {
                     countEl.textContent = '0 条';
-                    win.MUI.renderEmpty(listEl, '暂无策略追溯记录');
+                    win.MUI.renderEmpty(listEl, '暂无策略追溯记录', cfg.hideRange ? '' : '可切换更长回溯周期再试');
                 }
             } catch (err) {
                 heroEl.innerHTML = '';
@@ -384,6 +659,16 @@
         mount: mount,
         formatKey: formatKey,
         formatVal: formatVal,
-        FIELD_LABELS: FIELD_LABELS
+        FIELD_LABELS: FIELD_LABELS,
+        extractRows: extractRows,
+        pickScore: pickScore,
+        pickSignal: pickSignal,
+        pickClose: pickClose,
+        pickDate: pickDate,
+        flattenFactorEntries: flattenFactorEntries,
+        calcDateRange: calcDateRange,
+        sortRowsByDate: sortRowsByDate,
+        filterRowsByRange: filterRowsByRange,
+        isDetailPayload: isDetailPayload
     };
 })(window, document);

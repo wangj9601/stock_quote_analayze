@@ -60,15 +60,21 @@ assert(stockJs.includes('/api/stock_fund_flow/em/daily'), '资金 Tab 应能请�
 assert(stockJs.includes('/api/stock_fund_flow/main_force_entry'), '资金 Tab 应能请求主力入场');
 assert(stockJs.includes('/api/stock_fund_flow/daily'), '资金 Tab 应继续请求个股资金日序列');
 assert(stockJs.includes('/margin/signal') && stockJs.includes('/margin'), '资金 Tab 应请求两融与信号');
-assert(stockJs.includes('main_net_inflow') && stockJs.includes('super_large_net_inflow') && stockJs.includes('large_net_inflow'), '主力分档应读取主力/超大单/大单字段');
+assert(stockJs.includes('main_net_inflow') && stockJs.includes('super_large_net_inflow') && stockJs.includes('large_net_inflow'), '主力资金流向应读取主力/超大单/大单字段');
 assert(stockJs.includes('mStockMainForceChart') && stockJs.includes('mStockFlowChart') && stockJs.includes('mStockMarginChart'), '资金 Tab 应有三类图挂载点');
-assert(stockJs.includes('主力入场判定一期仅支持 A 股') || stockJs.includes('仅支持 A 股'), '港股主力分档应显示仅支持 A 股说明');
+assert(stockJs.includes('mStockAuctionBox') && stockJs.includes('mStockMainForceBox') && stockJs.includes('mStockMarginBox'), '诊断 Tab 应挂载集合竞价、主力资金流向与两融');
+assert(stockJs.includes('/api/market/auction/stock/'), '诊断 Tab 应能请求个股集合竞价');
+assert(stockJs.includes('主力资金流向'), '主力资金区块标题应为「主力资金流向」');
+assert(stockJs.includes('主力入场判定一期仅支持 A 股') || stockJs.includes('仅支持 A 股'), '港股主力资金应显示仅支持 A 股说明');
 assert(stockJs.includes('net_amount'), '个股资金净额仍优先 net_amount');
 assert(/stock-integrated-trade-plan[\s\S]{0,180}skipRedirect/.test(stockJs), '交易计划回退请求应 skipRedirect，避免 401 整页跳走');
 assert(!/\/margin['"][\s\S]{0,80}catch\(function \(\) \{ return null; \}\)/.test(stockJs), '两融失败应进入错误重试，而不是吞成空数据');
 assert(boardJs.includes('无板块分析权限或未登录') || boardJs.includes('无指数分析权限或未登录'), '板块价格行为权限失败应有明确文案');
 
-assert(idxHtml.includes('20261218d') && boardHtml.includes('20261218d') && stockHtml.includes('20261218d'), '三页静态资源版本应升到 20261218d');
+assert(idxHtml.includes('20261218d') && boardHtml.includes('20261218d') && stockHtml.includes('20261218d'), '三页静态资源版本应保留 20261218d 基线');
+assert(stockHtml.includes('m-pa-view.js?v=20261222a') && stockHtml.includes('js/stock.js?v=20261222d'), '个股页价格行为脚本应保留，业务脚本应升到 20261222d');
+assert(idxHtml.includes('m-pa-view.js?v=20261222a') && boardHtml.includes('m-pa-view.js?v=20261222a'), '指数/板块页价格行为脚本版本应升到 20261222a');
+assert(boardHtml.includes('js/board_detail.js?v=20261222d'), '板块详情脚本版本应升到 20261222d');
 assert(!idxHtml.includes('PaAnalysisView') && !boardHtml.includes('margin_ui.js'), '移动端不得直接引入桌面分析视图或 margin_ui.js');
 
 console.log('test_m_detail_analysis_bind: ok');

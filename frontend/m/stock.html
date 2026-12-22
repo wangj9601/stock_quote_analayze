@@ -8,7 +8,7 @@
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
     <link rel="stylesheet" href="css/m-tokens.css?v=20261218d">
     <link rel="stylesheet" href="css/m-shell.css?v=20261218d">
-    <link rel="stylesheet" href="css/m-pages.css?v=20261218d">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261222d">
     <style>
         .m-stock-hero {
             display: flex;
@@ -60,10 +60,12 @@
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">今开</span><span class="m-stock-meta-v m-num" id="mQOpen">--</span></div>
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">最高</span><span class="m-stock-meta-v m-num" id="mQHigh">--</span></div>
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">最低</span><span class="m-stock-meta-v m-num" id="mQLow">--</span></div>
+                <div class="m-stock-meta-item"><span class="m-stock-meta-k">昨收</span><span class="m-stock-meta-v m-num" id="mQPrev">--</span></div>
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">成交量</span><span class="m-stock-meta-v m-num" id="mQVol">--</span></div>
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">成交额</span><span class="m-stock-meta-v m-num" id="mQAmt">--</span></div>
                 <div class="m-stock-meta-item"><span class="m-stock-meta-k">换手率</span><span class="m-stock-meta-v m-num" id="mQTurn">--</span></div>
             </div>
+            <div id="mStockBoards" class="m-stock-boards" hidden></div>
         </section>
 
         <!-- ② 图表控制栏 + m-chart -->
@@ -74,8 +76,22 @@
                     <button type="button" class="m-chip active" data-period="daily">日K</button>
                     <button type="button" class="m-chip" data-period="weekly">周K</button>
                     <button type="button" class="m-chip" data-period="monthly">月K</button>
+                    <button type="button" class="m-chip" data-period="quarterly">季K</button>
+                    <button type="button" class="m-chip" data-period="semiannual">半年K</button>
+                    <button type="button" class="m-chip" data-period="annual">年K</button>
                 </div>
                 <button type="button" class="m-chip" id="mStockAdjustBtn">前复权</button>
+            </div>
+            <div class="m-hscroll" id="mStockMainIndBar" style="margin-bottom:6px;">
+                <button type="button" class="m-chip active" data-main-ind="ma">MA</button>
+                <button type="button" class="m-chip" data-main-ind="ema">EMA</button>
+                <button type="button" class="m-chip" data-main-ind="boll">BOLL</button>
+            </div>
+            <div class="m-hscroll" id="mStockSubIndBar" style="margin-bottom:8px;">
+                <button type="button" class="m-chip active" data-sub-ind="vol">成交量</button>
+                <button type="button" class="m-chip" data-sub-ind="macd">MACD</button>
+                <button type="button" class="m-chip" data-sub-ind="kdj">KDJ</button>
+                <button type="button" class="m-chip" data-sub-ind="rsi">RSI</button>
             </div>
             <div id="mStockChartBox"></div>
         </section>
@@ -106,11 +122,12 @@
     <script src="../js/echarts.min.js?v=20261218d"></script>
     <script src="js/m-api.js?v=20261218d"></script>
     <script src="js/m-parse.js?v=20261218d"></script>
+    <script src="js/m-kline-ind.js?v=20261222d"></script>
     <script src="components/m-ui.js?v=20261218d"></script>
     <script src="components/m-drawer.js?v=20261218d"></script>
-    <script src="components/m-chart.js?v=20261218d"></script>
-    <script src="components/m-shell.js?v=20261218d"></script>
-    <script src="components/m-pa-view.js?v=20261218d"></script>
-    <script src="js/stock.js?v=20261218d"></script>
+    <script src="components/m-chart.js?v=20261222a"></script>
+    <script src="components/m-shell.js?v=20261222a"></script>
+    <script src="components/m-pa-view.js?v=20261222a"></script>
+    <script src="js/stock.js?v=20261222d"></script>
 </body>
 </html>

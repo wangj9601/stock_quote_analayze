@@ -21,15 +21,19 @@
     <script src="components/m-ui.js?v=20261217c"></script>
     <script src="components/m-drawer.js?v=20261217c"></script>
     <script src="components/m-chart.js?v=20261217c"></script>
-    <script src="components/m-shell.js?v=20261217c"></script>
-    <script src="components/m-trace-shell.js?v=20261217c"></script>
+    <script src="components/m-shell.js?v=20261222a"></script>
+    <script src="components/m-trace-shell.js?v=20261222b"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             window.MTraceShell.mount({
                 strategyName: 'URT 评分详情',
                 hideRange: true,
-                buildUrl: function (code, days) {
-                    return '/api/stock/urt-score-detail?code=' + encodeURIComponent(code);
+                buildUrl: function (code) {
+                    var p = new URLSearchParams(window.location.search || '');
+                    var q = 'code=' + encodeURIComponent(code);
+                    if (p.get('date')) q += '&date=' + encodeURIComponent(p.get('date'));
+                    if (p.get('config_id')) q += '&config_id=' + encodeURIComponent(p.get('config_id'));
+                    return '/api/stock/urt-score-detail?' + q;
                 }
             });
         });
