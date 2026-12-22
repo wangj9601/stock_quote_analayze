@@ -1,0 +1,6 @@
+{
+  "strategy": "SMC (3Y全市场CSV重放)",
+  "trades": 0,
+  "elapsed_sec": 0.0,
+  "note": "直接复用 exported_docs/smc_3y_purified_20261220/purified/trades.csv 补算三费与逐日MTM"
+}

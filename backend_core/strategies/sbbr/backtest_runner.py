@@ -19,10 +19,13 @@ from .strategy_engine import SBBRStrategyEngine
 from backend_core.strategies.execution import simulate_slot_book
 from backend_core.strategies.exit_engine import (
     CostConfig,
+    ExitLeg,
+    calc_blended_legs_return,
     calc_roundtrip_net_return,
     unfillable_limit_down,
     unfillable_limit_up,
 )
+from backend_core.strategies.exit_engine.primitives import evaluate_time_stop
 
 logger = logging.getLogger(__name__)
 
@@ -390,6 +393,12 @@ def _simulate_trades(
         exit_price = float(future[-1]["close"] or entry)
         exit_reason = "horizon"
         exit_date = future[-1]["date"]
+        ecfg = (cfg or {}).get("exit") or {}
+        ts_days = max(0, int(ecfg.get("time_stop_days") or 0))
+        ts_min_gain = float(ecfg.get("time_stop_min_gain_pct") if ecfg.get("time_stop_min_gain_pct") is not None else 0.03)
+        tf_partial_ratio = min(1.0, max(0.1, float(ecfg.get("three_factors_partial_ratio") if ecfg.get("three_factors_partial_ratio") is not None else 1.0)))
+        partial_leg: Optional[ExitLeg] = None
+
         for offset in range(1, len(future)):
             b = future[offset]
             prev_c = float(future[offset - 1].get("close") or 0)
@@ -422,15 +431,56 @@ def _simulate_trades(
                 free_float_shares=free_float,
                 config=cfg,
             )
-            # 三要素全中或命中 >=2 项要素时清仓，避免单一要素刚达门槛就过早清仓
-            if exit_info.get("all_ok") or len(exit_info.get("flags") or []) >= 2:
+            flags_n = len(exit_info.get("flags") or [])
+            if exit_info.get("all_ok") or (flags_n >= 2 and tf_partial_ratio >= 0.999):
                 exit_price = float(b["close"])
                 exit_reason = "three_factors"
                 exit_date = b["date"]
                 break
+            if flags_n >= 2 and tf_partial_ratio < 0.999 and partial_leg is None:
+                partial_leg = ExitLeg(
+                    date=str(b["date"]),
+                    price=float(b["close"]),
+                    fraction=tf_partial_ratio,
+                    reason="three_factors_partial",
+                )
+            if ts_days > 0 and partial_leg is None:
+                ts_hit = evaluate_time_stop(
+                    bars_held=offset,
+                    entry_price=entry,
+                    last_close=float(b.get("close") or entry),
+                    max_hold_without_progress=ts_days,
+                    min_gain_pct=ts_min_gain,
+                )
+                if ts_hit:
+                    exit_price = float(b["close"])
+                    exit_reason = ts_hit
+                    exit_date = b["date"]
+                    break
 
         held_until[code] = str(exit_date)
-        ret_info = _net_return(entry, exit_price, cfg)
+        if partial_leg is not None:
+            bcfg = (cfg or {}).get("backtest") or {}
+            cost_obj = CostConfig(
+                commission_bps=max(0.0, float(bcfg.get("commission_bps", 5.0) or 0.0)),
+                slippage_bps=max(0.0, float(bcfg.get("slippage_bps", 5.0) or 0.0)),
+                stamp_duty_bps=max(0.0, float(bcfg.get("stamp_duty_bps", 0.0) or 0.0)),
+            )
+            rem_leg = ExitLeg(
+                date=str(exit_date),
+                price=float(exit_price),
+                fraction=1.0 - float(partial_leg.fraction),
+                reason=exit_reason,
+            )
+            blended = calc_blended_legs_return(entry, [partial_leg, rem_leg], cost_obj, market_type="CN")
+            ret_info = {
+                "gross_pnl_pct": blended["gross_pnl_pct"],
+                "pnl_pct": blended["net_pnl_pct"],
+                "cost_bps_roundtrip": blended["cost_bps_roundtrip"],
+            }
+            exit_price = blended["blended_exit_price"]
+        else:
+            ret_info = _net_return(entry, exit_price, cfg)
         price_ret = ret_info["pnl_pct"]
         trades.append(
             {

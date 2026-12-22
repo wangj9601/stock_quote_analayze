@@ -1,0 +1,27 @@
+{
+  "strategy": "RPE (Trace前400信号/2Y诚实基线)",
+  "trades": 50,
+  "gross_win_rate_pct": 26.0,
+  "net_win_rate_pct": 24.0,
+  "avg_gross_pnl_pct": -4.34,
+  "avg_net_pnl_pct": -4.58,
+  "pf_gross": 0.21,
+  "pf_net": 0.19,
+  "horizon_share_pct": 2.0,
+  "mtm_taken": 34,
+  "mtm_skipped": 16,
+  "mtm_total_return_pct": -29.56,
+  "mtm_annual_return_pct": -30.86,
+  "mtm_max_dd_pct": 42.77,
+  "mtm_sharpe": -0.9172,
+  "mtm_calmar": -0.7215,
+  "mtm_avg_util_pct": 43.17,
+  "exit_reason_dist": {
+    "structure_break": 19,
+    "resistance_hit": 3,
+    "time_stop": 27,
+    "horizon": 1
+  },
+  "elapsed_sec": 33.13,
+  "note": "已含 P0-1 逐日动态 Z 重算与 sector_id 保存"
+}

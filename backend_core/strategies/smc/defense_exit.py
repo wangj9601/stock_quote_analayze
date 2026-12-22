@@ -7,9 +7,12 @@ from typing import Any, Dict, Optional, Sequence, Set
 
 from backend_core.strategies.exit_engine import (
     CostConfig,
+    ExitLeg,
+    calc_blended_legs_return,
     calc_roundtrip_net_return,
     unfillable_limit_down,
 )
+from backend_core.strategies.exit_engine.primitives import evaluate_time_stop
 
 from .config import (
     DEFAULT_SMC_CONFIG,
@@ -78,6 +81,10 @@ def simulate_trade_exit(
         else bool(exit_cfg.get("defer_on_limit_down", False))
     )
     max_delay = max(1, int(exit_cfg.get("max_exit_delay_days") or 5))
+    tp1_partial_en = bool(exit_cfg.get("tp1_partial_exit_enabled", False))
+    tp1_partial_ratio = min(0.95, max(0.05, float(exit_cfg.get("tp1_partial_ratio") or 0.50)))
+    time_stop_days = max(0, int(exit_cfg.get("time_stop_days") or 0))
+    time_stop_min_gain = float(exit_cfg.get("time_stop_min_gain_pct") if exit_cfg.get("time_stop_min_gain_pct") is not None else 0.02)
 
     if entry_price <= 0 or not future_bars:
         return {
@@ -104,6 +111,7 @@ def simulate_trade_exit(
     tp1_px = _f(tp1)
     tp2_px = _f(tp2)
     tp1_reached = False
+    partial_leg: Optional[ExitLeg] = None
     target_px = entry_price * (1.0 + max(0.0, float(target_pct)))
     prev_close = float(closes_hist[-1]) if closes_hist else float(entry_price)
     exit_delay = 0
@@ -139,6 +147,7 @@ def simulate_trade_exit(
                 hold_days=day_num,
                 tp1_reached=tp1_flag,
                 cost=eff_cost,
+                partial_leg=partial_leg,
             )
         return _finalize_trade(
             entry_price=entry_price,
@@ -151,6 +160,7 @@ def simulate_trade_exit(
             hold_days=day_num,
             tp1_reached=tp1_flag,
             cost=eff_cost,
+            partial_leg=partial_leg,
         )
 
     for day_i, bar in enumerate(window, start=1):
@@ -290,6 +300,13 @@ def simulate_trade_exit(
             tp1_reached = True
             if move_be:
                 active_stop = max(active_stop or 0.0, entry_price)
+            if tp1_partial_en and partial_leg is None:
+                partial_leg = ExitLeg(
+                    date=dt,
+                    price=float(tp1_px),
+                    fraction=tp1_partial_ratio,
+                    reason="tp1_partial",
+                )
 
         if tp1_was_reached:
             ma_val = _sma(closes_hist, trail_ma_period)
@@ -302,6 +319,31 @@ def simulate_trade_exit(
                     ex_sig=SMC_TRAIL,
                     day_num=day_i,
                     tp1_flag=True,
+                    cl_val=cl,
+                )
+                if done is not None:
+                    return done
+                prev_close = cl
+                continue
+
+        # L2 可选时间止损：未触及 TP1 且满 time_stop_days 仍未脱离成本区
+        if time_stop_days > 0 and not tp1_reached:
+            ts_reason = evaluate_time_stop(
+                bars_held=day_i,
+                entry_price=entry_price,
+                last_close=cl,
+                max_hold_without_progress=time_stop_days,
+                min_gain_pct=time_stop_min_gain,
+            )
+            if ts_reason:
+                done = _try_exit(
+                    bar_obj=bar,
+                    dt_str=dt,
+                    ex_px=cl,
+                    ex_reason=ts_reason,
+                    ex_sig=None,
+                    day_num=day_i,
+                    tp1_flag=False,
                     cl_val=cl,
                 )
                 if done is not None:
@@ -324,6 +366,7 @@ def simulate_trade_exit(
         hold_days=len(window),
         tp1_reached=tp1_reached,
         cost=eff_cost,
+        partial_leg=partial_leg,
     )
 
 
@@ -339,9 +382,24 @@ def _finalize_trade(
     hold_days: int,
     tp1_reached: bool,
     cost: Optional[CostConfig] = None,
+    partial_leg: Optional[ExitLeg] = None,
 ) -> Dict[str, Any]:
     eff_cost = cost if cost is not None else CostConfig.zero()
-    ret_info = calc_roundtrip_net_return(entry_price, exit_price, eff_cost, market_type="CN")
+    if partial_leg is not None and 0.0 < partial_leg.fraction < 1.0:
+        remain_leg = ExitLeg(
+            date=exit_date,
+            price=float(exit_price),
+            fraction=1.0 - float(partial_leg.fraction),
+            reason=exit_reason,
+            signal_type=signal_type,
+        )
+        ret_info = calc_blended_legs_return(entry_price, [partial_leg, remain_leg], eff_cost, market_type="CN")
+        blended_px = ret_info["blended_exit_price"]
+        partial_taken = True
+    else:
+        ret_info = calc_roundtrip_net_return(entry_price, exit_price, eff_cost, market_type="CN")
+        blended_px = float(exit_price)
+        partial_taken = False
     gross_pct = round(ret_info["gross_pnl_pct"] * 100.0, 2)
     ret_pct = round(ret_info["net_pnl_pct"] * 100.0, 2)
     max_up = round((max_high - entry_price) / entry_price * 100.0, 2)
@@ -349,7 +407,7 @@ def _finalize_trade(
     return {
         "closed": True,
         "exit_date": exit_date,
-        "exit_price": round(exit_price, 2),
+        "exit_price": round(blended_px, 2),
         "exit_reason": exit_reason,
         "signal_type": signal_type,
         "gross_return_pct": gross_pct,
@@ -360,4 +418,5 @@ def _finalize_trade(
         "hold_days": int(hold_days),
         "is_win": ret_pct > 0,
         "tp1_reached": bool(tp1_reached),
+        "partial_taken": bool(partial_taken),
     }

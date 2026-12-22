@@ -1,0 +1,5 @@
+{
+  "success": true,
+  "result": "{'total': 5575, 'success': 5574, 'skipped': 1, 'failed': 0, 'ma_written': 5574, 'mavol_written': 5574, 'details': []}",
+  "elapsed_s": 65.4
+}

@@ -1,0 +1,117 @@
+[
+  {
+    "group": "G0: Baseline(盘中触价, arm=0R, SL=6%)",
+    "trades": 67,
+    "partial_count": 12,
+    "net_win_rate_pct": 32.84,
+    "avg_gross_pnl_pct": -0.56,
+    "avg_net_pnl_pct": -0.65,
+    "pf_gross": 0.8,
+    "pf_net": 0.78,
+    "horizon_share_pct": 4.48,
+    "mtm_total_return_pct": -11.73,
+    "mtm_annual_return_pct": -11.84,
+    "mtm_max_dd_pct": 17.65,
+    "mtm_sharpe": -0.9342,
+    "mtm_calmar": -0.6707,
+    "mtm_avg_util_pct": 35.9,
+    "exit_reason_dist": {
+      "止损": 56,
+      "时间出场": 3,
+      "时间止损": 8
+    },
+    "elapsed_sec": 0.01
+  },
+  {
+    "group": "G1: 盘中触价 + 武装1R + 历史ATR",
+    "trades": 67,
+    "partial_count": 11,
+    "net_win_rate_pct": 41.79,
+    "avg_gross_pnl_pct": -0.6,
+    "avg_net_pnl_pct": -0.71,
+    "pf_gross": 0.8,
+    "pf_net": 0.78,
+    "horizon_share_pct": 1.49,
+    "mtm_total_return_pct": -10.08,
+    "mtm_annual_return_pct": -9.96,
+    "mtm_max_dd_pct": 16.32,
+    "mtm_sharpe": -0.7368,
+    "mtm_calmar": -0.6104,
+    "mtm_avg_util_pct": 38.09,
+    "exit_reason_dist": {
+      "止损": 57,
+      "时间出场": 1,
+      "时间止损": 9
+    },
+    "elapsed_sec": 0.0
+  },
+  {
+    "group": "G2: 收盘确认止损 + 武装1R(SL=6%)",
+    "trades": 67,
+    "partial_count": 15,
+    "net_win_rate_pct": 37.31,
+    "avg_gross_pnl_pct": -0.06,
+    "avg_net_pnl_pct": -0.33,
+    "pf_gross": 0.98,
+    "pf_net": 0.91,
+    "horizon_share_pct": 10.45,
+    "mtm_total_return_pct": -3.91,
+    "mtm_annual_return_pct": -3.14,
+    "mtm_max_dd_pct": 13.87,
+    "mtm_sharpe": -0.1955,
+    "mtm_calmar": -0.2267,
+    "mtm_avg_util_pct": 42.87,
+    "exit_reason_dist": {
+      "止损": 46,
+      "时间出场": 7,
+      "时间止损": 14
+    },
+    "elapsed_sec": 0.0
+  },
+  {
+    "group": "G3: 收盘确认止损 + 武装1R + 历史ATR",
+    "trades": 67,
+    "partial_count": 15,
+    "net_win_rate_pct": 38.81,
+    "avg_gross_pnl_pct": -0.53,
+    "avg_net_pnl_pct": -0.68,
+    "pf_gross": 0.86,
+    "pf_net": 0.82,
+    "horizon_share_pct": 7.46,
+    "mtm_total_return_pct": -9.28,
+    "mtm_annual_return_pct": -8.36,
+    "mtm_max_dd_pct": 21.48,
+    "mtm_sharpe": -0.52,
+    "mtm_calmar": -0.3893,
+    "mtm_avg_util_pct": 42.72,
+    "exit_reason_dist": {
+      "止损": 52,
+      "时间止损": 10,
+      "时间出场": 5
+    },
+    "elapsed_sec": 0.01
+  },
+  {
+    "group": "G4: 收盘确认止损 + 武装1R + 历史ATR + 大盘MA20闸门",
+    "trades": 51,
+    "partial_count": 12,
+    "net_win_rate_pct": 41.18,
+    "avg_gross_pnl_pct": 0.24,
+    "avg_net_pnl_pct": -0.04,
+    "pf_gross": 1.07,
+    "pf_net": 0.99,
+    "horizon_share_pct": 7.84,
+    "mtm_total_return_pct": -4.42,
+    "mtm_annual_return_pct": -4.13,
+    "mtm_max_dd_pct": 11.49,
+    "mtm_sharpe": -0.2706,
+    "mtm_calmar": -0.3593,
+    "mtm_avg_util_pct": 35.62,
+    "exit_reason_dist": {
+      "止损": 41,
+      "时间出场": 4,
+      "时间止损": 6
+    },
+    "elapsed_sec": 0.0
+  }
+]

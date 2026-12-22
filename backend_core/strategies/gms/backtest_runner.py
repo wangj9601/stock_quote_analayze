@@ -20,6 +20,7 @@ from .frontend_interface import GMSFrontendInterface
 from .backtest_storage import normalize_gms_stock_code
 from backend_core.strategies.execution import simulate_slot_book
 from backend_core.strategies.exit_engine import unfillable_limit_down
+from backend_core.strategies.exit_engine.primitives import step_r_multiple_protection
 
 logger = logging.getLogger(__name__)
 
@@ -412,6 +413,8 @@ def _simulate_trade_exit(
     code: str = "",
     defer_on_limit_down: bool = False,
     max_exit_delay_days: int = 5,
+    trail_arm_r: float = 0.0,
+    stop_trigger: str = "intraday",
 ) -> Dict[str, Any]:
     """
     利润最大化 + 移动止损：
@@ -507,19 +510,25 @@ def _simulate_trade_exit(
 
         # 止损线只用前序最高价。当根走完后再上移，避免同一根 K 线的高点把低点止出去。
         can_exit = i > hold_bars
+        trigger_mode = str(stop_trigger or "intraday").strip().lower()
         if can_exit:
             cand_px: Optional[float] = None
             cand_reason: Optional[str] = None
             if pending_reason is not None:
                 cand_px = close
                 cand_reason = pending_reason
+            elif trigger_mode == "close":
+                # 收盘确认止损：盘中插针刺破但收盘收回不触发，仅收盘 <= stop_line 才确认离场
+                if close <= stop_line:
+                    cand_px = close
+                    cand_reason = "止损"
             elif open_px is not None and open_px <= stop_line:
                 cand_px = open_px
                 cand_reason = "止损"
             elif low <= stop_line:
                 cand_px = float(stop_line)
                 cand_reason = "止损"
-            else:
+            if cand_reason is None:
                 if (
                     (not partial_hit)
                     and float(partial_take_ratio or 0) > 0
@@ -557,21 +566,20 @@ def _simulate_trade_exit(
 
         highest = max(highest, high)
         prev_close = close
-        r_now = (highest - entry_open) / initial_risk if initial_risk > 0 else 0.0
-        if r_now >= float(breakeven_trigger_r or 0):
-            stop_line = max(stop_line, entry_open)
-        if r_now >= float(profit_lock_trigger_r or 0):
-            stop_line = max(stop_line, entry_open + float(profit_lock_r or 0) * initial_risk)
-        trail_line = highest * (1.0 - float(trail_pct or 0))
-        if (
-            use_atr_stop
-            and str(trail_stop_mode or "").strip().lower() == "atr"
-            and eff_atr is not None
-            and float(trail_atr_k or 0) > 0
-        ):
-            atr_trail = highest - float(trail_atr_k) * eff_atr
-            trail_line = max(trail_line, atr_trail)
-        stop_line = max(stop_line, trail_line)
+        prot = step_r_multiple_protection(
+            entry_price=entry_open,
+            initial_risk=initial_risk,
+            running_high=highest,
+            current_stop=stop_line,
+            trail_pct=float(trail_pct or 0.0),
+            trail_arm_r=float(trail_arm_r or 0.0),
+            breakeven_trigger_r=float(breakeven_trigger_r or 0.0),
+            profit_lock_trigger_r=float(profit_lock_trigger_r or 0.0),
+            profit_lock_r=float(profit_lock_r or 0.0),
+            atr=eff_atr if (use_atr_stop and str(trail_stop_mode or "").strip().lower() == "atr") else None,
+            trail_atr_k=float(trail_atr_k or 0.0),
+        )
+        stop_line = float(prot["stop_price"])
 
     if exit_price is None:
         last = bars[-1]
@@ -946,6 +954,10 @@ def _gms_evaluate_one_signal(
     time_stop_bars: int,
     block_until_obs_end: Dict[Tuple[str, str], str],
     use_atr_stop: bool = False,
+    stamp_duty_bps: float = 0.0,
+    defer_on_limit_down: bool = False,
+    trail_arm_r: float = 0.0,
+    stop_trigger: str = "intraday",
 ) -> Optional[Dict[str, Any]]:
     """单条选股结果：若计入样本则返回明细 dict 并更新观察期锁；否则 None。"""
     if not (r.get("left_buy_signal") or r.get("right_buy_signal")):
@@ -1067,6 +1079,11 @@ def _gms_evaluate_one_signal(
         use_atr_stop=bool(use_atr_stop),
         atr_value=atr_val,
         structure_tp_price=struct_tp,
+        stamp_duty_bps=stamp_duty_bps,
+        code=code,
+        defer_on_limit_down=defer_on_limit_down,
+        trail_arm_r=trail_arm_r,
+        stop_trigger=stop_trigger,
     )
     base_row.update(
         {
@@ -1123,6 +1140,10 @@ def run_gms_backtest(
     config_params_snapshot: Optional[Dict[str, Any]] = None,
     cn_board_segment: Optional[str] = None,
     use_atr_stop: bool = False,
+    stamp_duty_bps: float = 0.0,
+    defer_on_limit_down: bool = False,
+    trail_arm_r: float = 0.0,
+    stop_trigger: str = "intraday",
 ) -> Dict[str, Any]:
     """
     执行 GMS 回测（与管理端 create_backtest 任务一致）：
@@ -1327,6 +1348,10 @@ def run_gms_backtest(
                         time_stop_bars,
                         block_until_obs_end,
                         use_atr_stop=use_atr_stop,
+                        stamp_duty_bps=stamp_duty_bps,
+                        defer_on_limit_down=defer_on_limit_down,
+                        trail_arm_r=trail_arm_r,
+                        stop_trigger=stop_trigger,
                     )
                     if row:
                         details.append(row)
@@ -1382,6 +1407,10 @@ def run_gms_backtest(
                         time_stop_bars,
                         block_until_obs_end,
                         use_atr_stop=use_atr_stop,
+                        stamp_duty_bps=stamp_duty_bps,
+                        defer_on_limit_down=defer_on_limit_down,
+                        trail_arm_r=trail_arm_r,
+                        stop_trigger=stop_trigger,
                     )
                     if row:
                         details.append(row)

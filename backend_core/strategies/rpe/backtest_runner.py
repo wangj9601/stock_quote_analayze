@@ -437,6 +437,18 @@ def _simulate(
             prev_close = pos.get("prev_close") or pos["entry_px"]
             one_word_down = _is_one_word_limit(bar, float(prev_close), limit_pct, up=False)
             cur_z = (pos.get("z_by_date") or {}).get(d, pos.get("z_score"))
+            eff_exit_rules = exit_rules
+            if bool(exit_rules.get("regime_adaptive_z_enabled", False)):
+                # L2 板块趋势自适应 Z 回归目标：强势上涨板块适当放宽至 +0.5 吃足补涨，弱震荡保持默认 0.0
+                slp = pos.get("sector_slope")
+                if slp is not None and float(slp) >= float(exit_rules.get("strong_sector_slope_min", 0.0015)):
+                    eff_exit_rules = {
+                        **exit_rules,
+                        "z_reversion_target": max(
+                            float(exit_rules.get("z_reversion_target", 0.0)),
+                            float(exit_rules.get("strong_sector_z_target", 0.5)),
+                        ),
+                    }
             hints = evaluate_exit_hints(
                 close=float(bar["close"]),
                 high=float(bar.get("high") or bar["close"]),
@@ -445,7 +457,7 @@ def _simulate(
                 entry_price=pos["entry_px"],
                 z_score=cur_z,
                 hold_days=pos["hold_days"],
-                exit_rules=exit_rules,
+                exit_rules=eff_exit_rules,
             )
             reason = None
             exit_px = None

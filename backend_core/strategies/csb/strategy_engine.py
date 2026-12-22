@@ -357,8 +357,10 @@ def evaluate_one(
 
     setup_keys = (
         "reason", "turnover_avg_20", "turnover_ok", "touch_count", "touch_episodes",
-        "touch_ok", "ma250", "dry_vol", "channel", "setup_ok",
+        "touch_ok", "ma250", "dry_vol", "wyckoff", "up_down_vol_ratio", "channel", "setup_ok",
         "spring_ok", "spring_count", "spring_low",
+        "multi_day_spring_ok", "multi_day_spring_count", "multi_day_springs",
+        "poc_price", "poc_dist_pct", "poc_tag",
     )
     entry_keys = (
         "entry_kind", "vol_expand_mult", "expand_basis", "vol_ratio_5_20", "break_line",
@@ -390,6 +392,11 @@ def evaluate_one(
         "entry_low": entry.get("entry_low"),
         "vol_expand_mult": entry.get("vol_expand_mult"),
         "vol_ratio_5_20": entry.get("vol_ratio_5_20"),
+        "up_down_vol_ratio": entry.get("up_down_vol_ratio"),
+        "multi_day_spring_ok": bool(entry.get("multi_day_spring_ok")),
+        "poc_price": entry.get("poc_price"),
+        "poc_dist_pct": entry.get("poc_dist_pct"),
+        "poc_tag": entry.get("poc_tag"),
         "score_detail": score_detail,
         "detail": {
             "setup": {k: entry.get(k) for k in setup_keys if entry.get(k) is not None},

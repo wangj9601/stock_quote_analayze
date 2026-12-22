@@ -23,6 +23,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+# 支持在百度云隔离 overlay 目录中运行，fallback 生产 current 目录
+FALLBACK_ROOT = os.environ.get("HONEST_BASELINE_FALLBACK_ROOT", "").strip()
+if FALLBACK_ROOT and FALLBACK_ROOT not in sys.path:
+    sys.path.append(FALLBACK_ROOT)
 
 from sqlalchemy import text
 
@@ -33,10 +37,16 @@ from backend_core.strategies.exit_engine import (
     simulate_mtm_portfolio,
 )
 
-START_DATE = "2025-11-01"
-END_DATE = "2026-11-01"
-OUT_DIR = os.path.join(ROOT, "exported_docs", "honest_baseline_fast_20261221")
-SMC_3Y_CSV = os.path.join(ROOT, "exported_docs", "smc_3y_purified_20261220", "purified", "trades.csv")
+START_DATE = os.environ.get("HONEST_BASELINE_START_DATE", "2025-11-01")
+END_DATE = os.environ.get("HONEST_BASELINE_END_DATE", "2026-11-01")
+OUT_DIR = os.environ.get(
+    "HONEST_BASELINE_OUT_DIR",
+    os.path.join(ROOT, "exported_docs", "honest_baseline_fast_20261221"),
+)
+SMC_3Y_CSV = os.environ.get(
+    "HONEST_BASELINE_SMC_CSV",
+    os.path.join(ROOT, "exported_docs", "smc_3y_purified_20261220", "purified", "trades.csv"),
+)
 L1_COST = CostConfig(commission_bps=5.0, slippage_bps=5.0, stamp_duty_bps=5.0)
 
 
@@ -77,9 +87,9 @@ def build_representative_pool(db) -> List[str]:
         elif c.startswith(("60", "00")):
             main_codes.append(c)
     pool = (
-        _uniform_sample(main_codes, 44)
-        + _uniform_sample(cyb_codes, 22)
-        + _uniform_sample(kcb_codes, 14)
+        _uniform_sample(main_codes, 33)
+        + _uniform_sample(cyb_codes, 17)
+        + _uniform_sample(kcb_codes, 10)
     )
     return sorted(set(pool))
 
@@ -219,7 +229,10 @@ def run_smc_3y_csv_replay(db) -> Dict[str, Any]:
     raw_trades: List[Dict[str, Any]] = []
     if os.path.exists(SMC_3Y_CSV):
         with open(SMC_3Y_CSV, "r", encoding="utf-8-sig", errors="replace") as f:
-            reader = csv.reader(f, delimiter="\t")
+            sample_line = f.readline()
+            f.seek(0)
+            delim = "\t" if sample_line.count("\t") >= sample_line.count(",") else ","
+            reader = csv.reader(f, delimiter=delim)
             header = next(reader, None)
             for row in reader:
                 if len(row) < 15:
@@ -394,35 +407,94 @@ def run_sbbr_pool(db, pool: List[str]) -> Dict[str, Any]:
 
 
 def run_csb_pool(db, pool: List[str]) -> Dict[str, Any]:
-    from backend_core.strategies.csb.backtest_runner import run_csb_backtest
+    """使用 screen_universe_for_dates 按股票批量扫描（避免 use_trace=False 逐日重复查库）。"""
+    from backend_core.strategies.csb.backtest_runner import (
+        _future_bars,
+        _index_above_ma20_map,
+        _prior_bars,
+        _trading_dates,
+        apply_csb_market_board_filters,
+        filter_backtest_signals,
+    )
+    from backend_core.strategies.csb.config import CSBConfigManager
+    from backend_core.strategies.csb.data_loader import CSBDataLoader
+    from backend_core.strategies.csb.defense_exit import evaluate_structure_exit_rules
+    from backend_core.strategies.csb.strategy_engine import CSBStrategyEngine
+    from backend_core.strategies.execution import unfillable_limit_up
 
     t0 = time.perf_counter()
-    res = run_csb_backtest(
-        db,
-        start_date=START_DATE,
-        end_date=END_DATE,
-        use_trace=False,
-        stock_pool=pool,
-        exit_mode="structure_exit",
-    )
-    trades = [
-        {
-            "code": d["code"],
-            "entry_date": d["entry_date"],
-            "exit_date": d["exit_date"],
-            "entry_price": d["entry_price"],
-            "exit_price": d["exit_price"],
-            "exit_reason": d["exit_reason"],
-            "score": d.get("score") or 0.0,
-        }
-        for d in (res.get("details") or [])
-    ]
+    cm = CSBConfigManager()
+    cfg = cm.get_config(None, db=db)
+    bt = cfg.get("backtest") or {}
+    hz = int(bt.get("horizon_days", 10))
+    extend_hz = int((cfg.get("defense") or {}).get("extend_horizon_days") or 0)
+    fetch_hz = max(hz, extend_hz) if extend_hz > hz else hz
+
+    dates = _trading_dates(db, START_DATE, END_DATE)
+    index_ok = _index_above_ma20_map(db, dates) if bool(bt.get("require_index_above_ma20", True)) else None
+    loader = CSBDataLoader(db)
+    engine = CSBStrategyEngine(loader, cfg)
+    stocks = loader.list_a_share_candidates(stock_codes=pool)
+    allow = set(pool)
+    stocks = [(c, n) for c, n in stocks if c in allow]
+    hits_by_date, _ = engine.screen_universe_for_dates(stocks, dates, require_entry=True)
+
+    trades: List[Dict[str, Any]] = []
+    cooldown: Dict[str, str] = {}
+    board_cap = int(bt.get("max_signals_per_board") or 0)
+    for d in dates:
+        sigs = filter_backtest_signals(hits_by_date.get(d) or [], cfg)
+        sigs = apply_csb_market_board_filters(
+            sigs,
+            index_above_ma20=(None if index_ok is None else index_ok.get(d)),
+            max_signals_per_board=board_cap,
+            drop_on_weak_market=True,
+        )
+        for sig in sigs:
+            code = str(sig.get("code") or "")
+            if not code or (code in cooldown and d < cooldown[code]):
+                continue
+            future = _future_bars(db, code, d, fetch_hz)
+            if not future or not future[0].get("open") or float(future[0]["open"]) <= 0:
+                continue
+            if unfillable_limit_up(code, sig.get("close"), future[0]):
+                continue
+            entry_date = future[0]["date"]
+            entry_price = float(future[0]["open"])
+            exit_info = evaluate_structure_exit_rules(
+                entry_price=entry_price,
+                entry_low=sig.get("entry_low"),
+                channel_upper=sig.get("channel_upper"),
+                bars_after_entry=future,
+                signal_date=d,
+                config=cfg,
+                prior_bars=_prior_bars(db, code, d, 40),
+                signal_type=str(sig.get("signal_type") or ""),
+                channel_lower=sig.get("channel_lower"),
+                min_hold_bars=1,
+                base_horizon_days=hz,
+            )
+            exit_price = float(exit_info.get("exit_price") or entry_price)
+            exit_date = exit_info.get("exit_date") or entry_date
+            cooldown[code] = str(exit_date)
+            trades.append(
+                {
+                    "code": code,
+                    "entry_date": entry_date,
+                    "exit_date": exit_date,
+                    "entry_price": entry_price,
+                    "exit_price": exit_price,
+                    "exit_reason": exit_info.get("exit_reason"),
+                    "score": sig.get("score") or 0.0,
+                }
+            )
+
     return evaluate_on_l1_ruler(
-        "CSB (80池/1Y诚实基线)",
+        "CSB (60池/1Y诚实基线)",
         trades,
         db=db,
         elapsed_sec=time.perf_counter() - t0,
-        note="structure_exit 统一补算 L1 三费与逐日 MTM",
+        note="批量扫描 + structure_exit 统一补算 L1 三费与逐日 MTM",
     )
 
 
@@ -569,20 +641,33 @@ def main() -> None:
     print(f"[HonestBaseline] pool_size={len(pool)}, range={START_DATE}..{END_DATE}", flush=True)
     results: List[Dict[str, Any]] = []
 
+    # 快策略优先，且每跑完一个立即独立写盘缓存并刷新报告（防中断丢数据）
     runners = [
         ("SMC_3Y_CSV", lambda db: run_smc_3y_csv_replay(db)),
         ("RPE_TRACE", lambda db: run_rpe_from_trace(db)),
-        ("SBBR_POOL", lambda db: run_sbbr_pool(db, pool)),
-        ("GMS_POOL", lambda db: run_gms_pool(db, pool)),
+        ("SMC_POOL", lambda db: run_smc_pool(db, pool)),
         ("CSB_POOL", lambda db: run_csb_pool(db, pool)),
         ("URT_POOL", lambda db: run_urt_pool(db, pool)),
-        ("SMC_POOL", lambda db: run_smc_pool(db, pool)),
+        ("SBBR_POOL", lambda db: run_sbbr_pool(db, pool)),
+        ("GMS_POOL", lambda db: run_gms_pool(db, pool)),
     ]
+    md_path = os.path.join(OUT_DIR, "honest_baseline_report.md")
+    json_path = os.path.join(OUT_DIR, "honest_baseline_summary.json")
+
     for tag, fn in runners:
+        cache_file = os.path.join(OUT_DIR, f"cache_{tag}.json")
+        if os.path.exists(cache_file):
+            with open(cache_file, "r", encoding="utf-8") as cf:
+                res = json.load(cf)
+            print(f"[HonestBaseline] Cached {tag}: trades={res.get('trades')} elapsed={res.get('elapsed_sec')}s", flush=True)
+            results.append(res)
+            continue
         print(f"[HonestBaseline] Running {tag} ...", flush=True)
         db_s = SessionLocal()
         try:
             res = fn(db_s)
+            with open(cache_file, "w", encoding="utf-8") as cf:
+                json.dump(res, cf, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"[HonestBaseline] {tag} FAILED: {e}", flush=True)
             res = {"strategy": tag, "trades": 0, "elapsed_sec": 0.0, "note": f"ERROR: {e}"}
@@ -593,14 +678,11 @@ def main() -> None:
                 pass
         results.append(res)
         print(f"[HonestBaseline] Done {tag}: trades={res.get('trades')} elapsed={res.get('elapsed_sec')}s", flush=True)
+        with open(md_path, "w", encoding="utf-8") as f:
+            f.write(render_markdown(results, len(pool)))
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump({"pool": pool, "results": results}, f, ensure_ascii=False, indent=2)
 
-    md = render_markdown(results, len(pool))
-    md_path = os.path.join(OUT_DIR, "honest_baseline_report.md")
-    json_path = os.path.join(OUT_DIR, "honest_baseline_summary.json")
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write(md)
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump({"pool": pool, "results": results}, f, ensure_ascii=False, indent=2)
     print(f"[HonestBaseline] Report written to {md_path}", flush=True)
 
 

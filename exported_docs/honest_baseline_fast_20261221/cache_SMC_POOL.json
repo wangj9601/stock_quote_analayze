@@ -1,0 +1,6 @@
+{
+  "strategy": "SMC (80池/1Y诚实基线)",
+  "trades": 0,
+  "elapsed_sec": 192.95,
+  "note": "已含 P0-5 TP1防误扫 + P0-6 局部前复权锚点净化"
+}

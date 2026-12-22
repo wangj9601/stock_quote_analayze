@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+from backend_core.strategies.exit_engine.primitives import calc_historical_atr
+
 from .config import CSB_BREAKOUT, CSB_DISTRIBUTE, CSB_FALSE_BREAK, CSB_PROBE, CSB_STOP, CSB_TRAIL
 from .indicators import _f, bar_body_pct, sma, upper_shadow_ratio
 
@@ -206,6 +208,13 @@ def evaluate_structure_exit_rules(
     lock_gain = max(0.0, float(dcfg.get("profit_lock_gain", 0.10)))
     lock_floor_pct = max(0.0, float(dcfg.get("profit_lock_floor_pct", 0.05)))
     lock_giveback = max(0.0, float(dcfg.get("profit_lock_giveback_pct", 0.08)))
+    lock_partial_ratio = min(0.8, max(0.0, float(dcfg.get("profit_lock_partial_ratio", 0.0) or 0.0)))
+    if bool(dcfg.get("use_atr_giveback", False)) and prior_bars and entry_price > 0:
+        hist_atr = calc_historical_atr(prior_bars, period=int(dcfg.get("atr_period", 14) or 14))
+        if hist_atr is not None and hist_atr > 0:
+            atr_pct = hist_atr / float(entry_price)
+            mult = float(dcfg.get("atr_giveback_mult", 2.0) or 2.0)
+            lock_giveback = max(0.04, min(0.12, atr_pct * mult))
     swing_w = int(dcfg.get("swing_window", 2))
     cf_buf = max(0.0, float(dcfg.get("channel_fail_buffer_pct", 0.015)))
     cf_confirm = max(1, int(dcfg.get("channel_fail_confirm_days", 3)))
@@ -268,7 +277,22 @@ def evaluate_structure_exit_rules(
     held_bars = 0
     trail_armed = False
     extended = False
+    partial_taken = False
+    partial_exit_px: Optional[float] = None
+    partial_exit_dt: Optional[str] = None
     total_bars = len(bars_after_entry)
+
+    def _blend_exit(res: Dict[str, Any]) -> Dict[str, Any]:
+        if partial_taken and partial_exit_px is not None and lock_partial_ratio > 0:
+            rem_px = float(res.get("exit_price") or entry_price)
+            blended = lock_partial_ratio * float(partial_exit_px) + (1.0 - lock_partial_ratio) * rem_px
+            res["partial_taken"] = True
+            res["partial_ratio"] = round(lock_partial_ratio, 4)
+            res["partial_exit_price"] = round(float(partial_exit_px), 4)
+            res["partial_exit_date"] = partial_exit_dt
+            res["remain_exit_price"] = round(rem_px, 4)
+            res["exit_price"] = round(blended, 4)
+        return res
 
     for idx_bar, bar in enumerate(bars_after_entry):
         cl = _f(bar.get("close")) or entry_price
@@ -343,6 +367,10 @@ def evaluate_structure_exit_rules(
         # 用前序最高价判断武装，当日新高留到收盘后再计入，避免同一根 K 线冲高回落即跟踪离场。
         peak_gain = float(running_high) / float(entry_price) - 1.0 if entry_price > 0 else 0.0
         profit_locked = lock_gain > 0 and peak_gain >= lock_gain
+        if profit_locked and lock_partial_ratio > 0 and not partial_taken:
+            partial_taken = True
+            partial_exit_px = float(entry_price) * (1.0 + lock_gain)
+            partial_exit_dt = bar_date
         if running_high >= float(entry_price) * (1.0 + arm_gain):
             trail_armed = True
             floor = float(entry_price) * (1.0 + arm_gain)
@@ -367,7 +395,7 @@ def evaluate_structure_exit_rules(
                     level = max(level, peak_stop)
 
             if giveback_hit or cl <= floor or (ratchet is not None and cl < ratchet):
-                return {
+                return _blend_exit({
                     "exit_reason": "ma_trail",
                     "signal_type": CSB_TRAIL,
                     "exit_date": bar_date,
@@ -376,7 +404,7 @@ def evaluate_structure_exit_rules(
                     "trail_kind": "profit_lock" if profit_locked else "armed",
                     "profit_locked": bool(profit_locked),
                     "peak_gain": round(peak_gain, 4),
-                }
+                })
 
         running_high = max(running_high, hi)
         path.append(bar)
@@ -403,12 +431,12 @@ def evaluate_structure_exit_rules(
 
     last = bars_after_entry[-1] if bars_after_entry else {}
     exit_px = _f(last.get("close")) or entry_price
-    return {
+    return _blend_exit({
         "exit_reason": "horizon_end",
         "exit_date": str(last.get("date") or "")[:10],
         "exit_price": exit_px,
         "extended": bool(extended),
-    }
+    })
 
 
 def evaluate_risk_exit_rules(

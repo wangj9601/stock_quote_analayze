@@ -19,6 +19,10 @@ RAW_HEADER_ZH: Dict[str, str] = {
     "squeeze_pct": "粘合带宽(%)",
     "touch_count": "回踩次数",
     "vol_expand_mult": "放量倍数",
+    "up_down_vol_ratio": "威科夫涨跌量比",
+    "multi_day_spring_ok": "多日Spring洗盘",
+    "poc_dist_pct": "POC筹码偏离度",
+    "poc_tag": "筹码峰标签",
     "channel_upper": "通道上轨",
     "channel_lower": "通道下轨",
     "horizon_pnl_pct": "满观察期盈亏(%)",
@@ -100,6 +104,26 @@ def flatten_score_factors(sig: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     # PROBE 无放量倍数时，用 5/20 量比回填，便于导出与分桶
     if out.get("vol_expand_mult") is None and vr is not None:
         out["vol_expand_mult"] = _round(vr, 4)
+    setup_d = (sig.get("detail") or {}).get("setup") if isinstance(sig.get("detail"), dict) else {}
+    setup_d = setup_d if isinstance(setup_d, dict) else {}
+    wyckoff_rv = _f(sig.get("up_down_vol_ratio"))
+    if wyckoff_rv is None:
+        wyckoff_rv = _f(setup_d.get("up_down_vol_ratio"))
+    if wyckoff_rv is None and isinstance(setup_d.get("wyckoff"), dict):
+        wyckoff_rv = _f(setup_d["wyckoff"].get("up_down_vol_ratio"))
+    out["up_down_vol_ratio"] = _round(wyckoff_rv, 4)
+    mds = sig.get("multi_day_spring_ok")
+    if mds is None:
+        mds = setup_d.get("multi_day_spring_ok")
+    out["multi_day_spring_ok"] = bool(mds) if mds is not None else None
+    poc_dist = _f(sig.get("poc_dist_pct"))
+    if poc_dist is None:
+        poc_dist = _f(setup_d.get("poc_dist_pct"))
+    out["poc_dist_pct"] = _round(poc_dist, 4)
+    poc_tag = sig.get("poc_tag")
+    if poc_tag is None:
+        poc_tag = setup_d.get("poc_tag")
+    out["poc_tag"] = poc_tag
     out["channel_upper"] = _round(_f(sig.get("channel_upper")), 4)
     out["channel_lower"] = _round(_f(sig.get("channel_lower")), 4)
     return out
@@ -177,8 +201,27 @@ def assign_score_buckets(details: Sequence[Dict[str, Any]]) -> Dict[str, Dict[st
 
 _FACTOR_BIN_SPECS = [
     ("squeeze_days", "粘合天数", [(None, 15.0, "<15"), (15.0, 20.0, "[15,20)"), (20.0, None, "≥20")]),
-    ("vol_expand_mult", "放量倍数", [(None, 2.0, "<2"), (2.0, 2.5, "[2,2.5)"), (2.5, None, "≥2.5")]),
+    (
+        "vol_expand_mult",
+        "放量倍数",
+        [(None, 1.6, "<1.6"), (1.6, 2.8, "[1.6,2.8)"), (2.8, 3.5, "[2.8,3.5)"), (3.5, None, "≥3.5(天量)")],
+    ),
     ("touch_count", "回踩次数", [(None, 2.0, "<2"), (2.0, 3.0, "[2,3)"), (3.0, None, "≥3")]),
+    (
+        "up_down_vol_ratio",
+        "威科夫涨跌量比",
+        [(None, 1.0, "<1.0(跌放涨缩)"), (1.0, 1.15, "[1.0,1.15)"), (1.15, 1.3, "[1.15,1.3)"), (1.3, None, "≥1.3(强吸筹)")],
+    ),
+    (
+        "multi_day_spring_ok",
+        "多日Spring洗盘",
+        [(None, 0.5, "无多日Spring"), (0.5, None, "有多日Spring")],
+    ),
+    (
+        "poc_dist_pct",
+        "POC筹码偏离度",
+        [(None, 0.03, "≤3%(强重合)"), (0.03, 0.06, "3%~6%"), (0.06, None, ">6%(偏离)")],
+    ),
 ]
 
 

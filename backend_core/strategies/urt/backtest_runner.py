@@ -1710,12 +1710,23 @@ def run_urt_backtest(
                 partial_exit_price = None
                 partial_exit_date = None
                 partial_taken = False
+                struct_ts_en = bool(cfg.get("structure_time_stop_enabled", False))
+                risk_cfg_u = cfg.get("risk") if isinstance(cfg.get("risk"), dict) else {}
+                struct_down_days = int(risk_cfg_u.get("time_stop_down_days") or 3)
+                struct_down_min_loss = float(risk_cfg_u.get("time_stop_min_loss_pct") or 4.0) / 100.0
+                struct_closes: List[float] = []
+                defer_ld_u = bool(cfg.get("defer_on_limit_down", False))
+                prev_cl_u = entry_price
+                if struct_ts_en or defer_ld_u:
+                    from backend_core.strategies.exit_engine import unfillable_limit_down as _urt_ld
+                    from backend_core.strategies.exit_engine.primitives import evaluate_time_stop as _urt_ts
 
                 for bi, bar in enumerate(future):
                     cl = bar.get("close")
                     if cl is None:
                         cl = bar.get("open") if bar.get("open") is not None else entry_price
                     cl_f = float(cl)
+                    struct_closes.append(cl_f)
                     op_raw = bar.get("open")
                     op_f = float(op_raw) if op_raw is not None else None
                     hi = bar.get("high")
@@ -1724,6 +1735,10 @@ def run_urt_backtest(
                     hi_f = float(hi)
                     if bi == 0:
                         peak_hold = max(peak_hold, hi_f, cl_f)
+                        prev_cl_u = cl_f
+                        continue
+                    if defer_ld_u and _urt_ld(code, prev_cl_u, bar):
+                        prev_cl_u = cl_f
                         continue
                     # intraday 保留同日最高价参与判定；next_day/close 仅用前序 peak_hold 防同日反杀
                     if arm_mode_cfg == "intraday":
@@ -1761,8 +1776,25 @@ def run_urt_backtest(
                         stop_basis=cur_stop_basis,
                     )
                     if not hit_exit:
+                        if struct_ts_en and not partial_taken:
+                            ts_r = _urt_ts(
+                                bars_held=bi,
+                                entry_price=entry_price,
+                                last_close=cl_f,
+                                max_hold_without_progress=0,
+                                recent_closes=struct_closes,
+                                consecutive_down_days=struct_down_days,
+                                down_streak_min_loss_pct=struct_down_min_loss,
+                            )
+                            if ts_r:
+                                exit_date = bar.get("date") or exit_date
+                                exit_price = cl_f
+                                exit_reason = ts_r
+                                bars_held = bi + 1
+                                break
                         if arm_mode_cfg != "intraday":
                             peak_hold = max(peak_hold, hi_f, cl_f)
+                        prev_cl_u = cl_f
                         continue
 
                     reason = str(hit_exit.get("exit_reason") or "structure_exit")

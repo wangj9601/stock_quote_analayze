@@ -72,6 +72,8 @@ EXIT_REASON_LABELS_ZH: Dict[str, str] = {
     "tp2_liquidity": "TP2流动性止盈",
     "ma_trail": "均线跟踪止盈",
     "bearish_choch": "看跌CHOCH离场",
+    "time_stop": "时间止损离场",
+    "exit_blocked": "跌停阻塞强平",
     "target_hit": "触及目标止盈",
     "stop_loss": "止损离场",
     "no_future_bars": "无后续K线",
@@ -142,6 +144,30 @@ DEFAULT_SMC_CONFIG: Dict[str, Any] = {
         "max_hold_days": 20,
     },
 }
+
+# P2 3年全市场实证胜出模板（SMC-A2）：MTM收益 +4.48%->+6.13%、最大回撤 13.43%->12.56%、Sharpe 0.22->0.29
+SMC_V2_EXIT_OVERLAY: Dict[str, Any] = {
+    "exit": {
+        "time_stop_days": 12,
+        "time_stop_min_gain_pct": 0.02,
+        "tp1_partial_exit_enabled": False,
+        "defer_on_limit_down": True,
+        "max_exit_delay_days": 5,
+        "apply_l1_cost": True,
+        "commission_bps": 5.0,
+        "slippage_bps": 5.0,
+        "stamp_duty_bps": 5.0,
+    },
+}
+
+
+def get_smc_v2_exit_config(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """返回基于 3 年全市场 A/B 实证固化的 SMC v2 出场配置（不得覆盖 DEFAULT_SMC_CONFIG）。"""
+    src = copy.deepcopy(base) if isinstance(base, dict) else copy.deepcopy(DEFAULT_SMC_CONFIG)
+    exit_cur = dict(src.get("exit") or {})
+    exit_cur.update(copy.deepcopy(SMC_V2_EXIT_OVERLAY["exit"]))
+    src["exit"] = exit_cur
+    return src
 
 
 def filter_signal_row_by_config(row: Dict[str, Any], cfg: Dict[str, Any]) -> bool:

@@ -28,6 +28,45 @@ CANONICAL_CONFIG_NAMES = frozenset(
 )
 _CACHE: Dict[int, Dict] = {}
 
+# P2 百度云单变量 A/B 实证胜出组合（G2 收盘确认止损+1R武装 + G4 大盘MA20闸门）：
+# 相对旧基线：MTM 累计由 -11.73% 改善至 -3.91%，大盘 MA20 闸门进一步将最大回撤腰斩至 11.49%
+GMS_V2_EXIT_OVERLAY: Dict[str, Any] = {
+    "exit": {
+        "stop_trigger": "close",
+        "stop_loss_pct": 0.06,
+        "trail_arm_r": 1.0,
+        "use_atr_stop": False,
+        "trail_stop_mode": "percent",
+        "trail_pct": 0.08,
+        "breakeven_trigger_r": 1.0,
+        "profit_lock_trigger_r": 2.0,
+        "profit_lock_r": 0.5,
+        "partial_take_profit_r": 2.0,
+        "partial_take_ratio": 0.4,
+        "time_stop_bars": 15,
+        "defer_on_limit_down": True,
+        "max_exit_delay_days": 5,
+        "commission_bps": 5.0,
+        "slippage_bps": 5.0,
+        "stamp_duty_bps": 5.0,
+    },
+    "index_gate": {
+        "enabled": True,
+        "index_code": "000001.SH",
+        "ma_period": 20,
+    },
+}
+
+
+def get_gms_v2_exit_config(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """返回基于 P2 A/B 实证固化的 GMS v2 出场与大盘闸门配置（不覆盖 get_default_config）。"""
+    src = copy.deepcopy(base) if isinstance(base, dict) else GMSConfigManager().get_default_config()
+    exit_cur = dict(src.get("exit") or {})
+    exit_cur.update(copy.deepcopy(GMS_V2_EXIT_OVERLAY["exit"]))
+    src["exit"] = exit_cur
+    src["index_gate"] = copy.deepcopy(GMS_V2_EXIT_OVERLAY["index_gate"])
+    return src
+
 
 class GMSConfigManager:
     """GMS 配置管理器：支持多版本参数快照。"""

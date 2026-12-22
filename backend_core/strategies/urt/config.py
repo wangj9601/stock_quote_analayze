@@ -14,6 +14,22 @@ logger = logging.getLogger(__name__)
 
 _CACHE: Dict[int, Dict[str, Any]] = {}
 
+# P2 全市场 335 笔实证胜出模板（URT-U3）：对照诚实基线 next_day，MTM +17.41%->+20.98%、Sharpe 0.79->0.91、Calmar 1.23->1.42
+URT_V2_EXIT_OVERLAY: Dict[str, Any] = {
+    "structure_protect_arm_mode": "next_day",
+    "structure_protect_tiered_trail_enabled": True,
+    "structure_time_stop_enabled": True,
+    "defer_on_limit_down": True,
+    "backtest_round_trip_cost_pct": 0.0025,
+}
+
+
+def get_urt_v2_exit_config(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """返回基于全市场 335 笔 A/B 实证固化的 URT v2 出场配置（不污染 get_default_config）。"""
+    src = deepcopy(base) if isinstance(base, dict) else URTConfigManager().get_default_config()
+    src.update(deepcopy(URT_V2_EXIT_OVERLAY))
+    return src
+
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     out = deepcopy(base)

@@ -50,6 +50,16 @@ def get_default_csb_config() -> Dict[str, Any]:
             "pierce_min_pct": 0.01,
             "pierce_max_pct": 0.02,
             "vol_ratio_max": 0.55,
+            "multi_day_lookback": 15,
+            "multi_day_recover_days": 3,
+            "multi_day_pierce_min_pct": 0.005,
+            "multi_day_pierce_max_pct": 0.08,
+            "include_multi_day_in_spring_ok": False,
+            "require_multi_day_spring": False,
+        },
+        "wyckoff": {
+            "lookback": 20,
+            "min_up_down_vol_ratio": None,
         },
         "turnover": {
             "min_avg_20": 1.0,
@@ -148,6 +158,57 @@ def get_default_csb_config() -> Dict[str, Any]:
             },
         },
     }
+
+
+# P2 全市场 734 笔实证胜出模板（CSB-C3）：MTM 累计 +48.54%->+54.19%、Sharpe 0.87->0.95、最大回撤稳锁 17.09%
+CSB_V2_EXIT_OVERLAY: Dict[str, Any] = {
+    "defense": {
+        "profit_lock_partial_ratio": 0.40,
+        "use_atr_giveback": True,
+        "atr_giveback_mult": 2.0,
+    },
+    "backtest": {
+        "apply_l1_cost": True,
+        "commission_bps": 5.0,
+        "slippage_bps": 5.0,
+        "stamp_duty_bps": 5.0,
+    },
+}
+
+
+def get_csb_v2_exit_config(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """返回基于全市场 734 笔 A/B 实证固化的 CSB v2 出场配置（不污染 get_default_csb_config）。"""
+    src = copy.deepcopy(base) if isinstance(base, dict) else get_default_csb_config()
+    for section, vals in CSB_V2_EXIT_OVERLAY.items():
+        cur = dict(src.get(section) or {})
+        cur.update(copy.deepcopy(vals))
+        src[section] = cur
+    return src
+
+
+# 4 年全市场实证胜出模板（2022-08~2026-12，structure_exit）：
+# 严格基线(分≥80)：胜率 52.2%->59.7%，均盈亏 +1.61%->+2.22%，失效止损 33.3%->30.6%；
+# 宽样本池(分≥50)：胜率 51.7%->62.4%，均盈亏 +1.01%->+2.02%，失效止损 35.6%->30.7%。
+CSB_V3_WYCKOFF_SPRING_OVERLAY: Dict[str, Any] = {
+    "wyckoff": {
+        "lookback": 20,
+        "min_up_down_vol_ratio": 0.9,
+    },
+    "spring": {
+        "include_multi_day_in_spring_ok": True,
+        "require_multi_day_spring": True,
+    },
+}
+
+
+def get_csb_v3_wyckoff_spring_config(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """返回基于 4 年全市场实证固化的威科夫量价(>=0.9) + 多日 Spring 洗盘配置。"""
+    src = copy.deepcopy(base) if isinstance(base, dict) else get_default_csb_config()
+    for section, vals in CSB_V3_WYCKOFF_SPRING_OVERLAY.items():
+        cur = dict(src.get(section) or {})
+        cur.update(copy.deepcopy(vals))
+        src[section] = cur
+    return src
 
 
 class CSBConfigManager:
@@ -407,7 +468,7 @@ class CSBConfigManager:
             if key in overrides and overrides[key] is not None:
                 cfg[key] = overrides[key]
         for sect in (
-            "channel", "ma250", "spring", "turnover", "dry_vol", "entry",
+            "channel", "ma250", "spring", "wyckoff", "turnover", "dry_vol", "entry",
             "position", "defense", "scan", "backtest", "premium",
         ):
             if overrides.get(sect) is not None:
