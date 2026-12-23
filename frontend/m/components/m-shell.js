@@ -90,9 +90,9 @@
         if (win.BuiltinAgent) return Promise.resolve(win.BuiltinAgent);
         if (agentLoading) return agentLoading;
         var prefix = assetPrefix();
-        loadCssOnce(prefix + 'css/agent_drawer.css?v=20261223b');
-        loadCssOnce('css/m-agent.css?v=20261223b');
-        agentLoading = loadScriptOnce(prefix + 'js/agent_drawer.js?v=20261223b').then(function () {
+        loadCssOnce(prefix + 'css/agent_drawer.css?v=20261223e');
+        loadCssOnce('/m/css/m-agent.css?v=20261223e');
+        agentLoading = loadScriptOnce(prefix + 'js/agent_drawer.js?v=20261223e').then(function () {
             if (win.BuiltinAgent && typeof win.BuiltinAgent.init === 'function') {
                 win.BuiltinAgent.init();
             }
@@ -130,7 +130,13 @@
     }
 
     function esc(s) {
-        return win.MFormat ? win.MFormat.escapeHtml(s) : String(s || '');
+        if (win.MFormat) return win.MFormat.escapeHtml(s);
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function getUserInitial() {
@@ -197,7 +203,7 @@
                 var all = JSON.parse(cached);
                 if (Array.isArray(all) && all.length) {
                     var matched = all.filter(function (s) {
-                        var c = String(s.code || '').toLowerCase();
+                        var c = String(s.code || s.symbol || '').toLowerCase();
                         var n = String(s.name || '').toLowerCase();
                         return c.indexOf(kwLower) !== -1 || n.indexOf(kwLower) !== -1;
                     }).slice(0, 20);
@@ -238,6 +244,7 @@
             var cancelBtn = searchOverlay.querySelector('.m-search-cancel');
             var bodyEl = searchOverlay.querySelector('.m-search-body');
             var debounceTimer = null;
+            var searchReqId = 0;
 
             function renderHistory() {
                 var hist = getSearchHistory();
@@ -281,21 +288,27 @@
             }
 
             function closeSearch() {
+                searchReqId++;
+                if (debounceTimer) { win.clearTimeout(debounceTimer); debounceTimer = null; }
                 searchOverlay.classList.remove('open');
-                doc.body.classList.remove('m-scroll-locked');
+                if (win.MScrollLock) win.MScrollLock.unlock('search');
+                else doc.body.classList.remove('m-scroll-locked');
             }
 
             cancelBtn.addEventListener('click', closeSearch);
             inputEl.addEventListener('input', function () {
                 var val = inputEl.value.trim();
+                searchReqId++;
                 if (debounceTimer) win.clearTimeout(debounceTimer);
                 if (!val) {
                     renderHistory();
                     return;
                 }
+                var myReqId = searchReqId;
                 debounceTimer = win.setTimeout(async function () {
                     bodyEl.innerHTML = '<div class="m-state-box"><div class="m-state-desc">搜索中...</div></div>';
                     var list = await searchStocks(val);
+                    if (myReqId !== searchReqId || inputEl.value.trim() !== val || !searchOverlay.classList.contains('open')) return;
                     if (!list.length) {
                         bodyEl.innerHTML = '<div class="m-state-box"><div class="m-state-title">未找到匹配标的</div><div class="m-state-desc">请检查股票代码或名称</div></div>';
                         return;
@@ -326,7 +339,8 @@
         }
 
         searchOverlay.classList.add('open');
-        doc.body.classList.add('m-scroll-locked');
+        if (win.MScrollLock) win.MScrollLock.lock('search');
+        else doc.body.classList.add('m-scroll-locked');
         searchOverlay._openInit();
     }
 

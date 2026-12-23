@@ -63,9 +63,23 @@
                 var d = row.date || row.trade_date || '--';
                 var card = doc.createElement('div');
                 card.className = 'm-card';
-                var keys = Object.keys(row).filter(function (k) {
-                    return k.toLowerCase().indexOf(curCat) !== -1 && row[k] != null;
+                var CAT_KEYS = {
+                    ma: ['ma5', 'ma10', 'ma20', 'ma30', 'ma60', 'ma120', 'ma200'],
+                    macd: ['macd', 'dif', 'dea', 'macd_dif', 'macd_dea', 'macd_hist', 'macd_bar'],
+                    kdj: ['k', 'd', 'j', 'kdj_k', 'kdj_d', 'kdj_j'],
+                    rsi: ['rsi', 'rsi6', 'rsi12', 'rsi24'],
+                    boll: ['boll_upper', 'boll_mid', 'boll_lower', 'upper', 'mid', 'lower']
+                };
+                var keys = (CAT_KEYS[curCat] || []).filter(function (k) {
+                    return row[k] != null;
                 }).slice(0, 4);
+                if (!keys.length) {
+                    keys = Object.keys(row).filter(function (k) {
+                        var kl = k.toLowerCase();
+                        if (curCat === 'ma') return /^ma\d+$/.test(kl) && row[k] != null;
+                        return kl.indexOf(curCat) !== -1 && row[k] != null;
+                    }).slice(0, 4);
+                }
                 if (!keys.length) {
                     keys = Object.keys(row).filter(function (k) {
                         return k !== 'date' && k !== 'trade_date' && row[k] != null;

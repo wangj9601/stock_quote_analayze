@@ -74,12 +74,28 @@
             });
             resizeObserver.observe(canvasEl);
         }
-        win.addEventListener('orientationchange', resize);
+        var orientTimer = null;
+        function onOrientationChange() {
+            if (orientTimer) win.clearTimeout(orientTimer);
+            orientTimer = win.setTimeout(resize, 180);
+        }
+        function onKeyDown(e) {
+            if (e.key === 'Escape' && isFullscreen) {
+                toggleFullscreen();
+            }
+        }
+        win.addEventListener('orientationchange', onOrientationChange);
+        doc.addEventListener('keydown', onKeyDown);
 
         function toggleFullscreen() {
             isFullscreen = !isFullscreen;
             containerEl.classList.toggle('m-chart-fullscreen', isFullscreen);
-            doc.body.classList.toggle('m-scroll-locked', isFullscreen);
+            if (win.MScrollLock) {
+                if (isFullscreen) win.MScrollLock.lock('chart-fs');
+                else win.MScrollLock.unlock('chart-fs');
+            } else {
+                doc.body.classList.toggle('m-scroll-locked', isFullscreen);
+            }
             if (fsBtn) {
                 fsBtn.textContent = isFullscreen ? '✕' : '⛶';
                 fsBtn.setAttribute('aria-label', isFullscreen ? '退出全屏' : '全屏看图');
@@ -134,10 +150,13 @@
                 disposed = true;
                 if (isFullscreen) {
                     containerEl.classList.remove('m-chart-fullscreen');
-                    doc.body.classList.remove('m-scroll-locked');
+                    if (win.MScrollLock) win.MScrollLock.unlock('chart-fs');
+                    else doc.body.classList.remove('m-scroll-locked');
                 }
                 if (resizeObserver) resizeObserver.disconnect();
-                win.removeEventListener('orientationchange', resize);
+                if (orientTimer) win.clearTimeout(orientTimer);
+                win.removeEventListener('orientationchange', onOrientationChange);
+                doc.removeEventListener('keydown', onKeyDown);
                 if (chart) {
                     try { chart.dispose(); } catch (_) {}
                     chart = null;

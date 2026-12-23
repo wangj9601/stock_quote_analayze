@@ -163,38 +163,38 @@
         },
         pvfrs: {
             name: 'PVFRS 策略',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_pvfrs_trace.html',
             buildUrl: function (f) {
                 return '/api/screening/pvfrs-strategy?scope=' + encodeURIComponent(f.scope === 'watchlist' ? 'watchlist' : 'all');
             }
         },
         'cyb-midline': {
             name: '创业板中线',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_cyb_midline_trace.html',
             slow: true,
             buildUrl: function () { return '/api/screening/cyb-midline-strategy?months=4'; }
         },
         'parking-apron': {
             name: '停机坪',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_parking_apron_trace.html',
             slow: true,
             buildUrl: function () { return '/api/screening/parking-apron-strategy'; }
         },
         'backtrace-ma250': {
             name: '回踩年线',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_backtrace_ma250_trace.html',
             slow: true,
             buildUrl: function () { return '/api/screening/backtrace-ma250-strategy'; }
         },
         'high-tight-flag': {
             name: '高而窄的旗形',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_high_tight_flag_trace.html',
             slow: true,
             buildUrl: function () { return '/api/screening/high-tight-flag-strategy'; }
         },
         'one-yang-three-lines': {
             name: '一阳穿三线',
-            tracePage: 'stock_urt_trace.html',
+            tracePage: 'stock_one_yang_trace.html',
             slow: true,
             buildUrl: function () {
                 return '/api/screening/one-yang-three-lines?min_increase_percent=3&min_body_ratio=0.7&min_cross_lines=3&min_volume_ratio=2&min_turnover_rate=3&max_turnover_rate=10&recent_days=1&ma_periods=5,10,20,30';
@@ -280,11 +280,16 @@
             var ms = Number(state.filters.minScore);
             list = list.filter(function (x) { return x.score == null || Number(x.score) >= ms; });
         }
+        function toNumOr(v, fallback) {
+            if (v == null || v === '' || typeof v === 'boolean') return fallback;
+            var n = Number(v);
+            return isFinite(n) ? n : fallback;
+        }
         list.sort(function (a, b) {
-            if (state.sortKey === 'score') return (Number(b.score) || -999) - (Number(a.score) || -999);
-            if (state.sortKey === 'pct_desc') return (Number(b.pct) || -999) - (Number(a.pct) || -999);
-            if (state.sortKey === 'pct_asc') return (Number(a.pct) || 999) - (Number(b.pct) || 999);
-            if (state.sortKey === 'price_desc') return (Number(b.price) || -999) - (Number(a.price) || -999);
+            if (state.sortKey === 'score') return toNumOr(b.score, -999) - toNumOr(a.score, -999);
+            if (state.sortKey === 'pct_desc') return toNumOr(b.pct, -999) - toNumOr(a.pct, -999);
+            if (state.sortKey === 'pct_asc') return toNumOr(a.pct, 999) - toNumOr(b.pct, 999);
+            if (state.sortKey === 'price_desc') return toNumOr(b.price, -999) - toNumOr(a.price, -999);
             return 0;
         });
         return list;
@@ -292,7 +297,7 @@
 
     function openDetailDrawer(item) {
         var cfg = STRATEGIES[state.strategy] || STRATEGIES.urt;
-        var qs = 'code=' + encodeURIComponent(item.code) + '&name=' + encodeURIComponent(item.name);
+        var qs = 'code=' + encodeURIComponent(item.code) + '&name=' + encodeURIComponent(item.name) + (state.filters.scope === 'hk' ? '&market=hk' : '');
         var entries = Object.entries(item.raw || {}).filter(function (kv) {
             return kv[1] != null && typeof kv[1] !== 'object';
         }).slice(0, 18);
@@ -339,7 +344,7 @@
                 card.className = 'm-card';
                 card.style.marginBottom = '10px';
                 var cfg = STRATEGIES[state.strategy];
-                var qs = 'code=' + encodeURIComponent(item.code) + '&name=' + encodeURIComponent(item.name);
+                var qs = 'code=' + encodeURIComponent(item.code) + '&name=' + encodeURIComponent(item.name) + (state.filters.scope === 'hk' ? '&market=hk' : '');
                 card.innerHTML =
                     '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
                         '<div style="min-width:0;flex:1;">' +
@@ -379,7 +384,7 @@
                             source: OBSERVE_SOURCE[state.strategy] || 'stock_analysis',
                             code: item.code,
                             name: item.name,
-                            market: 'CN',
+                            market: state.filters.scope === 'hk' ? 'HK' : 'CN',
                             signal_date: item.tradeDate || null,
                             snapshot: item.raw || {}
                         });

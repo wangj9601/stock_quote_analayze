@@ -29,7 +29,8 @@
         pageSize: 40,
         items: [],
         total: 0,
-        loading: false
+        loading: false,
+        rankReqId: 0
     };
 
     var RANK_PILLS = [
@@ -288,7 +289,8 @@
     }
 
     async function loadRanking(append) {
-        if (state.loading) return;
+        if (append && state.loading) return;
+        var myReq = ++state.rankReqId;
         state.loading = true;
         var heat = doc.getElementById('mMarketsBoardHeat');
         var listWrap = doc.getElementById('mMarketsListWrap');
@@ -302,18 +304,21 @@
                 ? '/api/stock/hk_quote_board_list?ranking_type=' + encodeURIComponent(rankType) + '&page=' + state.page + '&page_size=' + state.pageSize
                 : '/api/stock/quote_board_list?ranking_type=' + encodeURIComponent(rankType) + '&market=all&page=' + state.page + '&page_size=' + state.pageSize;
             var res = await win.MApi.get(url, { skipRedirect: true });
+            if (myReq !== state.rankReqId) return;
             var list = win.MParse.pickList(res);
             state.total = (res && res.total) || list.length;
             state.items = append ? state.items.concat(list) : list;
             renderRankingList();
         } catch (err) {
+            if (myReq !== state.rankReqId) return;
             if (!append) {
                 win.MUI.renderError(listWrap, err.message, function () { loadRanking(false); });
             } else {
+                state.page = Math.max(1, state.page - 1);
                 win.MUI.toast('加载更多失败：' + err.message, 'error');
             }
         } finally {
-            state.loading = false;
+            if (myReq === state.rankReqId) state.loading = false;
         }
     }
 
@@ -799,7 +804,7 @@
                         '<div class="m-card" style="margin-bottom:10px;">' +
                             '<div class="m-card-header" style="margin-bottom:8px;">' +
                                 '<div class="m-card-title">相对轮动</div>' +
-                                '<span style="font-size:11px;color:var(--m-text-muted)">' + esc(dates[state.rotationIndex] || '') +
+                                '<span id="mRotationDateLabel" style="font-size:11px;color:var(--m-text-muted)">' + esc(dates[state.rotationIndex] || '') +
                                     ' · 相对' + esc(rotData.benchmark_name || '沪深300') + '</span>' +
                             '</div>' +
                             '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">横轴相对强弱，纵轴相对动量。拖动日期可回看轨迹。</div>' +
@@ -807,9 +812,13 @@
                             '<div id="mMarketsChart"></div>' +
                         '</div>';
                     var slider = doc.getElementById('mRotationSlider');
+                    var dateLbl = doc.getElementById('mRotationDateLabel');
                     if (slider) {
                         slider.addEventListener('input', function () {
                             state.rotationIndex = Number(slider.value) || 0;
+                            if (dateLbl) {
+                                dateLbl.textContent = (dates[state.rotationIndex] || '') + ' · 相对' + (rotData.benchmark_name || '沪深300');
+                            }
                             renderRotationChart();
                         });
                     }
@@ -864,10 +873,13 @@
                     var name = s.name || code;
                     var pct = s.change_percent;
                     var href = '/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
+                    var netVal = Number(s.net_value);
+                    var netLabel = (isFinite(netVal) && netVal < 0) ? '净卖 ' : '净买 ';
+                    var netCls = isFinite(netVal) ? win.MFormat.trendClass(netVal) : '';
                     return '<a class="m-quote-row" href="' + href + '">' +
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
-                        '<div class="m-quote-code m-num m-ellipsis">' + esc(code) + (s.reason ? (' · ' + s.reason) : '') + '</div></div>' +
-                        '<div class="m-quote-mid"><div class="m-quote-sub m-num">净买 ' + esc(fmtYi(s.net_value)) + '亿</div></div>' +
+                        '<div class="m-quote-code m-num m-ellipsis">' + esc(code) + (s.reason ? (' · ' + esc(s.reason)) : '') + '</div></div>' +
+                        '<div class="m-quote-mid"><div class="m-quote-sub m-num ' + netCls + '">' + netLabel + esc(fmtYi(s.net_value)) + '亿</div></div>' +
                         '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
                 }));
                 return;

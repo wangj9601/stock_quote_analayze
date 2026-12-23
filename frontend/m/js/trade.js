@@ -97,8 +97,9 @@
                 '<button type="button" class="m-btn m-btn-gold" style="flex:1" data-act="save">保存计划</button>'
         });
 
+        var savePlanBtn = drawer.footerEl.querySelector('[data-act="save"]');
         drawer.footerEl.querySelector('[data-act="cancel"]').addEventListener('click', drawer.close);
-        drawer.footerEl.querySelector('[data-act="save"]').addEventListener('click', async function () {
+        savePlanBtn.addEventListener('click', async function () {
             var form = drawer.bodyEl.querySelector('#mPlanForm');
             var code = form.stock_code.value.trim();
             var name = form.stock_name.value.trim();
@@ -106,14 +107,27 @@
                 win.MUI.toast('请输入股票代码', 'warn');
                 return;
             }
+            var buyPrice = form.buy_price.value !== '' ? Number(form.buy_price.value) : null;
+            var stopLoss = form.stop_loss.value !== '' ? Number(form.stop_loss.value) : null;
+            if (buyPrice !== null && (!isFinite(buyPrice) || buyPrice <= 0)) {
+                win.MUI.toast('买入价须为大于 0 的数字', 'warn');
+                return;
+            }
+            if (stopLoss !== null && (!isFinite(stopLoss) || stopLoss <= 0)) {
+                win.MUI.toast('止损价须为大于 0 的数字', 'warn');
+                return;
+            }
+            savePlanBtn.disabled = true;
             try {
+                var isHkCode = /^\d{5}$/.test(code) || /\.hk$/i.test(code);
                 await win.MApi.post('/api/stock/trade-observe/add', {
                     code: code,
                     name: name || code,
+                    market: isHkCode ? 'HK' : 'CN',
                     source: 'stock_analysis',
                     extra: {
-                        buy_price: form.buy_price.value ? Number(form.buy_price.value) : null,
-                        stop_loss: form.stop_loss.value ? Number(form.stop_loss.value) : null,
+                        buy_price: buyPrice,
+                        stop_loss: stopLoss,
                         note: form.note.value.trim()
                     }
                 });
@@ -121,6 +135,7 @@
                 drawer.close();
                 loadTab(currentTab);
             } catch (err) {
+                savePlanBtn.disabled = false;
                 win.MUI.toast('保存失败：' + err.message, 'error');
             }
         });
@@ -153,13 +168,19 @@
                 '<button type="button" class="m-btn m-btn-gold" style="flex:1" data-act="ok">回填</button>'
         });
         drawer.footerEl.querySelector('[data-act="cancel"]').addEventListener('click', drawer.close);
-        drawer.footerEl.querySelector('[data-act="ok"]').addEventListener('click', function () {
+        var okFillBtn = drawer.footerEl.querySelector('[data-act="ok"]');
+        okFillBtn.addEventListener('click', function () {
             var price = Number(drawer.bodyEl.querySelector('#mFillPrice').value);
             var lots = Number(drawer.bodyEl.querySelector('#mFillLots').value || 0);
-            if (!price || price <= 0) {
+            if (!isFinite(price) || price <= 0) {
                 win.MUI.toast('请输入成交价', 'warn');
                 return;
             }
+            if (!isFinite(lots) || lots <= 0 || Math.floor(lots) !== lots) {
+                win.MUI.toast('成交手数须为正整数', 'warn');
+                return;
+            }
+            okFillBtn.disabled = true;
             drawer.close();
             onSave(price, lots);
         });
@@ -250,12 +271,15 @@
                             }
                         });
                     });
-                    ops.querySelector('[data-plan="ordered"]').addEventListener('click', async function () {
+                    ops.querySelector('[data-plan="ordered"]').addEventListener('click', async function (ev) {
+                        var btn = ev.currentTarget;
+                        btn.disabled = true;
                         try {
                             await win.MApi.post('/api/stock/trade-desk/checklist/items/' + it.id + '/ordered', {});
                             win.MUI.toast('已标记人工下单', 'success');
                             loadTab('plan');
                         } catch (err) {
+                            btn.disabled = false;
                             win.MUI.toast(err.message || '操作失败', 'error');
                         }
                     });
@@ -278,23 +302,29 @@
                     oOps.innerHTML =
                         '<button type="button" class="m-chip" style="flex:1" data-obs="formal">转正式</button>' +
                         '<button type="button" class="m-chip" style="flex:1" data-obs="remove">移出观察</button>';
-                    oOps.querySelector('[data-obs="formal"]').addEventListener('click', async function () {
+                    oOps.querySelector('[data-obs="formal"]').addEventListener('click', async function (ev) {
+                        var btn = ev.currentTarget;
+                        btn.disabled = true;
                         try {
                             await win.MApi.post('/api/stock/formal-trade/from-observe/' + it.id, {});
                             win.MUI.toast('已转入正式交易', 'success');
                             loadSummary();
                             loadTab('observe');
                         } catch (err) {
+                            btn.disabled = false;
                             win.MUI.toast(err.message || '转正式失败', 'error');
                         }
                     });
-                    oOps.querySelector('[data-obs="remove"]').addEventListener('click', async function () {
+                    oOps.querySelector('[data-obs="remove"]').addEventListener('click', async function (ev) {
+                        var btn = ev.currentTarget;
+                        btn.disabled = true;
                         try {
                             await win.MApi.del('/api/stock/trade-observe/' + it.id);
                             win.MUI.toast('已移出观察', 'success');
                             loadSummary();
                             loadTab('observe');
                         } catch (err) {
+                            btn.disabled = false;
                             win.MUI.toast(err.message || '移除失败', 'error');
                         }
                     });

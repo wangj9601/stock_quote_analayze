@@ -477,13 +477,14 @@
         var name = (params.get('name') || '').trim();
         var market = (params.get('market') || '').trim();
         var days = Number(params.get('days') || cfg.defaultDays || 90);
+        if (!isFinite(days) || days <= 0) days = Number(cfg.defaultDays) || 90;
         var rangeChoices = cfg.rangeChoices || [30, 60, 90, 180, 365];
 
         var stockHref = code ? ('/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + (isHkCode(code, market) ? '&market=hk' : '')) : '/m/index.html';
         win.MShell.mountSecondary({
             title: (name || code || cfg.strategyName),
             subtitle: [code, cfg.strategyName].filter(Boolean).join(' · '),
-            actionsHtml: code ? '<a class="m-topbar-icon-btn" href="' + stockHref + '" aria-label="看个股" style="font-size:12px;padding:0 8px;">个股</a>' : ''
+            actionsHtml: code ? '<a class="m-topbar-icon-btn" href="' + esc(stockHref) + '" aria-label="看个股" style="font-size:12px;padding:0 8px;">个股</a>' : ''
         });
 
         var main = doc.getElementById('mTraceMain');
@@ -506,8 +507,18 @@
 
         var chartCtrl = null;
         var batchCtrl = null;
+        var loadSeq = 0;
+
+        function clearChart(chartWrap) {
+            if (chartCtrl) {
+                try { chartCtrl.dispose(); } catch (_) {}
+                chartCtrl = null;
+            }
+            if (chartWrap) chartWrap.innerHTML = '';
+        }
 
         async function load() {
+            var mySeq = ++loadSeq;
             var heroEl = doc.getElementById('mTraceHero');
             var chartWrap = doc.getElementById('mTraceChartWrap');
             var listEl = doc.getElementById('mTraceList');
@@ -520,13 +531,25 @@
                 var range = calcDateRange(days);
                 var url = cfg.buildUrl(code, days, range);
                 var res = await win.MApi.get(url, { skipRedirect: true, timeoutMs: 40000 });
+                if (mySeq !== loadSeq) return;
                 var rows = extractRows(res);
+                if (typeof cfg.filterRows === 'function') {
+                    rows = cfg.filterRows(rows, code);
+                } else if (cfg.matchCode) {
+                    var normTarget = String(code || '').replace(/\.(SH|SZ|BJ|HK)$/i, '').toUpperCase();
+                    rows = rows.filter(function (r) {
+                        var rc = String((r && (r.code || r.stock_code || r.symbol)) || '').replace(/\.(SH|SZ|BJ|HK)$/i, '').toUpperCase();
+                        return rc === normTarget;
+                    });
+                }
                 if (!cfg.hideRange) rows = filterRowsByRange(rows, range);
                 rows = await fillMissingCloses(rows, code, market, range);
+                if (mySeq !== loadSeq) return;
                 var newestFirst = sortRowsByDate(rows, true);
                 var chrono = sortRowsByDate(rows, false);
                 var latest = newestFirst[0] || null;
-                var detailObj = (!rows.length && isDetailPayload(res)) ? res : null;
+                var candidate = (res && res.data && !Array.isArray(res.data) && typeof res.data === 'object') ? res.data : res;
+                var detailObj = (!rows.length && (isDetailPayload(candidate) || (cfg.allowDetailFallback && candidate && typeof candidate === 'object' && Object.keys(candidate).length > 0))) ? candidate : null;
                 var summaryObj = detailObj || latest || {};
 
                 var heroScore = pickScore(summaryObj);
@@ -583,10 +606,10 @@
                         });
                         chartCtrl.setReadout(cfg.strategyName + ' · 共 ' + chrono.length + ' 期走势');
                     } else {
-                        chartWrap.innerHTML = '';
+                        clearChart(chartWrap);
                     }
                 } else {
-                    chartWrap.innerHTML = '';
+                    clearChart(chartWrap);
                 }
 
                 if (batchCtrl) {
@@ -635,6 +658,8 @@
                     win.MUI.renderEmpty(listEl, '暂无策略追溯记录', cfg.hideRange ? '' : '可切换更长回溯周期再试');
                 }
             } catch (err) {
+                if (mySeq !== loadSeq) return;
+                clearChart(chartWrap);
                 heroEl.innerHTML = '';
                 win.MUI.renderError(listEl, err.message, load);
             }

@@ -219,8 +219,8 @@
         } else {
             var official = (breadth.official_up_count != null || breadth.official_down_count != null)
                 ? '<div class="m-pa-stat"><span>行情上涨/下跌</span><strong>' +
-                    (breadth.official_up_count != null ? breadth.official_up_count : '--') + ' / ' +
-                    (breadth.official_down_count != null ? breadth.official_down_count : '--') + '</strong></div>'
+                    (breadth.official_up_count != null ? esc(breadth.official_up_count) : '--') + ' / ' +
+                    (breadth.official_down_count != null ? esc(breadth.official_down_count) : '--') + '</strong></div>'
                 : '';
             parts.push(
                 '<div class="m-pa-grid">' +
@@ -228,7 +228,7 @@
                     '<div class="m-pa-stat"><span>上涨</span><strong class="m-up">' + esc(breadth.up_count) + '</strong></div>' +
                     '<div class="m-pa-stat"><span>下跌</span><strong class="m-down">' + esc(breadth.down_count) + '</strong></div>' +
                     '<div class="m-pa-stat"><span>平盘</span><strong>' + esc(breadth.flat_count) + '</strong></div>' +
-                    '<div class="m-pa-stat"><span>上涨占比</span><strong>' + (breadth.up_ratio != null ? (Number(breadth.up_ratio) * 100).toFixed(1) + '%' : '--') + '</strong></div>' +
+                    '<div class="m-pa-stat"><span>上涨占比</span><strong>' + (breadth.up_ratio != null && breadth.up_ratio !== '' && isFinite(Number(breadth.up_ratio)) ? (Number(breadth.up_ratio) * 100).toFixed(1) + '%' : '--') + '</strong></div>' +
                     '<div class="m-pa-stat"><span>涨跌中位数</span><strong>' + (breadth.median_change_percent != null ? F.pct(breadth.median_change_percent) : '--') + '</strong></div>' +
                     official +
                 '</div>'
@@ -262,7 +262,7 @@
                     return '<div class="m-pa-row"><span>' + esc(it.board_name || it.board_code) +
                         ' · ' + esc(it.member_count) + ' 家</span><span class="m-num">' +
                         (it.weighted_change_percent != null ? F.pct(it.weighted_change_percent) : '--') +
-                        ' / ' + (it.approx_contribution != null ? Number(it.approx_contribution).toFixed(3) : '--') +
+                        ' / ' + (it.approx_contribution != null && it.approx_contribution !== '' && isFinite(Number(it.approx_contribution)) ? Number(it.approx_contribution).toFixed(3) : '--') +
                         '</span></div>';
                 }, '暂无'));
                 parts.push(foldButton('sector_contrib', items.length, !!expanded.sector_contrib, limit));
@@ -343,7 +343,7 @@
         var html = '<section class="m-card m-pa-card"><div class="m-card-title">形态识别</div>' +
             '<div class="m-kv-list">' +
                 '<div class="m-kv-item"><span class="m-kv-key">命中 / 失效</span><span class="m-kv-val m-num">' +
-                    items.length + ' / ' + (pt.invalidated_count || fetched.invalidated_count || 0) + '</span></div>' +
+                    items.length + ' / ' + esc(pt.invalidated_count || fetched.invalidated_count || 0) + '</span></div>' +
                 '<div class="m-kv-item"><span class="m-kv-key">基准日</span><span class="m-kv-val">' +
                     esc(pt.asof || fetched.asof || '--') + '</span></div>' +
             '</div>';

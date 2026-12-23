@@ -9,7 +9,9 @@
 
     function lockBodyScroll() {
         activeCount++;
-        if (activeCount === 1) {
+        if (win.MScrollLock) {
+            win.MScrollLock.lock('drawer');
+        } else if (activeCount === 1) {
             doc.body.classList.add('m-scroll-locked');
         }
     }
@@ -17,7 +19,11 @@
     function unlockBodyScroll() {
         activeCount = Math.max(0, activeCount - 1);
         if (activeCount === 0) {
-            doc.body.classList.remove('m-scroll-locked');
+            if (win.MScrollLock) {
+                win.MScrollLock.unlock('drawer');
+            } else {
+                doc.body.classList.remove('m-scroll-locked');
+            }
         }
     }
 
@@ -92,44 +98,68 @@
         }
 
         // 下拉手势关闭
+        var startX = 0;
         var startY = 0;
         var currentY = 0;
         var dragging = false;
+        var lockedAxis = '';
 
         function onTouchStart(e) {
             if (!e.touches || e.touches.length !== 1) return;
             var fromHandle = handleArea.contains(e.target) || e.target.closest('.m-drawer-header');
             if (!fromHandle && bodyEl.scrollTop > 0) return;
+            startX = e.touches[0].clientX;
             startY = e.touches[0].clientY;
             currentY = startY;
             dragging = true;
-            drawer.style.transition = 'none';
+            lockedAxis = '';
         }
 
         function onTouchMove(e) {
             if (!dragging || !e.touches || e.touches.length !== 1) return;
+            var dx = e.touches[0].clientX - startX;
+            var dy = e.touches[0].clientY - startY;
+            if (!lockedAxis) {
+                if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    dragging = false;
+                    return;
+                }
+                lockedAxis = 'y';
+                drawer.style.transition = 'none';
+            }
             currentY = e.touches[0].clientY;
-            var delta = currentY - startY;
-            if (delta > 0) {
-                drawer.style.transform = 'translateY(' + delta + 'px)';
+            if (dy > 0) {
+                drawer.style.transform = 'translateY(' + dy + 'px)';
             }
         }
 
         function onTouchEnd() {
             if (!dragging) return;
             dragging = false;
+            var wasVertical = lockedAxis === 'y';
+            lockedAxis = '';
             drawer.style.transition = '';
             var delta = currentY - startY;
-            if (delta > 90) {
+            if (wasVertical && delta > 90) {
                 close();
             } else {
                 drawer.style.transform = '';
             }
         }
 
+        function onTouchCancel() {
+            if (!dragging) return;
+            dragging = false;
+            lockedAxis = '';
+            drawer.style.transition = '';
+            drawer.style.transform = '';
+        }
+
         drawer.addEventListener('touchstart', onTouchStart, { passive: true });
         drawer.addEventListener('touchmove', onTouchMove, { passive: true });
         drawer.addEventListener('touchend', onTouchEnd, { passive: true });
+        drawer.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
         // 下一帧触发入场动画
         win.requestAnimationFrame(function () {

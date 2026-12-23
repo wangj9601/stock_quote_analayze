@@ -9,7 +9,7 @@
     var stockCode = (params.get('code') || params.get('symbol') || '').trim();
     var stockName = (params.get('name') || '').trim();
     var marketParam = (params.get('market') || '').trim().toLowerCase();
-    var isHk = marketParam === 'hk' || /^\d{5}$/.test(stockCode);
+    var isHk = marketParam === 'hk' || /^\d{5}$/.test(stockCode) || /\.hk$/i.test(stockCode);
 
     var state = {
         quote: null,
@@ -28,6 +28,8 @@
         deepCache: {},
         bundleData: null,
         deepReq: 0,
+        mainForceChart: null,
+        marginChart: null,
         newsFilter: ''
     };
 
@@ -666,8 +668,13 @@
                 '</div>' +
                 (mfe && (mfe.verdict_label || mfe.verdict) ? '<p class="m-pa-note">结论：' + esc(mfe.verdict_label || mfe.verdict) + '</p>' : '') +
                 '<div id="mStockMainForceChart"></div>';
+            if (state.mainForceChart) {
+                try { state.mainForceChart.dispose(); } catch (_) {}
+                state.mainForceChart = null;
+            }
             var chartBox = doc.getElementById('mStockMainForceChart');
             var ctrl = win.MChart.create(chartBox, { height: 220 });
+            state.mainForceChart = ctrl;
             ctrl.setOption({
                 legend: { data: ['主力净流入', '大单净流入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
                 grid: { left: 52, right: 10, top: 28, bottom: 26 },
@@ -720,8 +727,13 @@
                 (sig && sig.reading ? '<p class="m-pa-note">' + esc(sig.reading) + '</p>' : '') +
                 '<div id="mStockMarginChart" style="margin-top:8px;"></div>';
             if (!rows.length) return;
+            if (state.marginChart) {
+                try { state.marginChart.dispose(); } catch (_) {}
+                state.marginChart = null;
+            }
             var chartBox = doc.getElementById('mStockMarginChart');
             var ctrl = win.MChart.create(chartBox, { height: 220 });
+            state.marginChart = ctrl;
             ctrl.setOption({
                 legend: { data: ['融资余额', '融资净买入'], textStyle: { color: '#9aa5b5', fontSize: 10 } },
                 grid: { left: 52, right: 44, top: 28, bottom: 26 },
@@ -967,7 +979,7 @@
                             '<button type="button" class="m-chip' + (newsFilter === 'research' ? ' active' : '') + '" data-news-filter="research">研报</button>' +
                         '</div>' +
                         (shown.length ? shown.map(function (n, idx) {
-                            return '<button type="button" class="m-kv-item m-stock-news-item" data-news-idx="' + idx + '" style="flex-direction:column;align-items:flex-start;gap:4px;width:100%;text-align:left;background:transparent;border:0;padding:10px 0;">' +
+                            return '<button type="button" class="m-kv-item m-stock-news-item" data-news-idx="' + idx + '" style="flex-direction:column;align-items:flex-start;gap:4px;width:100%;text-align:left;background:transparent;border-left:0;border-right:0;border-top:0;padding:10px 0;">' +
                                 '<div style="font-size:13px;font-weight:600;color:var(--m-text)">' + esc(n.title || n.news_title || '--') + '</div>' +
                                 '<div style="font-size:11px;color:var(--m-text-muted)">' +
                                     esc([newsTypeLabel(n.type), n.publish_time || n.date || '', n.source, n.rating].filter(Boolean).join(' · ')) +

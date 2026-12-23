@@ -567,12 +567,18 @@ async def api_review_journal_put(
 async def api_review_events_daily(
     trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
     horizon_days: int = Query(7, ge=1, le=30, description="向后查看的事件天数"),
+    restricted_limit: int = Query(500, ge=1, le=2000, description="限售解禁最大返回条数"),
     db: Session = Depends(get_db),
 ):
     """查询未来 N 日事件日历（解禁/IPO）及外部变量（外汇/期货/港股指数）。"""
     d = _norm_date(trade_date)
     try:
-        return {"success": True, "data": get_events_and_external(db, d, horizon_days=horizon_days)}
+        return {
+            "success": True,
+            "data": get_events_and_external(
+                db, d, horizon_days=horizon_days, restricted_limit=restricted_limit
+            ),
+        }
     except Exception as e:
         return JSONResponse(
             {"success": False, "message": f"事件日历与外部变量查询失败: {e}"},

@@ -454,6 +454,7 @@
         } catch (err) {
             win.MUI.renderError(quoteBox, err.message);
             win.MUI.renderError(box, err.message);
+            return;
         }
 
         loadDetail();

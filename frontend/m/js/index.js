@@ -52,8 +52,10 @@
             var res = await win.MApi.get(url, { skipRedirect: true });
             var list = (res && res.success && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
             cachedIndices[market] = list;
+            if (market !== currentMarket) return;
             renderIndices(list, market);
         } catch (err) {
+            if (market !== currentMarket) return;
             if (grid) {
                 grid.innerHTML = '';
                 var wrap = doc.createElement('div');
@@ -170,6 +172,7 @@
                 win.MUI.renderEmpty(el, '暂无板块数据');
                 return;
             }
+            el.style.display = '';
             el.innerHTML = list.map(function (b) {
                 var name = b.board_name || b.name || b.board_code || '--';
                 var code = b.board_code || b.code || name;

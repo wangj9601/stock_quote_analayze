@@ -81,7 +81,7 @@ const AnalysisPage = {
             'js/echarts.min.js',
             'js/page_scroll_fab.js',
             'js/review_common.js?v=20261223-review-opt',
-            'js/daily_review.js?v=20261223-pick-unique',
+            'js/daily_review.js?v=20261223-evt-fold',
             'js/period_review.js?v=20261223-review-opt',
         ],
         'technical-tools': [

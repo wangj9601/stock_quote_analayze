@@ -103,27 +103,33 @@
             opts.body = JSON.stringify(opts.body);
         }
 
-        var fetchOpts = Object.assign({}, opts, { headers: headers, method: method });
-        delete fetchOpts.retries;
-        delete fetchOpts.skipRedirect;
-        delete fetchOpts.timeoutMs;
-
+        var externalSignal = opts.signal;
         var attempt = 0;
         var lastError = null;
         while (attempt <= retries) {
             var controller = null;
             var timer = null;
-            var activeSignal = fetchOpts.signal;
-            if (!activeSignal && timeoutMs > 0 && typeof AbortController !== 'undefined') {
+            var timedOut = false;
+            var activeSignal = externalSignal;
+            var attemptOpts = Object.assign({}, opts, { headers: headers, method: method });
+            delete attemptOpts.retries;
+            delete attemptOpts.skipRedirect;
+            delete attemptOpts.timeoutMs;
+            if (!externalSignal && timeoutMs > 0 && typeof AbortController !== 'undefined') {
                 controller = new AbortController();
-                fetchOpts.signal = controller.signal;
-                timer = win.setTimeout(function () { controller.abort(); }, timeoutMs);
+                activeSignal = controller.signal;
+                attemptOpts.signal = controller.signal;
+                timer = win.setTimeout(function () {
+                    timedOut = true;
+                    controller.abort();
+                }, timeoutMs);
             }
             try {
-                var resp = await win.fetch(url, fetchOpts);
+                var resp = await win.fetch(url, attemptOpts);
                 if (timer) win.clearTimeout(timer);
                 if (resp.status === 401) {
-                    if (!skipRedirect) {
+                    if (!skipRedirect && !MApi._redirecting401) {
+                        MApi._redirecting401 = true;
                         clearAuthStorage();
                         redirectToMobileLogin();
                     }
@@ -131,7 +137,7 @@
                 }
                 if (resp.status >= 500 && attempt < retries) {
                     attempt++;
-                    await sleep(450 * Math.pow(2, attempt - 1), activeSignal);
+                    await sleep(450 * Math.pow(2, attempt - 1), externalSignal);
                     continue;
                 }
                 return resp;
@@ -139,13 +145,16 @@
                 if (timer) win.clearTimeout(timer);
                 lastError = err;
                 if (err && err.name === 'AbortError') {
-                    var timeoutErr = new Error('请求超时，请稍后重试');
-                    timeoutErr.name = 'AbortError';
-                    throw timeoutErr;
+                    if (timedOut) {
+                        var timeoutErr = new Error('请求超时，请稍后重试');
+                        timeoutErr.name = 'AbortError';
+                        throw timeoutErr;
+                    }
+                    throw err;
                 }
                 if (attempt < retries) {
                     attempt++;
-                    await sleep(450 * Math.pow(2, attempt - 1), activeSignal);
+                    await sleep(450 * Math.pow(2, attempt - 1), externalSignal);
                     continue;
                 }
                 throw lastError;
@@ -168,6 +177,9 @@
             var err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
             err.status = resp.status;
             err.data = data;
+            if (resp.status === 401 && MApi._redirecting401) {
+                err.redirecting = true;
+            }
             throw err;
         }
         return data;
@@ -223,33 +235,39 @@
                 .replace(/'/g, '&#39;');
         },
         trendClass: function (val) {
+            if (val == null || val === '' || typeof val === 'boolean') return 'm-flat';
             var n = Number(val);
             if (!isFinite(n) || n === 0) return 'm-flat';
             return n > 0 ? 'm-up' : 'm-down';
         },
         trendBgClass: function (val) {
+            if (val == null || val === '' || typeof val === 'boolean') return 'm-bg-flat';
             var n = Number(val);
             if (!isFinite(n) || n === 0) return 'm-bg-flat';
             return n > 0 ? 'm-bg-up' : 'm-bg-down';
         },
         price: function (val, digits) {
+            if (val == null || val === '' || typeof val === 'boolean') return '--';
             var n = Number(val);
             if (!isFinite(n)) return '--';
             return n.toFixed(typeof digits === 'number' ? digits : 2);
         },
         pct: function (val, digits) {
+            if (val == null || val === '' || typeof val === 'boolean') return '--';
             var n = Number(val);
             if (!isFinite(n)) return '--';
             var d = typeof digits === 'number' ? digits : 2;
             return (n > 0 ? '+' : '') + n.toFixed(d) + '%';
         },
         signed: function (val, digits) {
+            if (val == null || val === '' || typeof val === 'boolean') return '--';
             var n = Number(val);
             if (!isFinite(n)) return '--';
             var d = typeof digits === 'number' ? digits : 2;
             return (n > 0 ? '+' : '') + n.toFixed(d);
         },
         amount: function (val) {
+            if (val == null || val === '' || typeof val === 'boolean') return '--';
             var n = Number(val);
             if (!isFinite(n)) return '--';
             var abs = Math.abs(n);
@@ -258,6 +276,7 @@
             return n.toFixed(0);
         },
         volume: function (val) {
+            if (val == null || val === '' || typeof val === 'boolean') return '--';
             var n = Number(val);
             if (!isFinite(n)) return '--';
             var abs = Math.abs(n);
@@ -267,6 +286,23 @@
         }
     };
 
+    var _scrollLocks = {};
+    var MScrollLock = {
+        lock: function (token) {
+            var key = String(token || 'default');
+            _scrollLocks[key] = true;
+            if (win.document && win.document.body) win.document.body.classList.add('m-scroll-locked');
+        },
+        unlock: function (token) {
+            var key = String(token || 'default');
+            delete _scrollLocks[key];
+            if (!Object.keys(_scrollLocks).length && win.document && win.document.body) {
+                win.document.body.classList.remove('m-scroll-locked');
+            }
+        }
+    };
+
     win.MApi = MApi;
     win.MFormat = MFormat;
+    win.MScrollLock = MScrollLock;
 })(window);

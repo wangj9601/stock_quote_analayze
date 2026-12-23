@@ -1,4 +1,4 @@
-/* 移动端 AI 助手：全屏抽屉，沿用桌面会话能力 */
+/* 移动端 AI 助手：全屏抽屉，沿用桌面会话能力并适配暗色主题 */
 
 .m-agent-trigger {
     color: var(--m-gold);
@@ -6,7 +6,8 @@
 }
 
 .agent-backdrop {
-    z-index: 10040;
+    z-index: 120;
+    background: rgba(0, 0, 0, 0.58);
 }
 
 .agent-drawer {
@@ -15,17 +16,51 @@
     height: 100dvh;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    z-index: 10050;
+    z-index: 125;
+    background: var(--m-surface);
+    color: var(--m-text);
+    border-left-color: var(--m-border);
+    box-shadow: none;
+    color-scheme: dark;
+}
+
+.agent-header {
+    background: var(--m-surface-elevated);
+    border-bottom-color: var(--m-border);
+}
+
+.agent-title {
+    color: var(--m-text);
 }
 
 .agent-header-actions {
     flex-wrap: wrap;
 }
 
+.agent-body,
+.agent-messages {
+    background: var(--m-bg);
+    color: var(--m-text);
+}
+
+.agent-input-area,
+.agent-composer {
+    background: var(--m-surface);
+    border-top-color: var(--m-border);
+}
+
 .agent-textarea {
     font-size: 16px;
+    background: var(--m-surface-elevated);
+    color: var(--m-text);
+    border-color: var(--m-border-strong);
 }
 
 .agent-input-hint {
     display: none;
+}
+
+/* 确保 AI 抽屉打开期间 Toast 提示依然可见 */
+.m-toast-wrap {
+    z-index: 10060;
 }

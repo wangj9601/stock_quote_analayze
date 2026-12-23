@@ -636,6 +636,8 @@ const DailyReviewPage = {
 
     /** 领涨/领跌默认展示条数，其余折叠 */
     SECTOR_LIST_VISIBLE: 10,
+    /** 未来限售解禁默认展示条数，其余折叠 */
+    RESTRICTED_LIST_VISIBLE: 15,
 
     fillBody(id, cols, htmlRows) {
         const el = document.getElementById(id);
@@ -1367,6 +1369,10 @@ const DailyReviewPage = {
         } catch (e) {
             if (seq !== this._extrasSeq) return;
             if (sum) sum.textContent = (e && e.message) || '封板晋级与龙虎榜加载失败';
+            this.fillBody('drPromoTierBody', 3, ['<tr><td colspan="3" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drLhbSeatBody', 3, ['<tr><td colspan="3" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drLhbBuyBody', 4, ['<tr><td colspan="4" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drLhbSellBody', 4, ['<tr><td colspan="4" class="dr-empty-cell">加载失败</td></tr>']);
         }
     },
 
@@ -1413,6 +1419,7 @@ const DailyReviewPage = {
         } catch (e) {
             if (seq !== this._journalSeq) return;
             if (statsEl) statsEl.textContent = (e && e.message) || '个人复盘日志加载失败';
+            this.fillBody('drJournalTradesBody', 7, ['<tr><td colspan="7" class="dr-empty-cell">加载失败</td></tr>']);
         }
     },
 
@@ -1450,6 +1457,60 @@ const DailyReviewPage = {
         } finally {
             if (btn) btn.disabled = false;
         }
+    },
+
+    /** 未来 7 日限售解禁：默认按市值降序展示前 N 条，其余折叠，按钮原地展开/收起。 */
+    fillCollapsibleRestrictedBody(rows, totalCount) {
+        const tbodyId = 'drEvtRestrictedBody';
+        const el = document.getElementById(tbodyId);
+        const titleEl = document.getElementById('drEvtRestrictedTitle');
+        if (!el) return;
+        this._clearSectorFoldBtn(tbodyId);
+        el.classList.remove('is-expanded');
+        const list = Array.isArray(rows) ? rows : [];
+        const total = Number(totalCount) || list.length;
+        if (titleEl) {
+            if (!total) {
+                titleEl.textContent = '未来 7 日限售解禁';
+            } else if (total > list.length) {
+                titleEl.textContent = `未来 7 日限售解禁（共 ${total} 家，已加载前 ${list.length} 家）`;
+            } else {
+                titleEl.textContent = `未来 7 日限售解禁（共 ${total} 家）`;
+            }
+        }
+        if (!list.length) {
+            el.innerHTML = '<tr><td colspan="4" class="dr-empty-cell">暂无</td></tr>';
+            return;
+        }
+        const limit = this.RESTRICTED_LIST_VISIBLE || 15;
+        const head = list.slice(0, limit);
+        const rest = list.slice(limit);
+        const rowHtml = (r, extra) => `<tr${extra ? ' class="dr-sector-extra"' : ''}>
+                <td>${this.escapeHtml(r.release_date || '—')}</td>
+                <td>${this.stockCell(r)}</td>
+                <td class="num">${this.fmt(r.value_yi)}</td>
+                <td class="num">${this.fmt(r.float_ratio_pct)}</td>
+            </tr>`;
+        el.innerHTML =
+            head.map((r) => rowHtml(r, false)).join('') +
+            rest.map((r) => rowHtml(r, true)).join('');
+        if (!rest.length) return;
+        const wrap = el.closest('.dr-table-wrap');
+        if (!wrap || !wrap.parentElement) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dr-sector-fold-btn';
+        btn.dataset.drFoldFor = tbodyId;
+        btn.setAttribute('aria-expanded', 'false');
+        const collapsedLabel = `展开其余 ${rest.length} 家解禁股`;
+        btn.textContent = collapsedLabel;
+        btn.addEventListener('click', () => {
+            const open = el.classList.toggle('is-expanded');
+            btn.textContent = open ? `收起（仅看前 ${limit} 家）` : collapsedLabel;
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            this._notifyScrollFab();
+        });
+        wrap.insertAdjacentElement('afterend', btn);
     },
 
     async loadEvents() {
@@ -1493,12 +1554,7 @@ const DailyReviewPage = {
                 <td class="num">${this.fmt(r.price)}</td>
                 <td class="num">${this.signed(r.change_pct)}</td>
             </tr>`));
-            this.fillBody('drEvtRestrictedBody', 4, (rs.rows || []).map((r) => `<tr>
-                <td>${this.escapeHtml(r.release_date || '—')}</td>
-                <td>${this.stockCell(r)}</td>
-                <td class="num">${this.fmt(r.value_yi)}</td>
-                <td class="num">${this.fmt(r.float_ratio_pct)}</td>
-            </tr>`));
+            this.fillCollapsibleRestrictedBody(rs.rows || [], rs.total_count);
             this.fillBody('drEvtIpoBody', 4, (ipo.rows || []).map((r) => `<tr>
                 <td>${this.stockCell(r)}</td>
                 <td>${this.escapeHtml(r.apply_date || '—')}</td>
@@ -1508,6 +1564,12 @@ const DailyReviewPage = {
         } catch (e) {
             if (seq !== this._eventsSeq) return;
             if (sumEl) sumEl.textContent = (e && e.message) || '事件与外部变量加载失败';
+            this.fillBody('drExtFxBody', 2, ['<tr><td colspan="2" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drExtHkBody', 3, ['<tr><td colspan="3" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drExtFuturesBody', 4, ['<tr><td colspan="4" class="dr-empty-cell">加载失败</td></tr>']);
+            this._clearSectorFoldBtn('drEvtRestrictedBody');
+            this.fillBody('drEvtRestrictedBody', 4, ['<tr><td colspan="4" class="dr-empty-cell">加载失败</td></tr>']);
+            this.fillBody('drEvtIpoBody', 4, ['<tr><td colspan="4" class="dr-empty-cell">加载失败</td></tr>']);
         }
     },
 

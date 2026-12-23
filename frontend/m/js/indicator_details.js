@@ -57,22 +57,6 @@
         return String(v);
     }
 
-    function flattenData(data) {
-        var flat = {};
-        if (!data || typeof data !== 'object') return flat;
-        Object.keys(data).forEach(function (k) {
-            var v = data[k];
-            if (v != null && typeof v === 'object' && !Array.isArray(v)) {
-                Object.keys(v).forEach(function (sk) {
-                    if (v[sk] != null && typeof v[sk] !== 'object') flat[sk] = v[sk];
-                });
-            } else if (v != null && typeof v !== 'object') {
-                flat[k] = v;
-            }
-        });
-        return flat;
-    }
-
     function renderKv(entries) {
         return '<div class="m-kv-list">' + entries.map(function (kv) {
             return '<div class="m-kv-item"><span class="m-kv-key">' + esc(labelOf(kv[0])) + '</span><span class="m-kv-val m-num">' + esc(fmtVal(kv[1])) + '</span></div>';

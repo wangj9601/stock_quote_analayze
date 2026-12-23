@@ -9,6 +9,7 @@
     var newsPage = 1;
     var newsItems = [];
     var newsTotal = 0;
+    var newsBatchCtrl = null;
 
     async function openNewsDetail(item) {
         var drawer = win.MDrawer.open({
@@ -75,8 +76,12 @@
                 win.MUI.renderEmpty(box, '暂无资讯');
                 return;
             }
+            if (newsBatchCtrl) {
+                newsBatchCtrl.destroy();
+                newsBatchCtrl = null;
+            }
             box.innerHTML = '';
-            win.MUI.createBatchList({
+            newsBatchCtrl = win.MUI.createBatchList({
                 container: box,
                 items: newsItems,
                 batchSize: 25,

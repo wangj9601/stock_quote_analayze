@@ -48,6 +48,10 @@
         list.forEach(function (r) {
             var pct = r.change_percent != null ? r.change_percent : r.pct_chg;
             var tr = doc.createElement('tr');
+            tr.style.cursor = 'pointer';
+            tr.setAttribute('role', 'button');
+            tr.setAttribute('tabindex', '0');
+            tr.setAttribute('aria-label', '查看 ' + (r.date || r.trade_date || '') + ' 行情明细');
             tr.innerHTML =
                 '<td class="m-num">' + esc(r.date || r.trade_date || '--') + '</td>' +
                 '<td class="m-num" style="font-weight:600">' + win.MFormat.price(r.close) + '</td>' +
@@ -74,13 +78,17 @@
         box.appendChild(btn);
     }
 
+    var loading = false;
+    var histReqId = 0;
+
     async function loadHistory(append) {
         var box = doc.getElementById('mHistContainer');
         if (!code) {
             win.MUI.renderEmpty(box, '缺少股票代码', '请从个股详情页进入历史行情');
             return;
         }
-        if (loading) return;
+        if (append && loading) return;
+        var myReq = ++histReqId;
         loading = true;
         if (!append) {
             page = 1;
@@ -101,6 +109,7 @@
                 '&start_date=' + fmtDate(start) + '&end_date=' + fmtDate(end) +
                 '&page=' + page + '&size=' + pageSize;
             var res = await win.MApi.get(url, { skipRedirect: true });
+            if (myReq !== histReqId) return;
             var list = (res && Array.isArray(res.items)) ? res.items
                 : (res && Array.isArray(res.data) ? res.data : []);
             total = (res && typeof res.total === 'number') ? res.total : (append ? items.length + list.length : list.length);
@@ -122,6 +131,7 @@
             }
             renderMoreBtn(box);
         } catch (err) {
+            if (myReq !== histReqId) return;
             if (!append) {
                 win.MUI.renderError(box, err.message, function () { loadHistory(false); });
             } else {
@@ -130,7 +140,7 @@
                 renderMoreBtn(box);
             }
         } finally {
-            loading = false;
+            if (myReq === histReqId) loading = false;
         }
     }
 

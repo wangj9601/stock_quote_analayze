@@ -109,12 +109,14 @@
             var hh = -Infinity;
             var ll = Infinity;
             for (var j = i - 8; j <= i; j++) {
-                var h = num(rows[j].high);
-                var l = num(rows[j].low);
+                var rj = rows[j];
+                if (!rj) continue;
+                var h = num(rj.high);
+                var l = num(rj.low);
                 if (h != null && h > hh) hh = h;
                 if (l != null && l < ll) ll = l;
             }
-            var c = num(rows[i].close);
+            var c = rows[i] ? num(rows[i].close) : null;
             var rsv = (c == null || !isFinite(hh) || !isFinite(ll) || hh === ll) ? 50 : ((c - ll) / (hh - ll)) * 100;
             var k = (2 / 3) * prevK + (1 / 3) * rsv;
             var d = (2 / 3) * prevD + (1 / 3) * k;
@@ -132,16 +134,29 @@
         if (closes.length <= period) return out;
         var gain = 0;
         var loss = 0;
-        for (var i = 1; i <= period; i++) {
-            var diff = (num(closes[i]) || 0) - (num(closes[i - 1]) || 0);
+        var validCount = 0;
+        var prev = num(closes[0]);
+        var idx = 1;
+        for (; idx < closes.length && validCount < period; idx++) {
+            var cur = num(closes[idx]);
+            if (cur == null) continue;
+            if (prev == null) { prev = cur; continue; }
+            var diff = cur - prev;
             if (diff >= 0) gain += diff;
             else loss -= diff;
+            prev = cur;
+            validCount++;
         }
+        if (validCount < period) return out;
         gain /= period;
         loss /= period;
-        out[period] = loss === 0 ? 100 : (100 - 100 / (1 + gain / loss));
-        for (var j = period + 1; j < closes.length; j++) {
-            var dlt = (num(closes[j]) || 0) - (num(closes[j - 1]) || 0);
+        var startIdx = idx - 1;
+        out[startIdx] = loss === 0 ? 100 : (100 - 100 / (1 + gain / loss));
+        for (var j = startIdx + 1; j < closes.length; j++) {
+            var cj = num(closes[j]);
+            if (cj == null) continue;
+            var dlt = cj - prev;
+            prev = cj;
             var g = dlt > 0 ? dlt : 0;
             var l = dlt < 0 ? -dlt : 0;
             gain = (gain * (period - 1) + g) / period;
@@ -161,8 +176,8 @@
 
     function enrich(rows) {
         var list = Array.isArray(rows) ? rows : [];
-        var closes = list.map(function (r) { return num(r.close); });
-        var vols = list.map(function (r) { return num(r.volume); });
+        var closes = list.map(function (r) { return r ? num(r.close) : null; });
+        var vols = list.map(function (r) { return r ? num(r.volume) : null; });
         var ma = {
             ma5: pickSeries(list, 'ma5', sma(closes, 5)),
             ma10: pickSeries(list, 'ma10', sma(closes, 10)),

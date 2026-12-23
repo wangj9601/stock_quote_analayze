@@ -31,6 +31,7 @@ def get_events_and_external(
     db: Session,
     trade_date: str,
     horizon_days: int = 7,
+    restricted_limit: int = 500,
 ) -> Dict[str, Any]:
     """查询未来 horizon_days 日的事件（解禁/IPO）及最近一日外部变量（汇率/期货/港股指数）。"""
     ensure_events_tables(db)
@@ -60,6 +61,7 @@ def get_events_and_external(
         if cnt_row:
             restricted_total_count = int(cnt_row[0] or 0)
             restricted_total_yi = round(float(cnt_row[1] or 0) / 1e8, 2)
+        lim = max(1, min(int(restricted_limit or 500), 2000))
         rows = db.execute(
             text(
                 """
@@ -68,10 +70,10 @@ def get_events_and_external(
                 FROM market_event_restricted_release
                 WHERE release_date >= :s AND release_date <= :e
                 ORDER BY actual_value_yuan DESC NULLS LAST, release_date ASC
-                LIMIT 15
+                LIMIT :lim
                 """
             ),
-            {"s": d, "e": end_d},
+            {"s": d, "e": end_d, "lim": lim},
         ).mappings().all()
         for r in rows:
             val_yuan = _f(r.get("actual_value_yuan"))

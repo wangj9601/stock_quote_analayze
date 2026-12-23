@@ -621,7 +621,7 @@ async def get_indicator_history(
     market_type: str = Query("CN", description="CN、HK 或 ETF"),
     db: Session = Depends(get_db)
 ):
-    """查询指定股票和日期范围的所有指标数据"""
+    """查询指定股票和日期范围的所有指标数据（只读，允许普通用户访问）"""
     
     # 辅助函数：将查询结果转换为以日期为键的字典
     def list_to_date_dict(items):

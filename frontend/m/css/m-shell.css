@@ -200,7 +200,7 @@ body.m-scroll-locked {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 8px max(12px, var(--m-safe-right)) 8px max(12px, var(--m-safe-left));
     background: rgba(229, 179, 66, 0.12);
     border-bottom: 1px solid rgba(229, 179, 66, 0.22);
     color: var(--m-gold);
@@ -229,7 +229,7 @@ body.m-scroll-locked {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 8px max(12px, var(--m-safe-right)) 8px max(12px, var(--m-safe-left));
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
@@ -302,7 +302,7 @@ body.m-scroll-locked {
     align-items: center;
     padding: 2px 6px;
     border-radius: 4px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     line-height: 1.2;
 }
@@ -437,6 +437,7 @@ body.m-scroll-locked {
     min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     padding: 14px 16px;
 }
 
@@ -514,7 +515,7 @@ body.m-scroll-locked {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 8px max(12px, var(--m-safe-right)) 8px max(12px, var(--m-safe-left));
     border-bottom: 1px solid var(--m-border);
 }
 
@@ -537,7 +538,7 @@ body.m-scroll-locked {
     border: none;
     outline: none;
     color: var(--m-text);
-    font-size: 14px;
+    font-size: 16px;
 }
 
 .m-search-cancel {

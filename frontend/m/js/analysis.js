@@ -128,8 +128,10 @@
                 return;
             }
             list = list.slice().sort(function (a, b) {
-                var pa = Number(a.change_percent != null ? a.change_percent : a.pct_chg) || -999;
-                var pb = Number(b.change_percent != null ? b.change_percent : b.pct_chg) || -999;
+                var rawPa = a.change_percent != null ? a.change_percent : a.pct_chg;
+                var rawPb = b.change_percent != null ? b.change_percent : b.pct_chg;
+                var pa = (rawPa !== null && rawPa !== '' && isFinite(Number(rawPa))) ? Number(rawPa) : -999;
+                var pb = (rawPb !== null && rawPb !== '' && isFinite(Number(rawPb))) ? Number(rawPb) : -999;
                 return pb - pa;
             });
 
@@ -233,11 +235,13 @@
                         '<div style="display:flex;justify-content:space-between;gap:8px;"><div style="font-weight:700">' + esc(name) +
                         (code && code !== name ? (' <span class="m-num" style="font-size:11px;color:var(--m-text-muted)">' + esc(code) + '</span>') : '') +
                         '</div>' + (score != null && score !== '' ? ('<span class="m-badge m-pill-gold m-num">' + esc(score) + '</span>') : '') + '</div>' +
-                        (signal ? ('<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;line-height:1.45;">' + esc(signal) + '</div>') : '') +
-                        ((h.code || h.stock_code) ? '<button type="button" class="m-chip" data-board-obs="' + esc(code) + '" data-board-name="' + esc(name) + '" data-board-st="' + esc(h.strategy || 'stock_analysis') + '" style="margin-top:8px;">加入观察</button>' : '');
+                        (signal ? ('<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;line-height:1.45;">' + esc(signal) + '</div>') : '');
+                    var obsBtn = (h.code || h.stock_code)
+                        ? '<button type="button" class="m-chip" data-board-obs="' + esc(code) + '" data-board-name="' + esc(name) + '" data-board-st="' + esc(h.strategy || 'stock_analysis') + '" style="margin-top:8px;align-self:flex-start;">加入观察</button>'
+                        : '';
                     return href
-                        ? ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;"><a href="' + href + '" style="color:inherit;text-decoration:none;">' + inner + '</a></div>')
-                        : ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;">' + inner + '</div>');
+                        ? ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;"><a href="' + href + '" style="color:inherit;text-decoration:none;display:block;">' + inner + '</a>' + obsBtn + '</div>')
+                        : ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;">' + inner + obsBtn + '</div>');
                 }).join('') + '</div>';
             }
 
@@ -263,7 +267,7 @@
                 });
             });
         } catch (err) {
-            drawer.setContent('<div class="m-state-desc" style="color:#f23645">' + esc(err.message || '分析失败') + '</div>');
+            drawer.setContent('<div class="m-state-desc" style="color:var(--m-up)">' + esc(err.message || '分析失败') + '</div>');
         }
     }
 
@@ -419,7 +423,7 @@
             var yi = toYi(win.MParse.netInflow(it));
             return {
                 value: yi,
-                itemStyle: { color: yi >= 0 ? 'rgba(242,54,69,0.75)' : 'rgba(8,153,129,0.75)' }
+                itemStyle: { color: yi == null ? 'rgba(140,152,169,0.5)' : (yi >= 0 ? 'rgba(242,54,69,0.75)' : 'rgba(8,153,129,0.75)') }
             };
         });
         flowChartCtrl.setOption({
@@ -653,9 +657,9 @@
     function editCard(viewpoint, advice, hint) {
         return '<div class="m-card" id="mReviewEditCard"><div class="m-card-title" style="margin-bottom:8px;">观点与操作建议</div>' +
             '<label style="font-size:12px;color:var(--m-text-muted)">观点与盘面分析</label>' +
-            '<textarea id="mReviewVp" rows="5" style="width:100%;box-sizing:border-box;margin:4px 0 10px;font-size:13px;line-height:1.6;" placeholder="' + esc(hint || '可编辑后保存') + '">' + esc(viewpoint) + '</textarea>' +
+            '<textarea id="mReviewVp" class="m-textarea" rows="5" style="margin:4px 0 10px;line-height:1.6;" placeholder="' + esc(hint || '可编辑后保存') + '">' + esc(viewpoint) + '</textarea>' +
             '<label style="font-size:12px;color:var(--m-text-muted)">操作建议</label>' +
-            '<textarea id="mReviewAdv" rows="4" style="width:100%;box-sizing:border-box;margin:4px 0 10px;font-size:13px;line-height:1.6;" placeholder="可编辑后保存">' + esc(advice) + '</textarea>' +
+            '<textarea id="mReviewAdv" class="m-textarea" rows="4" style="margin:4px 0 10px;line-height:1.6;" placeholder="可编辑后保存">' + esc(advice) + '</textarea>' +
             '<button type="button" class="m-btn m-btn-block" id="mReviewSaveBtn">保存观点/建议</button></div>';
     }
 
@@ -931,10 +935,12 @@
                         }
                     });
                     reviewObserved[code] = true;
-                    box.querySelectorAll('[data-review-obs="' + code + '"]').forEach(function (b) {
-                        b.disabled = true;
-                        b.textContent = '已加入';
-                        b.classList.remove('active');
+                    box.querySelectorAll('[data-review-obs]').forEach(function (b) {
+                        if (b.getAttribute('data-review-obs') === code) {
+                            b.disabled = true;
+                            b.textContent = '已加入';
+                            b.classList.remove('active');
+                        }
                     });
                     win.MUI.toast('已加入交易观察', 'success');
                 } catch (err) {

@@ -158,24 +158,45 @@
                 '<button type="button" class="m-btn m-btn-danger m-btn-block" id="mWlDelBtn">移出自选</button>'
         });
 
-        drawer.bodyEl.querySelector('#mWlMoveBtn').addEventListener('click', async function () {
+        var moveBtn = drawer.bodyEl.querySelector('#mWlMoveBtn');
+        var delBtn = drawer.bodyEl.querySelector('#mWlDelBtn');
+
+        moveBtn.addEventListener('click', async function () {
             var nextGroup = drawer.bodyEl.querySelector('#mWlMoveGroupSel').value;
             if (!nextGroup || nextGroup === stock.group) {
                 drawer.close();
                 return;
             }
+            moveBtn.disabled = true;
+            delBtn.disabled = true;
+            var deleted = false;
             try {
                 await win.MApi.post('/api/watchlist/delete_by_code', { user_id: state.userId, stock_code: code });
+                deleted = true;
                 await win.MApi.post('/api/watchlist', { stock_code: code, stock_name: name, group_name: nextGroup });
                 win.MUI.toast('已移至「' + nextGroup + '」', 'success');
                 drawer.close();
                 await loadWatchlist();
             } catch (err) {
-                win.MUI.toast('移组失败：' + err.message, 'error');
+                if (deleted) {
+                    try {
+                        await win.MApi.post('/api/watchlist', { stock_code: code, stock_name: name, group_name: stock.group });
+                        win.MUI.toast('移组失败，已尝试恢复原分组：' + err.message, 'error');
+                    } catch (_) {
+                        win.MUI.toast('移组失败且恢复异常，请重新添加：' + err.message, 'error');
+                    }
+                } else {
+                    win.MUI.toast('移组失败：' + err.message, 'error');
+                }
+            } finally {
+                moveBtn.disabled = false;
+                delBtn.disabled = false;
             }
         });
 
-        drawer.bodyEl.querySelector('#mWlDelBtn').addEventListener('click', async function () {
+        delBtn.addEventListener('click', async function () {
+            moveBtn.disabled = true;
+            delBtn.disabled = true;
             try {
                 await win.MApi.post('/api/watchlist/delete_by_code', { user_id: state.userId, stock_code: code });
                 win.MUI.toast(name + ' 已移出自选', 'info');
@@ -183,6 +204,9 @@
                 await loadWatchlist();
             } catch (err) {
                 win.MUI.toast('删除失败：' + err.message, 'error');
+            } finally {
+                moveBtn.disabled = false;
+                delBtn.disabled = false;
             }
         });
     }
@@ -277,7 +301,7 @@
             emptyDesc: '点击右上角「+ 加自选」快速添加关注标的',
             renderItem: function (s) {
                 var row = doc.createElement('div');
-                row.className = 'm-quote-row';
+                row.className = 'm-quote-row m-quote-row-wl';
                 var href = '/m/stock.html?code=' + encodeURIComponent(s.code) + '&name=' + encodeURIComponent(s.name) + (s.market ? '&market=' + encodeURIComponent(s.market) : '');
                 var badgeVal = state.pctMode === 'pct' ? win.MFormat.pct(s.pct) : win.MFormat.signed(s.change);
                 var subMetric = s.volumeRatio != null ? ('量比 ' + win.MFormat.price(s.volumeRatio)) : (s.turnoverRate != null ? ('换 ' + win.MFormat.price(s.turnoverRate) + '%') : s.group);
@@ -379,16 +403,15 @@
 
     async function downloadWatchlistExport() {
         try {
-            var token = win.MApi.getToken();
-            var url = win.MApi.resolveUrl('/api/watchlist/export?format=csv');
-            var resp = await fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+            var resp = await win.MApi.fetch('/api/watchlist/export?format=csv');
             if (!resp.ok) throw new Error('导出失败 (' + resp.status + ')');
             var blob = await resp.blob();
+            var blobUrl = URL.createObjectURL(blob);
             var a = doc.createElement('a');
-            a.href = URL.createObjectURL(blob);
+            a.href = blobUrl;
             a.download = 'watchlist.csv';
             a.click();
-            URL.revokeObjectURL(a.href);
+            win.setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 1500);
         } catch (err) {
             win.MUI.toast(err.message || '导出失败', 'error');
         }
@@ -419,42 +442,64 @@
                     '</label>' +
                 '</div>'
         });
-        drawer.bodyEl.querySelector('#mWlCreateGroupBtn').addEventListener('click', async function () {
+        var createBtn = drawer.bodyEl.querySelector('#mWlCreateGroupBtn');
+        createBtn.addEventListener('click', async function () {
             var name = drawer.bodyEl.querySelector('#mWlNewGroupName').value.trim();
             if (!name) return;
+            createBtn.disabled = true;
             try {
                 await win.MApi.post('/api/watchlist/groups', { user_id: state.userId, group_name: name });
                 win.MUI.toast('分组已创建', 'success');
                 drawer.close();
                 await loadWatchlist();
             } catch (err) {
+                createBtn.disabled = false;
                 win.MUI.toast(err.message || '创建失败', 'error');
             }
         });
         drawer.bodyEl.querySelectorAll('[data-rename]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
+            btn.addEventListener('click', function () {
                 var id = btn.getAttribute('data-rename');
                 var rec = state.groupRecords.filter(function (g) { return String(g.id) === String(id); })[0];
-                var next = win.prompt('请输入新的分组名称', rec ? rec.name : '');
-                if (!next || !next.trim()) return;
-                try {
-                    await win.MApi.put('/api/watchlist/groups/' + encodeURIComponent(id), { group_name: next.trim() });
-                    win.MUI.toast('已重命名', 'success');
-                    drawer.close();
-                    await loadWatchlist();
-                } catch (err) {
-                    win.MUI.toast(err.message || '重命名失败', 'error');
-                }
+                var rDrawer = win.MDrawer.open({
+                    title: '重命名分组',
+                    content: '<div class="m-field"><label class="m-label">新分组名称</label><input class="m-input" id="mWlRenameInput" value="' + esc(rec ? rec.name : '') + '" placeholder="请输入分组名称"></div>',
+                    footerHtml:
+                        '<button type="button" class="m-btn m-btn-ghost" style="flex:1" data-act="cancel">取消</button>' +
+                        '<button type="button" class="m-btn m-btn-gold" style="flex:1" data-act="ok">保存</button>'
+                });
+                rDrawer.footerEl.querySelector('[data-act="cancel"]').addEventListener('click', rDrawer.close);
+                var okBtn = rDrawer.footerEl.querySelector('[data-act="ok"]');
+                okBtn.addEventListener('click', async function () {
+                    var next = rDrawer.bodyEl.querySelector('#mWlRenameInput').value.trim();
+                    if (!next) {
+                        win.MUI.toast('请输入分组名称', 'warn');
+                        return;
+                    }
+                    okBtn.disabled = true;
+                    try {
+                        await win.MApi.put('/api/watchlist/groups/' + encodeURIComponent(id), { group_name: next });
+                        win.MUI.toast('已重命名', 'success');
+                        rDrawer.close();
+                        drawer.close();
+                        await loadWatchlist();
+                    } catch (err) {
+                        okBtn.disabled = false;
+                        win.MUI.toast(err.message || '重命名失败', 'error');
+                    }
+                });
             });
         });
         drawer.bodyEl.querySelectorAll('[data-delg]').forEach(function (btn) {
             btn.addEventListener('click', async function () {
+                btn.disabled = true;
                 try {
                     await win.MApi.del('/api/watchlist/groups/' + encodeURIComponent(btn.getAttribute('data-delg')));
                     win.MUI.toast('分组已删除', 'success');
                     drawer.close();
                     await loadWatchlist();
                 } catch (err) {
+                    btn.disabled = false;
                     win.MUI.toast(err.message || '删除失败', 'error');
                 }
             });
