@@ -286,11 +286,12 @@
         backdrop.addEventListener('click', closeDrawer);
         state.els.fullscreenBtn.addEventListener('click', () => {
             const onMobile = (window.location.pathname || '').indexOf('/m/') === 0;
-            const base = onMobile ? '/agent.html' : 'agent.html';
+            const base = onMobile ? '/m/agent.html' : 'agent.html';
             const url = state.conversationId
-                ? `${base}?conversation_id=${encodeURIComponent(state.conversationId)}${onMobile ? '&view=desktop' : ''}`
-                : `${base}${onMobile ? '?view=desktop' : ''}`;
-            window.open(url, '_blank', 'noopener');
+                ? `${base}?conversation_id=${encodeURIComponent(state.conversationId)}`
+                : base;
+            if (onMobile) window.location.href = url;
+            else window.open(url, '_blank', 'noopener');
         });
         state.els.closeBtn.addEventListener('click', closeDrawer);
         state.els.newBtn.addEventListener('click', startNewConversation);

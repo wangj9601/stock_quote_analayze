@@ -17,8 +17,15 @@
         rsMarket: 'CN',
         reviewKind: 'day',
         reviewDate: win.MParse.localDate(),
-        reviewDateSynced: false
+        reviewDateSynced: false,
+        rsPage: 1,
+        rsItems: [],
+        rsTotal: 0,
+        techCode: '',
+        leaderBoardCode: '',
+        leaderBoardName: ''
     };
+    var reviewObserved = {};
     var flowChartCtrl = null;
 
     function disposeFlowChart() {
@@ -124,7 +131,7 @@
                 var pa = Number(a.change_percent != null ? a.change_percent : a.pct_chg) || -999;
                 var pb = Number(b.change_percent != null ? b.change_percent : b.pct_chg) || -999;
                 return pb - pa;
-            }).slice(0, 50);
+            });
 
             box.innerHTML = '';
             win.MUI.createBatchList({
@@ -214,7 +221,7 @@
             if (!hits.length) {
                 html += '<div class="m-state-desc">该板暂无策略命中明细，可进板块详情查看成分股</div>';
             } else {
-                html += '<div class="m-kv-list">' + hits.slice(0, 30).map(function (h) {
+                html += '<div class="m-kv-list">' + hits.map(function (h) {
                     var code = h.code || h.stock_code || h.strategy || '';
                     var name = h.name || h.stock_name || h.label || h.strategy || code;
                     var score = h.score_display || h.score || h.total_score;
@@ -226,70 +233,178 @@
                         '<div style="display:flex;justify-content:space-between;gap:8px;"><div style="font-weight:700">' + esc(name) +
                         (code && code !== name ? (' <span class="m-num" style="font-size:11px;color:var(--m-text-muted)">' + esc(code) + '</span>') : '') +
                         '</div>' + (score != null && score !== '' ? ('<span class="m-badge m-pill-gold m-num">' + esc(score) + '</span>') : '') + '</div>' +
-                        (signal ? ('<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;line-height:1.45;">' + esc(signal) + '</div>') : '');
+                        (signal ? ('<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;line-height:1.45;">' + esc(signal) + '</div>') : '') +
+                        ((h.code || h.stock_code) ? '<button type="button" class="m-chip" data-board-obs="' + esc(code) + '" data-board-name="' + esc(name) + '" data-board-st="' + esc(h.strategy || 'stock_analysis') + '" style="margin-top:8px;">加入观察</button>' : '');
                     return href
-                        ? ('<a class="m-kv-item" href="' + href + '" style="flex-direction:column;align-items:stretch;gap:2px;">' + inner + '</a>')
+                        ? ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;"><a href="' + href + '" style="color:inherit;text-decoration:none;">' + inner + '</a></div>')
                         : ('<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:2px;">' + inner + '</div>');
                 }).join('') + '</div>';
             }
 
             drawer.setContent(html);
+            drawer.bodyEl.querySelectorAll('[data-board-obs]').forEach(function (btn) {
+                btn.addEventListener('click', async function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    btn.disabled = true;
+                    try {
+                        await win.MApi.post('/api/analysis/board-signals/observe', {
+                            strategy: btn.getAttribute('data-board-st') || 'stock_analysis',
+                            code: btn.getAttribute('data-board-obs'),
+                            name: btn.getAttribute('data-board-name'),
+                            market: 'CN'
+                        });
+                        btn.textContent = '已加入';
+                        win.MUI.toast('已加入交易观察', 'success');
+                    } catch (err) {
+                        btn.disabled = false;
+                        win.MUI.toast(err.message || '加入观察失败', 'error');
+                    }
+                });
+            });
         } catch (err) {
             drawer.setContent('<div class="m-state-desc" style="color:#f23645">' + esc(err.message || '分析失败') + '</div>');
         }
     }
 
-    // 2. 领涨中军
+    function leaderMidErrorMessage(err) {
+        var raw = (err && (err.message || err.name)) || '';
+        if ((err && err.name === 'AbortError') || /aborted/i.test(String(raw))) {
+            return '领涨中军计算超时，请稍后重试';
+        }
+        return raw || '加载失败';
+    }
+
+    function renderLeaderMidItems(box, list, boardName) {
+        box.innerHTML = '<div class="m-card"><div class="m-card-title">' + esc(boardName || '所选板块') + ' · 龙头中军</div>' +
+            '<div class="m-state-desc" style="margin-top:6px;">共 ' + list.length + ' 只</div></div>';
+        var listBox = doc.createElement('div');
+        box.appendChild(listBox);
+        win.MUI.createBatchList({
+            container: listBox,
+            items: list,
+            batchSize: 30,
+            renderItem: function (s) {
+                var code = s.code || s.stock_code || '';
+                var name = s.name || s.stock_name || code;
+                var pct = s.change_percent != null ? s.change_percent : s.pct_chg;
+                var card = doc.createElement('div');
+                card.className = 'm-card';
+                card.innerHTML =
+                    '<a href="/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                        '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
+                        '<div style="display:flex;gap:6px;margin-top:4px;">' +
+                            ((s.board_role_label || s.role) ? '<span class="m-badge m-pill-gold">' + esc(s.board_role_label || s.role) + '</span>' : '') +
+                            ((s.board_labels || s.board_name) ? '<span class="m-badge m-pill-blue">' + esc(s.board_labels || s.board_name) + '</span>' : '') +
+                        '</div></div>' +
+                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
+                    '</a>';
+                return card;
+            }
+        });
+    }
+
+    // 2. 领涨中军：对齐桌面，先选板块再查单板，避免 board_code=all 扫完全市场后被 30s 中止
     async function loadLeaderMid(box) {
-        var sub = renderSubBar(
+        var selectedCode = subState.leaderBoardCode || '';
+        var selectedName = subState.leaderBoardName || selectedCode;
+        var subHtml =
             '<button type="button" class="m-chip' + (subState.boardKind === 'industry' ? ' active' : '') + '" data-bk="industry">行业</button>' +
-            '<button type="button" class="m-chip' + (subState.boardKind === 'concept' ? ' active' : '') + '" data-bk="concept">概念</button>'
-        );
+            '<button type="button" class="m-chip' + (subState.boardKind === 'concept' ? ' active' : '') + '" data-bk="concept">概念</button>' +
+            (selectedCode ? '<button type="button" class="m-chip" data-lm-back="1">返回板块</button>' : '');
+        var sub = renderSubBar(subHtml);
         sub.querySelectorAll('[data-bk]').forEach(function (b) {
             b.addEventListener('click', function () {
                 subState.boardKind = b.dataset.bk;
+                subState.leaderBoardCode = '';
+                subState.leaderBoardName = '';
                 loadModule('leader-mid');
             });
         });
+        var backBtn = sub.querySelector('[data-lm-back]');
+        if (backBtn) {
+            backBtn.addEventListener('click', function () {
+                subState.leaderBoardCode = '';
+                subState.leaderBoardName = '';
+                loadModule('leader-mid');
+            });
+        }
+
+        if (!selectedCode) {
+            win.MUI.renderSkeleton(box, 5, 'cards');
+            try {
+                var listUrl = subState.boardKind === 'concept'
+                    ? '/api/market/concept_board/list?board_code_source=tonghuashun'
+                    : '/api/market/industry_board/list?board_code_source=tonghuashun';
+                var boardRes = await win.MApi.get(listUrl, { skipRedirect: true });
+                var boards = win.MParse.pickList(boardRes);
+                if (!boards.length) {
+                    win.MUI.renderEmpty(box, '暂无板块行情列表', '请先选择板块后再查看领涨中军');
+                    return;
+                }
+                boards = boards.slice().sort(function (a, b) {
+                    var pa = Number(a.change_percent != null ? a.change_percent : a.pct_chg) || -999;
+                    var pb = Number(b.change_percent != null ? b.change_percent : b.pct_chg) || -999;
+                    return pb - pa;
+                });
+                box.innerHTML = '<div class="m-card"><div class="m-state-desc">点选板块查看该板龙头与中军。单板计算可能需要几十秒。</div></div>';
+                var boardBox = doc.createElement('div');
+                box.appendChild(boardBox);
+                win.MUI.createBatchList({
+                    container: boardBox,
+                    items: boards,
+                    batchSize: 30,
+                    renderItem: function (b) {
+                        var name = b.board_name || b.name || b.board_code || '--';
+                        var code = b.board_code || b.code || '';
+                        var pct = b.change_percent != null ? b.change_percent : b.pct_chg;
+                        var card = doc.createElement('button');
+                        card.type = 'button';
+                        card.className = 'm-card';
+                        card.style.cssText = 'width:100%;text-align:left;border:0;background:inherit;color:inherit;';
+                        card.innerHTML =
+                            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                                '<div style="min-width:0"><div style="font-size:15px;font-weight:700" class="m-ellipsis">' + esc(name) + '</div>' +
+                                '<div style="font-size:11px;color:var(--m-text-muted);margin-top:4px;" class="m-num">' + esc(code || '--') +
+                                (b.leading_stock_name ? (' · 领涨 ' + esc(b.leading_stock_name)) : '') + '</div></div>' +
+                                '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
+                            '</div>';
+                        card.addEventListener('click', function () {
+                            if (!code) {
+                                if (win.MUI && win.MUI.toast) win.MUI.toast('缺少板块代码');
+                                return;
+                            }
+                            subState.leaderBoardCode = code;
+                            subState.leaderBoardName = name;
+                            loadModule('leader-mid');
+                        });
+                        return card;
+                    }
+                });
+            } catch (err) {
+                win.MUI.renderError(box, leaderMidErrorMessage(err), function () { loadModule('leader-mid'); });
+            }
+            return;
+        }
+
         win.MUI.renderSkeleton(box, 5, 'cards');
         try {
             var q = new URLSearchParams({
                 board_kind: subState.boardKind || 'industry',
-                board_code: 'all',
-                limit: '60'
+                board_code: selectedCode,
+                board_name: selectedName || '',
+                board_code_source: 'tonghuashun'
             });
-            var res = await win.MApi.get('/api/analysis/leader-mid-signals?' + q.toString(), { skipRedirect: true });
+            var res = await win.MApi.get('/api/analysis/leader-mid-signals?' + q.toString(), { skipRedirect: true, timeoutMs: 90000 });
             var payload = (res && res.data && !Array.isArray(res.data)) ? res.data : res;
             var list = win.MParse.pickList(payload && payload.items ? payload : res);
             if (!list.length) {
-                win.MUI.renderEmpty(box, '暂无领涨中军信号');
+                win.MUI.renderEmpty(box, '该板暂无领涨中军信号', selectedName || selectedCode);
                 return;
             }
-            box.innerHTML = '';
-            win.MUI.createBatchList({
-                container: box,
-                items: list,
-                batchSize: 30,
-                renderItem: function (s) {
-                    var code = s.code || s.stock_code || '';
-                    var name = s.name || s.stock_name || code;
-                    var pct = s.change_percent != null ? s.change_percent : s.pct_chg;
-                    var card = doc.createElement('div');
-                    card.className = 'm-card';
-                    card.innerHTML =
-                        '<a href="/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-                            '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
-                            '<div style="display:flex;gap:6px;margin-top:4px;">' +
-                                ((s.board_role_label || s.role) ? '<span class="m-badge m-pill-gold">' + esc(s.board_role_label || s.role) + '</span>' : '') +
-                                ((s.board_labels || s.board_name) ? '<span class="m-badge m-pill-blue">' + esc(s.board_labels || s.board_name) + '</span>' : '') +
-                            '</div></div>' +
-                            '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
-                        '</a>';
-                    return card;
-                }
-            });
+            renderLeaderMidItems(box, list, selectedName);
         } catch (err) {
-            win.MUI.renderError(box, err.message, function () { loadModule('leader-mid'); });
+            win.MUI.renderError(box, leaderMidErrorMessage(err), function () { loadModule('leader-mid'); });
         }
     }
 
@@ -412,7 +527,12 @@
                 return Number(win.MParse.netInflow(b) || 0) - Number(win.MParse.netInflow(a) || 0);
             });
             box.innerHTML = '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">净流入排行</div><div id="mAnaFlowChart"></div></div>' +
-                '<div class="m-card" style="padding:0;overflow:hidden;">' + list.slice(0, 50).map(function (it) {
+                '<div class="m-card" id="mAnaFlowList" style="padding:0;overflow:hidden;"></div>';
+            win.MUI.createBatchList({
+                container: box.querySelector('#mAnaFlowList'),
+                items: list,
+                batchSize: 30,
+                renderItem: function (it) {
                 var name = it.board_name || it.name || it.stock_name || '--';
                 var code = it.board_code || it.code || it.stock_code || '';
                 var net = win.MParse.netInflow(it);
@@ -421,13 +541,17 @@
                     ? ('/m/board_detail.html?code=' + encodeURIComponent(code || name) + '&name=' + encodeURIComponent(name) +
                         '&kind=' + encodeURIComponent(subState.flowBoardKind || 'industry') + '&board_code_source=tonghuashun')
                     : ('/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name));
-                return '<a class="m-quote-row" href="' + href + '">' +
+                var a = doc.createElement('a');
+                a.className = 'm-quote-row';
+                a.href = href;
+                a.innerHTML =
                     '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code m-num">' + esc(code) +
                     (it.inflow_amount != null ? (' · 流入 ' + win.MFormat.amount(it.inflow_amount)) : '') + '</div></div>' +
                     '<div class="m-quote-mid"><div class="m-num ' + win.MFormat.trendClass(net) + '" style="font-size:13px;font-weight:700">' + win.MFormat.amount(net) + '</div><div class="m-quote-sub">主力净流入</div></div>' +
-                    '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
-                '</a>';
-            }).join('') + '</div>';
+                    '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>';
+                return a;
+                }
+            });
             renderRankChart(list);
         } catch (err) {
             win.MUI.renderError(box, err.message, function () { loadModule('market-analysis'); });
@@ -526,6 +650,65 @@
         return '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">' + esc(title) + '</div><div style="font-size:13px;line-height:1.65;white-space:pre-wrap;">' + esc(text) + '</div></div>';
     }
 
+    function editCard(viewpoint, advice, hint) {
+        return '<div class="m-card" id="mReviewEditCard"><div class="m-card-title" style="margin-bottom:8px;">观点与操作建议</div>' +
+            '<label style="font-size:12px;color:var(--m-text-muted)">观点与盘面分析</label>' +
+            '<textarea id="mReviewVp" rows="5" style="width:100%;box-sizing:border-box;margin:4px 0 10px;font-size:13px;line-height:1.6;" placeholder="' + esc(hint || '可编辑后保存') + '">' + esc(viewpoint) + '</textarea>' +
+            '<label style="font-size:12px;color:var(--m-text-muted)">操作建议</label>' +
+            '<textarea id="mReviewAdv" rows="4" style="width:100%;box-sizing:border-box;margin:4px 0 10px;font-size:13px;line-height:1.6;" placeholder="可编辑后保存">' + esc(advice) + '</textarea>' +
+            '<button type="button" class="m-btn m-btn-block" id="mReviewSaveBtn">保存观点/建议</button></div>';
+    }
+
+    function bindReviewSave(box) {
+        var btn = box.querySelector('#mReviewSaveBtn');
+        if (!btn) return;
+        btn.addEventListener('click', async function () {
+            var vp = box.querySelector('#mReviewVp');
+            var ad = box.querySelector('#mReviewAdv');
+            var url = subState.reviewKind === 'day'
+                ? '/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate)
+                : '/api/market_review/period?type=' + encodeURIComponent(subState.reviewKind) + '&date=' + encodeURIComponent(subState.reviewDate);
+            btn.disabled = true;
+            try {
+                await win.MApi.put(url, { viewpoint_md: vp ? vp.value : '', advice_md: ad ? ad.value : '' });
+                win.MUI.toast('已保存', 'success');
+            } catch (err) {
+                win.MUI.toast(err.message || '保存失败', 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    }
+
+    function renderDailyExtras(rules, env) {
+        var html = '';
+        var idx = Array.isArray(env.indexes) ? env.indexes : [];
+        if (idx.length) {
+            html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">指数表现</div>' + kvRows(idx.map(function (r) {
+                var pct = r.pct_chg != null ? ((Number(r.pct_chg) > 0 ? '+' : '') + fmtNum(r.pct_chg) + '%') : '';
+                return [r.name || r.ts_code || '指数', fmtNum(r.close) + (pct ? (' · ' + pct) : '') + (r.amount_yi != null ? (' · ' + fmtNum(r.amount_yi, 0) + '亿') : '')];
+            })) + '</div>';
+        }
+        var fgi = env.fgi || {};
+        var crowding = (rules.sector && rules.sector.crowding) || {};
+        var cRows = Array.isArray(crowding.rows) ? crowding.rows.slice(0, 8) : [];
+        var ladder = (rules.sector && rules.sector.ladder) || null;
+        var hs = (rules.sector && rules.sector.height_stock) || {};
+        var ml = (rules.sector && rules.sector.market_leader) || {};
+        var pairs = [];
+        if (fgi.score != null) pairs.push(['恐惧贪婪指数', fmtNum(fgi.score, 1) + (fgi.label ? (' · ' + fgi.label) : '')]);
+        if (ladder) pairs.push(['连板梯队', '2板 ' + (ladder.b2 || 0) + ' / 3板 ' + (ladder.b3 || 0) + ' / 4板+ ' + (ladder.b4plus || 0)]);
+        if (hs.name) pairs.push(['最高板', hs.name + ' ' + (hs.board_count != null ? hs.board_count + '板' : '')]);
+        if (ml.name) pairs.push(['市场总龙头', ml.name + (ml.board_count != null ? (' ' + ml.board_count + '板') : '')]);
+        if (pairs.length) html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">情绪与龙头</div>' + kvRows(pairs) + '</div>';
+        if (crowding.available && cRows.length) {
+            html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">板块拥挤度（高拥挤 ' + (crowding.high_count || 0) + ' 个）</div>' + kvRows(cRows.map(function (r) {
+                return [(r.board_name || r.board_code || '板块') + (r.high_crowding ? ' ⚠' : ''), fmtNum(r.crowding, 1) + (r.change_percent != null ? (' · ' + fmtNum(r.change_percent) + '%') : '')];
+            })) + '</div>';
+        }
+        return html;
+    }
+
     function renderDailyReview(d) {
         var rules = d.rules_json || {};
         var env = rules.market_env || {};
@@ -534,8 +717,7 @@
         var gates = d.hard_gates || {};
         var mainline = d.mainline_json || {};
         var html = '';
-        html += textCard('复盘核心结论', d.viewpoint_md || rules.summary || '');
-        html += textCard('操作建议', d.advice_md || '');
+        html += editCard(d.viewpoint_md || '', d.advice_md || '', rules.summary || '');
         html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">盘面与广度</div>' + kvRows([
             ['交易日', d.trade_date],
             ['季节', d.season],
@@ -577,18 +759,24 @@
             }));
             if (stockStartup && stockStartup.summary) html += '<p class="m-pa-note">' + esc(stockStartup.summary) + '</p>';
             var strows = (stockStartup && Array.isArray(stockStartup.rows) ? stockStartup.rows : []).slice(0, 8);
-            if (strows.length) html += kvRows(strows.map(function (r) {
-                return [(r.name || r.stock_name || r.code || '个股'), (r.stance || '') + (r.signal_label ? (' · ' + r.signal_label) : '')];
-            }));
+            if (strows.length) html += strows.map(function (r) {
+                return reviewStockRowHtml(r, (r.stance || '') + (r.signal_label ? (' · ' + r.signal_label) : ''));
+            }).join('');
         }
         html += '</div>';
+        html += renderDailyExtras(rules, env);
+        html += '<details class="m-card" id="mReviewVerifyBox" open><summary class="m-card-title">昨日预案验证</summary><div class="m-state-desc">加载中…</div></details>';
+        html += '<details class="m-card" id="mReviewExtrasBox"><summary class="m-card-title">封板晋级与龙虎榜</summary><div class="m-state-desc">加载中…</div></details>';
+        html += '<details class="m-card" id="mReviewJournalBox"><summary class="m-card-title">个人交易复盘</summary><div class="m-state-desc">加载中…</div></details>';
+        html += '<details class="m-card" id="mReviewEventsBox"><summary class="m-card-title">事件日历与外部变量</summary><div class="m-state-desc">加载中…</div></details>';
+        html += renderPicksCard(rules.picks, '明日个股');
+        html += '<div class="m-card" id="mReviewSmcBox"><div class="m-card-title" style="margin-bottom:8px;">交易级 SMC</div><div class="m-state-desc">加载中…</div></div>';
         return html;
     }
 
     function renderPeriodReview(d) {
         var html = '';
-        html += textCard('区间结论', d.viewpoint_md || d.note || '');
-        html += textCard('操作建议', d.advice_md || '');
+        html += editCard(d.viewpoint_md || '', d.advice_md || '', d.note || '');
         html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">区间指标</div>' + kvRows([
             ['区间', d.period_key || ''],
             ['日均成交(万亿)', d.vol_avg],
@@ -627,18 +815,324 @@
         if (startup || stockStartup) {
             html += '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">启动观察</div>';
             if (startup && startup.summary) html += '<p class="m-pa-note">' + esc(startup.summary) + '</p>';
-            var srows = (startup && Array.isArray(startup.rows) ? startup.rows : []).slice(0, 8);
+            var pStartRows = [];
+            if (startup) {
+                if (Array.isArray(startup.rows)) pStartRows = startup.rows;
+                else {
+                    pStartRows = [].concat(
+                        (startup.industry && startup.industry.rows) || [],
+                        (startup.concept && startup.concept.rows) || []
+                    );
+                }
+            }
+            var srows = pStartRows.slice(0, 8);
             if (srows.length) html += kvRows(srows.map(function (r) {
                 return [r.board_name || r.board_code || '板块', (r.startup_days != null ? ('启动 ' + r.startup_days + ' 日') : (r.stance || '')) + (r.signal_label ? (' · ' + r.signal_label) : '')];
             }));
             if (stockStartup && stockStartup.summary) html += '<p class="m-pa-note">' + esc(stockStartup.summary) + '</p>';
             var strows = (stockStartup && Array.isArray(stockStartup.rows) ? stockStartup.rows : []).slice(0, 8);
-            if (strows.length) html += kvRows(strows.map(function (r) {
-                return [(r.name || r.stock_name || r.code || '个股'), (r.startup_days != null ? ('启动 ' + r.startup_days + ' 日') : (r.stance || ''))];
-            }));
+            if (strows.length) html += strows.map(function (r) {
+                return reviewStockRowHtml(r, (r.startup_days != null ? ('启动 ' + r.startup_days + ' 日') : (r.stance || '')));
+            }).join('');
             html += '</div>';
         }
+        html += '<details class="m-card" id="mReviewPeriodVerifyBox" open><summary class="m-card-title">预案命中汇总</summary><div class="m-state-desc">加载中…</div></details>';
+        html += renderPicksCard(d.picks, subState.reviewKind === 'month' ? '下月个股' : '下周个股');
         return html;
+    }
+
+    var reviewPickRows = {};
+
+    function renderPicksCard(picks, title) {
+        if (!picks) return '';
+        var groups = [
+            ['不追', picks.no_chase, function (r) { return [r.stance, r.board_count != null ? (r.board_count + '板') : '', r.trigger].filter(Boolean).join(' · '); }],
+            ['可跟踪', picks.track, function (r) { return [r.stance, r.concept, r.trigger || r.pattern].filter(Boolean).join(' · '); }],
+            ['支线只观察', picks.sideline, function (r) { return [r.stance || '只观察', r.industry].filter(Boolean).join(' · '); }],
+            ['回避', picks.avoid, function (r) { return r.reason || '回避'; }]
+        ];
+        var html = '';
+        groups.forEach(function (g) {
+            var rows = Array.isArray(g[1]) ? g[1].slice(0, 10) : [];
+            if (!rows.length) return;
+            html += '<details class="m-card"><summary class="m-card-title">' + esc(title) + ' · ' + g[0] + '（' + rows.length + '）</summary>' +
+                rows.map(function (r) {
+                    var c = String((r && r.code) || '').trim();
+                    if (c) reviewPickRows[c] = r;
+                    return reviewStockRowHtml(r, g[2](r));
+                }).join('') + '</details>';
+        });
+        if (picks.disclaimer) html += '<div class="m-state-desc">' + esc(picks.disclaimer) + '</div>';
+        return html;
+    }
+
+    function reviewRowsMap(list) {
+        var m = {};
+        (Array.isArray(list) ? list : []).forEach(function (r) {
+            var c = String((r && (r.code || r.stock_code)) || '').trim();
+            if (c) m[c] = r;
+        });
+        return m;
+    }
+
+    function reviewStockRowHtml(r, extra) {
+        var code = String((r && (r.code || r.stock_code)) || '').trim();
+        var name = String((r && (r.name || r.stock_name || r.code)) || '个股');
+        var added = code && reviewObserved[code];
+        return '<div class="m-kv-item" style="flex-direction:column;align-items:stretch;gap:6px;">' +
+            '<div style="display:flex;justify-content:space-between;gap:8px;">' +
+                '<a href="/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '" style="color:inherit;text-decoration:none;font-weight:700;">' +
+                    esc(name) + ' <span class="m-num" style="font-size:11px;color:var(--m-text-muted)">' + esc(code) + '</span></a>' +
+                '<span class="m-kv-val">' + esc(extra || '') + '</span>' +
+            '</div>' +
+            (code ? (added
+                ? '<button type="button" class="m-chip" disabled>已加入</button>'
+                : '<button type="button" class="m-chip active" data-review-obs="' + esc(code) + '" data-review-name="' + esc(name) + '">加入观察</button>') : '') +
+        '</div>';
+    }
+
+    async function loadReviewObserved() {
+        reviewObserved = {};
+        try {
+            var res = await win.MApi.get('/api/stock/trade-observe/codes?source=market_review', { skipRedirect: true });
+            var list = Array.isArray(res) ? res : win.MParse.pickList(res);
+            list.forEach(function (item) {
+                var raw = String(item || '');
+                var code = raw.indexOf(':') >= 0 ? raw.split(':').pop() : raw;
+                if (code) reviewObserved[code] = true;
+            });
+        } catch (_) {}
+    }
+
+    function bindReviewObserve(box, rowsByCode, fromSmc) {
+        if (!box) return;
+        box.querySelectorAll('[data-review-obs]').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                var code = btn.getAttribute('data-review-obs') || '';
+                var name = btn.getAttribute('data-review-name') || code;
+                var row = (rowsByCode && rowsByCode[code]) || reviewPickRows[code] || {};
+                btn.disabled = true;
+                try {
+                    await win.MApi.post('/api/stock/trade-observe/add', {
+                        source: 'market_review',
+                        code: code,
+                        market: 'CN',
+                        name: name,
+                        signal_date: subState.reviewDate,
+                        snapshot: {
+                            source: 'market_review',
+                            from: fromSmc ? 'smc_trade_grade' : 'startup',
+                            code: code,
+                            name: name,
+                            trade_date: subState.reviewDate,
+                            stance: row.stance || row.last_stance || null,
+                            trade_grade: row.trade_grade || null,
+                            trade_hint: row.trade_hint || null
+                        }
+                    });
+                    reviewObserved[code] = true;
+                    box.querySelectorAll('[data-review-obs="' + code + '"]').forEach(function (b) {
+                        b.disabled = true;
+                        b.textContent = '已加入';
+                        b.classList.remove('active');
+                    });
+                    win.MUI.toast('已加入交易观察', 'success');
+                } catch (err) {
+                    btn.disabled = false;
+                    win.MUI.toast(err.message || '加入观察失败', 'error');
+                }
+            });
+        });
+    }
+
+    function uniqueReviewVerifyItems(items) {
+        var rank = { no_chase: 0, avoid: 1, track: 2, zhab_breakout: 3, zhab_setup: 4, sideline: 5 };
+        var best = {};
+        var order = [];
+        (items || []).forEach(function (r) {
+            var c = String((r && r.code) || '').trim();
+            if (!c) return;
+            var prev = best[c];
+            if (!prev) {
+                best[c] = r;
+                order.push(c);
+                return;
+            }
+            var rp = rank[r.bucket] == null ? 99 : rank[r.bucket];
+            var pp = rank[prev.bucket] == null ? 99 : rank[prev.bucket];
+            if (rp < pp) best[c] = r;
+        });
+        return order.map(function (c) { return best[c]; });
+    }
+
+    async function loadReviewVerifyDaily(box, tradeDate) {
+        var host = box.querySelector('#mReviewVerifyBox');
+        if (!host) return;
+        try {
+            var res = await win.MApi.get('/api/market_review/plan_verify/daily?trade_date=' + encodeURIComponent(tradeDate), { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : {};
+            var s = pack.summary || {};
+            var items = uniqueReviewVerifyItems(Array.isArray(pack.items) ? pack.items : []);
+            if (!pack.plan_date || !items.length) {
+                host.innerHTML = '<summary class="m-card-title">昨日预案验证</summary><div class="m-state-desc">' + esc(pack.note || '暂无验证数据') + '</div>';
+                return;
+            }
+            var fmtP = function (v) { return v == null ? '—' : ((Number(v) > 0 ? '+' : '') + fmtNum(v) + '%'); };
+            var labelMap = { hit: '命中', miss: '未命中', neutral: '中性', pending: '待验证' };
+            var html = '<summary class="m-card-title">昨日预案验证 · 命中率 ' + (s.hit_rate != null ? (s.hit_rate + '%') : '—') + '</summary>';
+            html += kvRows([
+                ['计划日', pack.plan_date],
+                ['样本 / 命中 / 未中', (s.total || 0) + ' / ' + (s.hits || 0) + ' / ' + (s.misses || 0)],
+                ['可跟踪 T+1 均值', fmtP(s.track_avg_ret_1)],
+                ['避坑命中率', s.avoid_rate != null ? (s.avoid_rate + '%') : '']
+            ]);
+            html += kvRows(items.slice(0, 12).map(function (r) {
+                return [
+                    (r.name || r.code) + ' · ' + (r.bucket_label || r.bucket),
+                    (labelMap[r.outcome] || '中性') + ' · T+1 ' + fmtP(r.ret_1_pct) + (r.ret_3_pct != null ? (' / T+3 ' + fmtP(r.ret_3_pct)) : '') + (r.ret_5_pct != null ? (' / T+5 ' + fmtP(r.ret_5_pct)) : '')
+                ];
+            }));
+            host.innerHTML = html;
+        } catch (err) {
+            host.innerHTML = '<summary class="m-card-title">昨日预案验证</summary><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
+    }
+
+    async function loadReviewVerifyPeriod(box, kind, anchorDate) {
+        var host = box.querySelector('#mReviewPeriodVerifyBox');
+        if (!host) return;
+        try {
+            var res = await win.MApi.get('/api/market_review/plan_verify/period?type=' + encodeURIComponent(kind) + '&date=' + encodeURIComponent(anchorDate), { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : {};
+            var s = pack.summary || {};
+            var buckets = Array.isArray(s.by_bucket) ? s.by_bucket : [];
+            if (!buckets.length) {
+                host.innerHTML = '<summary class="m-card-title">预案命中汇总</summary><div class="m-state-desc">' + esc(pack.note || '暂无汇总数据') + '</div>';
+                return;
+            }
+            var fmtP = function (v) { return v == null ? '—' : ((Number(v) > 0 ? '+' : '') + fmtNum(v) + '%'); };
+            var html = '<summary class="m-card-title">预案命中汇总 · ' + (s.hit_rate != null ? (s.hit_rate + '%') : '—') + '</summary>';
+            html += kvRows(buckets.map(function (b) {
+                return [
+                    (b.label || b.bucket) + '（' + (b.count || 0) + '）',
+                    (b.hit_rate != null ? (b.hit_rate + '%') : '—') + ' · T+1 ' + fmtP(b.avg_ret_1) + ' · T+5 ' + fmtP(b.avg_ret_5)
+                ];
+            }));
+            host.innerHTML = html;
+        } catch (err) {
+            host.innerHTML = '<summary class="m-card-title">预案命中汇总</summary><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
+    }
+
+    async function loadReviewExtrasMobile(box, tradeDate) {
+        var host = box.querySelector('#mReviewExtrasBox');
+        if (!host) return;
+        try {
+            var res = await win.MApi.get('/api/market_review/extras/daily?trade_date=' + encodeURIComponent(tradeDate), { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : {};
+            var p = pack.promo || {};
+            var l = pack.lhb || {};
+            var pairs = [];
+            if (p.available) {
+                pairs.push(['涨停 / 零炸板', (p.zt_count || 0) + ' / ' + (p.solid_count || 0)]);
+                pairs.push(['封板稳固率', p.solid_rate != null ? (p.solid_rate + '%') : '']);
+                pairs.push(['总炸板次数', p.total_breaks != null ? p.total_breaks : '']);
+                pairs.push(['整体晋级率', p.overall_promo_rate != null ? (p.overall_promo_rate + '%') : '']);
+                (p.tiers || []).forEach(function (t) {
+                    pairs.push([t.label, (t.promoted || 0) + '/' + (t.base || 0) + (t.rate != null ? (' (' + t.rate + '%)') : '')]);
+                });
+            }
+            if (l.available) {
+                pairs.push(['龙虎榜家数', l.stock_count]);
+                if (l.org_net_yi != null) pairs.push(['机构净额(亿)', l.org_net_yi]);
+                if (l.hot_money_net_yi != null) pairs.push(['游资净额(亿)', l.hot_money_net_yi]);
+            }
+            host.innerHTML = '<summary class="m-card-title">封板晋级与龙虎榜' + (p.solid_rate != null ? (' · 稳固 ' + p.solid_rate + '%') : '') + '</summary>' +
+                (pairs.length ? kvRows(pairs) : '<div class="m-state-desc">当日暂无涨停池或龙虎榜数据</div>');
+        } catch (err) {
+            host.innerHTML = '<summary class="m-card-title">封板晋级与龙虎榜</summary><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
+    }
+
+    async function loadReviewJournalMobile(box, tradeDate) {
+        var host = box.querySelector('#mReviewJournalBox');
+        if (!host) return;
+        try {
+            var res = await win.MApi.get('/api/market_review/journal/daily?trade_date=' + encodeURIComponent(tradeDate), { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : {};
+            var j = pack.journal || {};
+            var st = pack.stats_recent || {};
+            var pairs = [];
+            if (j.position_pct != null) pairs.push(['收盘仓位', j.position_pct + '%']);
+            if (j.mood_score != null) pairs.push(['心态评分', j.mood_score + ' / 5']);
+            if (Array.isArray(j.discipline) && j.discipline.length) pairs.push(['纪律执行', j.discipline.join('、')]);
+            if (Array.isArray(j.error_tags) && j.error_tags.length) pairs.push(['错误归因', j.error_tags.join('、')]);
+            if (j.reflection_md) pairs.push(['反思', j.reflection_md]);
+            if (st.closed_count) pairs.push(['近期已平仓', st.closed_count + ' 笔 · 胜率 ' + (st.win_rate != null ? (st.win_rate + '%') : '—')]);
+            host.innerHTML = '<summary class="m-card-title">个人交易复盘' + (j.position_pct != null ? (' · 仓位 ' + j.position_pct + '%') : '') + '</summary>' +
+                (pairs.length ? kvRows(pairs) : '<div class="m-state-desc">暂无个人复盘记录（可在 PC 端填写）</div>');
+        } catch (err) {
+            host.innerHTML = '<summary class="m-card-title">个人交易复盘</summary><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
+    }
+
+    async function loadReviewEventsMobile(box, tradeDate) {
+        var host = box.querySelector('#mReviewEventsBox');
+        if (!host) return;
+        try {
+            var res = await win.MApi.get('/api/market_review/events/daily?trade_date=' + encodeURIComponent(tradeDate) + '&horizon_days=7', { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : {};
+            var rs = pack.restricted || {};
+            var ipo = pack.ipo || {};
+            var ext = pack.external || {};
+            var pairs = [];
+            pairs.push(['未来7日解禁', (rs.total_count || 0) + ' 家 · ' + fmtNum(rs.total_value_yi) + ' 亿']);
+            pairs.push(['未来7日新股', (ipo.count || 0) + ' 只']);
+            (ext.fx || []).filter(function (x) { return x.symbol === 'USD/CNY' || x.symbol === 'EUR/CNY' || x.symbol === 'HKD/CNY'; }).forEach(function (x) {
+                pairs.push([x.symbol, fmtNum(x.price, 4)]);
+            });
+            (ext.hk_indexes || []).slice(0, 4).forEach(function (x) {
+                pairs.push([x.name || x.code, fmtNum(x.close) + (x.change_percent != null ? (' · ' + (Number(x.change_percent) > 0 ? '+' : '') + fmtNum(x.change_percent) + '%') : '')]);
+            });
+            host.innerHTML = '<summary class="m-card-title">事件日历与外部变量</summary>' + kvRows(pairs);
+        } catch (err) {
+            host.innerHTML = '<summary class="m-card-title">事件日历与外部变量</summary><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
+    }
+
+    async function loadReviewSmc(box, tradeDate) {
+        var smcBox = box.querySelector('#mReviewSmcBox');
+        if (!smcBox) return;
+        try {
+            var q = new URLSearchParams({
+                trade_date: tradeDate,
+                exclude_st: 'true',
+                market_type: 'CN',
+                period: 'daily',
+                page: '1',
+                page_size: '80'
+            });
+            var res = await win.MApi.get('/api/market_review/smc-trade-grade?' + q.toString(), { skipRedirect: true });
+            var pack = (res && res.data) ? res.data : res;
+            var items = (pack && Array.isArray(pack.items)) ? pack.items : win.MParse.pickList(res);
+            if (!items.length) {
+                smcBox.innerHTML = '<div class="m-card-title" style="margin-bottom:8px;">交易级 SMC</div><div class="m-state-desc">当日无交易级事件</div>';
+                return;
+            }
+            var byCode = {};
+            items.forEach(function (r) {
+                var code = String((r && r.code) || '').trim();
+                if (code) byCode[code] = r;
+            });
+            smcBox.innerHTML = '<div class="m-card-title" style="margin-bottom:8px;">交易级 SMC · ' + items.length + ' 条</div>' +
+                items.map(function (r) {
+                    var extra = [r.trade_grade, r.trade_side_label || r.trade_side, r.event_key_label || r.event_key].filter(Boolean).join(' · ');
+                    return reviewStockRowHtml(r, extra);
+                }).join('');
+            bindReviewObserve(smcBox, byCode, true);
+        } catch (err) {
+            smcBox.innerHTML = '<div class="m-card-title" style="margin-bottom:8px;">交易级 SMC</div><div class="m-state-desc">' + esc(err.message || '加载失败') + '</div>';
+        }
     }
 
     // 5. 每日 / 周 / 月复盘
@@ -664,10 +1158,11 @@
         }
 
         win.MUI.renderSkeleton(box, 4, 'cards');
+        var prefetchedDaily = null;
         try {
             if (!subState.reviewDateSynced) {
                 try {
-                    var latestRes = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
+                    var latestRes = prefetchedDaily = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
                     var resolved = (latestRes && (latestRes.resolved_trade_date || (latestRes.data && latestRes.data.trade_date))) || '';
                     if (resolved) subState.reviewDate = String(resolved).slice(0, 10);
                     if (inp && subState.reviewDate) inp.value = subState.reviewDate;
@@ -685,10 +1180,14 @@
                     win.MUI.renderEmpty(box, '该区间暂无复盘报告');
                     return;
                 }
+                await loadReviewObserved();
                 box.innerHTML = renderPeriodReview(pd);
+                bindReviewObserve(box, reviewRowsMap(pd.stock_startup && pd.stock_startup.rows), false);
+                bindReviewSave(box);
+                await loadReviewVerifyPeriod(box, subState.reviewKind, subState.reviewDate);
                 return;
             }
-            var res = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
+            var res = prefetchedDaily || await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
             var d = (res && res.data) ? res.data : res;
             if (!d || typeof d !== 'object') {
                 win.MUI.renderEmpty(box, '当日暂无复盘报告');
@@ -702,7 +1201,17 @@
             var fallbackNote = (res && res.fallback_used)
                 ? '<div class="m-card"><div class="m-state-desc">所选日期暂无快照，已显示 ' + esc(subState.reviewDate) + ' 的复盘。</div></div>'
                 : '';
+            await loadReviewObserved();
             box.innerHTML = fallbackNote + renderDailyReview(d);
+            bindReviewObserve(box, reviewRowsMap(d.mainline_json && d.mainline_json.stock_startup && d.mainline_json.stock_startup.rows), false);
+            bindReviewSave(box);
+            await Promise.all([
+                loadReviewVerifyDaily(box, subState.reviewDate),
+                loadReviewExtrasMobile(box, subState.reviewDate),
+                loadReviewJournalMobile(box, subState.reviewDate),
+                loadReviewEventsMobile(box, subState.reviewDate),
+                loadReviewSmc(box, subState.reviewDate)
+            ]);
         } catch (err) {
             if (err && err.status === 404) {
                 win.MUI.renderEmpty(box, subState.reviewKind === 'day' ? '当日暂无复盘报告' : '该区间暂无复盘快照', err.message || '');
@@ -713,8 +1222,52 @@
     }
 
     // 6. RS 强度评分
-    async function loadRsRating(box) {
+    function renderRsList(box, market) {
+        box.innerHTML = '<div id="mRsList"></div>';
+        var listBox = box.querySelector('#mRsList');
+        win.MUI.createBatchList({
+            container: listBox,
+            items: subState.rsItems,
+            batchSize: 30,
+            renderItem: function (s) {
+                var code = s.code || s.stock_code || '';
+                var name = s.name || s.stock_name || code;
+                var rs = s.rs_rating != null ? s.rs_rating : s.score;
+                var href = '/m/stock_rs_trace.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) +
+                    (market === 'HK' ? '&market=hk' : '');
+                var card = doc.createElement('a');
+                card.className = 'm-quote-row';
+                card.href = href;
+                card.innerHTML =
+                    '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code m-num">' + esc(code) + '</div></div>' +
+                    '<div class="m-quote-mid"><div class="m-quote-price m-num">' +
+                    (s.rs_raw != null ? win.MFormat.price(s.rs_raw, 2) : (s.close != null ? win.MFormat.price(s.close) : win.MFormat.price(s.price))) +
+                    '</div>' +
+                    (s.strength_label ? ('<div class="m-quote-sub">' + esc(s.strength_label) + '</div>') : '<div class="m-quote-sub">原始强度</div>') + '</div>' +
+                    '<div class="m-pct-box m-num m-pill-gold">RS ' + win.MFormat.price(rs, 0) + '</div>';
+                return card;
+            }
+        });
+        if (subState.rsItems.length < subState.rsTotal) {
+            var more = doc.createElement('button');
+            more.type = 'button';
+            more.className = 'm-btn m-btn-ghost m-btn-block';
+            more.textContent = '加载更多 (' + subState.rsItems.length + '/' + subState.rsTotal + ')';
+            more.addEventListener('click', function () {
+                subState.rsPage += 1;
+                loadRsRating(box, true);
+            });
+            box.appendChild(more);
+        }
+    }
+
+    async function loadRsRating(box, append) {
         var market = subState.rsMarket === 'HK' ? 'HK' : 'CN';
+        if (!append) {
+            subState.rsPage = 1;
+            subState.rsItems = [];
+            subState.rsTotal = 0;
+        }
         var sub = renderSubBar(
             '<button type="button" class="m-chip' + (market === 'CN' ? ' active' : '') + '" data-rm="CN">A股</button>' +
             '<button type="button" class="m-chip' + (market === 'HK' ? ' active' : '') + '" data-rm="HK">港股</button>'
@@ -725,12 +1278,87 @@
                 loadModule('rs-rating');
             });
         });
+        if (!append) win.MUI.renderSkeleton(box, 5, 'cards');
+        try {
+            var pageSize = 60;
+            var res = await win.MApi.get('/api/analysis/rs-ratings?market=' + encodeURIComponent(market) + '&page=' + subState.rsPage + '&page_size=' + pageSize, { skipRedirect: true });
+            var list = win.MParse.pickList(res);
+            subState.rsTotal = (res && (res.total || (res.data && res.data.total))) || (append ? subState.rsItems.length + list.length : list.length);
+            if (!append && !list.length) {
+                win.MUI.renderEmpty(box, '暂无 RS 强度数据');
+                return;
+            }
+            subState.rsItems = append ? subState.rsItems.concat(list) : list;
+            if (list.length >= pageSize && subState.rsTotal <= subState.rsItems.length) {
+                subState.rsTotal = subState.rsItems.length + 1;
+            }
+            renderRsList(box, market);
+        } catch (err) {
+            win.MUI.renderError(box, err.message, function () { loadModule('rs-rating'); });
+        }
+    }
+
+    async function loadStockAi(box) {
+        renderSubBar('');
+        box.innerHTML =
+            '<div class="m-card">' +
+                '<div class="m-card-title" style="margin-bottom:8px;">个股分析</div>' +
+                '<div class="m-field"><label class="m-label">股票代码或名称</label>' +
+                '<input class="m-input" id="mAnaStockQuery" placeholder="如 600519"></div>' +
+                '<button type="button" class="m-btn m-btn-gold m-btn-block" id="mAnaStockGo">打开个股分析</button>' +
+            '</div><div id="mAnaStockHits"></div>';
+        var go = async function () {
+            var q = (doc.getElementById('mAnaStockQuery').value || '').trim();
+            if (!q) return;
+            if (/^\d{5,6}$/.test(q)) {
+                win.location.href = '/m/stock.html?code=' + encodeURIComponent(q);
+                return;
+            }
+            try {
+                var data = await win.MApi.get('/api/stock/list?query=' + encodeURIComponent(q) + '&limit=15', { skipRedirect: true });
+                var list = (data && Array.isArray(data.data)) ? data.data : win.MParse.pickList(data);
+                var hits = doc.getElementById('mAnaStockHits');
+                if (!list.length) {
+                    win.MUI.renderEmpty(hits, '未找到匹配股票');
+                    return;
+                }
+                hits.innerHTML = list.map(function (s) {
+                    return '<a class="m-quote-row" href="/m/stock.html?code=' + encodeURIComponent(s.code) + '&name=' + encodeURIComponent(s.name || s.code) + '">' +
+                        '<div><div class="m-quote-name">' + esc(s.name || s.code) + '</div><div class="m-quote-code m-num">' + esc(s.code) + '</div></div></a>';
+                }).join('');
+            } catch (err) {
+                win.MUI.toast(err.message, 'error');
+            }
+        };
+        doc.getElementById('mAnaStockGo').addEventListener('click', go);
+    }
+
+    async function loadIndexAi(box) {
+        renderSubBar('');
+        box.innerHTML =
+            '<div class="m-card">' +
+                '<div class="m-card-title" style="margin-bottom:8px;">指数分析</div>' +
+                '<div class="m-field"><label class="m-label">指数代码</label>' +
+                '<input class="m-input" id="mAnaIndexQuery" placeholder="如 000001" value="000001"></div>' +
+                '<button type="button" class="m-btn m-btn-gold m-btn-block" id="mAnaIndexGo">打开指数分析</button>' +
+            '</div>';
+        doc.getElementById('mAnaIndexGo').addEventListener('click', function () {
+            var q = (doc.getElementById('mAnaIndexQuery').value || '000001').trim();
+            win.location.href = '/m/index_detail.html?code=' + encodeURIComponent(q);
+        });
+    }
+
+    async function loadBoardIndexAi(box, kind) {
+        renderSubBar('');
         win.MUI.renderSkeleton(box, 5, 'cards');
         try {
-            var res = await win.MApi.get('/api/analysis/rs-ratings?market=' + encodeURIComponent(market) + '&page=1&page_size=60', { skipRedirect: true });
+            var listUrl = kind === 'concept'
+                ? '/api/market/concept_board/list?board_code_source=tonghuashun'
+                : '/api/market/industry_board/list?board_code_source=tonghuashun';
+            var res = await win.MApi.get(listUrl, { skipRedirect: true });
             var list = win.MParse.pickList(res);
             if (!list.length) {
-                win.MUI.renderEmpty(box, '暂无 RS 强度数据');
+                win.MUI.renderEmpty(box, '暂无板块列表');
                 return;
             }
             box.innerHTML = '';
@@ -738,44 +1366,136 @@
                 container: box,
                 items: list,
                 batchSize: 30,
-                renderItem: function (s) {
-                    var code = s.code || s.stock_code || '';
-                    var name = s.name || s.stock_name || code;
-                    var rs = s.rs_rating != null ? s.rs_rating : s.score;
-                    var href = '/m/stock_rs_trace.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) +
-                        (market === 'HK' ? '&market=hk' : '');
-                    var card = doc.createElement('a');
-                    card.className = 'm-quote-row';
-                    card.href = href;
-                    card.innerHTML =
+                renderItem: function (b) {
+                    var name = b.board_name || b.name || b.board_code || '--';
+                    var code = b.board_code || b.code || '';
+                    var pct = b.change_percent != null ? b.change_percent : b.pct_chg;
+                    var a = doc.createElement('a');
+                    a.className = 'm-quote-row';
+                    a.href = '/m/board_detail.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) +
+                        '&kind=' + encodeURIComponent(kind) + '&board_code_source=tonghuashun';
+                    a.innerHTML =
                         '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div><div class="m-quote-code m-num">' + esc(code) + '</div></div>' +
-                        '<div class="m-quote-mid"><div class="m-quote-price m-num">' +
-                        (s.rs_raw != null ? win.MFormat.price(s.rs_raw, 2) : (s.close != null ? win.MFormat.price(s.close) : win.MFormat.price(s.price))) +
-                        '</div>' +
-                        (s.strength_label ? ('<div class="m-quote-sub">' + esc(s.strength_label) + '</div>') : '<div class="m-quote-sub">原始强度</div>') + '</div>' +
-                        '<div class="m-pct-box m-num m-pill-gold">RS ' + win.MFormat.price(rs, 0) + '</div>';
-                    return card;
+                        '<div class="m-quote-mid"></div>' +
+                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>';
+                    return a;
                 }
             });
         } catch (err) {
-            win.MUI.renderError(box, err.message, function () { loadModule('rs-rating'); });
+            win.MUI.renderError(box, err.message, function () { loadModule(kind === 'concept' ? 'concept-index' : 'industry-index'); });
         }
     }
 
-    function loadModule(tab) {
-        currentTab = tab;
-        doc.querySelectorAll('#mAnaTabs [data-tab]').forEach(function (b) {
-            b.classList.toggle('active', b.dataset.tab === tab);
+    async function loadTechnical(box) {
+        renderSubBar('');
+        box.innerHTML =
+            '<div class="m-card">' +
+                '<div class="m-card-title" style="margin-bottom:8px;">技术工具 · 阻力支撑</div>' +
+                '<div class="m-field"><label class="m-label">股票代码</label>' +
+                '<input class="m-input" id="mAnaTechCode" placeholder="如 600519" value="' + esc(subState.techCode) + '"></div>' +
+                '<button type="button" class="m-btn m-btn-gold m-btn-block" id="mAnaTechGo">计算关位</button>' +
+            '</div><div id="mAnaTechResult"></div>';
+        doc.getElementById('mAnaTechGo').addEventListener('click', async function () {
+            var code = (doc.getElementById('mAnaTechCode').value || '').trim();
+            var out = doc.getElementById('mAnaTechResult');
+            if (!code) return;
+            subState.techCode = code;
+            win.MUI.renderSkeleton(out, 4, 'lines');
+            try {
+                var res = await win.MApi.get('/api/analysis/levels/' + encodeURIComponent(code), { skipRedirect: true, timeoutMs: 60000 });
+                if (res && res.success === false) {
+                    win.MUI.renderError(out, res.message || '关位计算失败');
+                    return;
+                }
+                var data = (res && res.data) ? res.data : res;
+                var supports = Array.isArray(data.support_levels) ? data.support_levels : [];
+                var resists = Array.isArray(data.resistance_levels) ? data.resistance_levels : [];
+                var vp = data.volume_profile || {};
+                function lvPrice(x) {
+                    if (x == null) return '--';
+                    if (typeof x === 'object') return win.MFormat.price(x.price != null ? x.price : x.level);
+                    return win.MFormat.price(x);
+                }
+                if (data.nearest_support == null && data.nearest_resistance == null && !supports.length && !resists.length) {
+                    win.MUI.renderEmpty(out, '暂无关位结果');
+                    return;
+                }
+                out.innerHTML =
+                    '<div class="m-card">' +
+                        '<div class="m-card-title" style="margin-bottom:8px;">阻力支撑 · ' + esc(code) + '</div>' +
+                        '<div class="m-kv-list">' +
+                            '<div class="m-kv-item"><span class="m-kv-key">现价</span><span class="m-kv-val m-num">' + win.MFormat.price(data.current_price) + '</span></div>' +
+                            '<div class="m-kv-item"><span class="m-kv-key">近端支撑</span><span class="m-kv-val m-num">' + win.MFormat.price(data.nearest_support) + '</span></div>' +
+                            '<div class="m-kv-item"><span class="m-kv-key">近端阻力</span><span class="m-kv-val m-num">' + win.MFormat.price(data.nearest_resistance) + '</span></div>' +
+                            (vp.poc != null ? '<div class="m-kv-item"><span class="m-kv-key">VP POC</span><span class="m-kv-val m-num">' + win.MFormat.price(vp.poc) + '</span></div>' : '') +
+                            (vp.vah != null ? '<div class="m-kv-item"><span class="m-kv-key">VP VAH</span><span class="m-kv-val m-num">' + win.MFormat.price(vp.vah) + '</span></div>' : '') +
+                            (vp.val != null ? '<div class="m-kv-item"><span class="m-kv-key">VP VAL</span><span class="m-kv-val m-num">' + win.MFormat.price(vp.val) + '</span></div>' : '') +
+                        '</div>' +
+                        (supports.length ? '<div class="m-pa-sub-title" style="margin-top:10px;">支撑</div>' + supports.slice(0, 8).map(function (x, i) {
+                            return '<div class="m-kv-item"><span class="m-kv-key">支撑' + (i + 1) + '</span><span class="m-kv-val m-num">' + lvPrice(x) + '</span></div>';
+                        }).join('') : '') +
+                        (resists.length ? '<div class="m-pa-sub-title" style="margin-top:10px;">阻力</div>' + resists.slice(0, 8).map(function (x, i) {
+                            return '<div class="m-kv-item"><span class="m-kv-key">阻力' + (i + 1) + '</span><span class="m-kv-val m-num">' + lvPrice(x) + '</span></div>';
+                        }).join('') : '') +
+                        '<a class="m-btn m-btn-ghost m-btn-block" style="margin-top:10px;" href="/m/stock.html?code=' + encodeURIComponent(code) + '">打开个股详情</a>' +
+                    '</div>';
+            } catch (err) {
+                win.MUI.renderError(out, err.message);
+            }
         });
+    }
+
+    async function loadReport(box) {
+        renderSubBar('');
+        win.MUI.renderSkeleton(box, 4, 'cards');
+        try {
+            var res = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
+            var d = (res && res.data) ? res.data : res;
+            if (!d || typeof d !== 'object') {
+                win.MUI.renderEmpty(box, '暂无分析报告');
+                return;
+            }
+            box.innerHTML = textCard('复盘报告', d.viewpoint_md || '') + textCard('操作建议', d.advice_md || '') +
+                '<a class="m-btn m-btn-ghost m-btn-block" href="/m/analysis.html?tab=market-review">查看完整每日复盘</a>';
+        } catch (err) {
+            win.MUI.renderError(box, err.message, function () { loadModule('report'); });
+        }
+    }
+
+    var TAB_ALIASES = {
+        'industry-index-ai': 'industry-index',
+        'concept-index-ai': 'concept-index',
+        'technical-tools': 'technical',
+        'reports': 'report'
+    };
+
+    function loadModule(tab) {
+        tab = TAB_ALIASES[tab] || tab;
+        currentTab = tab;
+        var activeBtn = null;
+        doc.querySelectorAll('#mAnaTabs [data-tab]').forEach(function (b) {
+            var isAct = b.dataset.tab === tab;
+            b.classList.toggle('active', isAct);
+            if (isAct) activeBtn = b;
+        });
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try { activeBtn.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        }
         var box = doc.getElementById('mAnaContainer');
         if (!box) return;
         if (tab !== 'market-analysis') disposeFlowChart();
         if (tab === 'board-analysis') return loadBoardAnalysis(box);
+        if (tab === 'stock-ai') return loadStockAi(box);
+        if (tab === 'index-ai') return loadIndexAi(box);
+        if (tab === 'industry-index') return loadBoardIndexAi(box, 'industry');
+        if (tab === 'concept-index') return loadBoardIndexAi(box, 'concept');
         if (tab === 'leader-mid') return loadLeaderMid(box);
         if (tab === 'market-analysis') return loadMarketAnalysis(box);
         if (tab === 'rotation') return loadRotation(box);
         if (tab === 'market-review') return loadDailyReview(box);
         if (tab === 'rs-rating') return loadRsRating(box);
+        if (tab === 'technical') return loadTechnical(box);
+        if (tab === 'report') return loadReport(box);
         return loadBoardAnalysis(box);
     }
 

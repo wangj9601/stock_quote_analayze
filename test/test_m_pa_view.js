@@ -186,4 +186,79 @@ const ohlcSeries = ((sandbox.window.__chartOptions[0] || {}).series || [])[0] ||
 assert(ohlcSeries.type === 'candlestick', '有 OHLC 回退序列时应绘制 K 线');
 assert(ohlcSeries.markPoint && ohlcSeries.markPoint.data && ohlcSeries.markPoint.data.length > 0, 'K 线应叠加 SMC 事件标记');
 
+const richLevelsHost = makeHost();
+MPaView.render(richLevelsHost, {
+  levels: {
+    ok: true,
+    data: {
+      nearest_support: 3599.39,
+      nearest_resistance: 3607.50,
+      current_price: 3603.06,
+      support_levels: [3599.39, 3585.21, 3577.11],
+      resistance_levels: [3607.50, 3619.65, 3627.75],
+      kde_lookback_used: 46,
+      kde_lookback_initial: 46,
+      volume_profile: {
+        ok: true,
+        poc: 3657.96,
+        val: 3561.84,
+        vah: 3754.08,
+        nearest_support: 3561.84,
+        nearest_resistance: 3657.96,
+        lookback: 60,
+        bars_used: 60,
+        window_start: '2026-09-22',
+        window_end: '2026-12-22',
+        value_area_pct: 0.7
+      },
+      vp_vs_kde: {
+        support: { kde: 3599.39, vp: 3561.84, diff: -37.55, diff_pct: -1.04, aligned: false },
+        resistance: { kde: 3607.50, vp: 3657.96, diff: 50.46, diff_pct: 1.40, aligned: false }
+      },
+      classic_levels: {
+        ok: true,
+        lookback: 180,
+        nearest_fib_support: 3578.32,
+        nearest_fib_resistance: 3607.41,
+        nearest_pivot_support: 3602.65,
+        nearest_pivot_resistance: 3613.46,
+        nearest_cam_support: 3612.22,
+        nearest_cam_resistance: null,
+        fibonacci: {
+          swing_high: 3701.59,
+          swing_high_date: '2026-11-05',
+          swing_low: 3455.04,
+          swing_low_date: '2026-11-26',
+          direction: 'down',
+          retracements: [
+            { ratio: 0.236, price: 3513.23 },
+            { ratio: 0.382, price: 3549.22 },
+            { ratio: 0.5, price: 3578.32 }
+          ],
+          nearest_extension: { ratio: 1.272, price: 3387.98 }
+        },
+        pivot: { R3: 3657.22, R2: 3646.42, R1: 3635.34, P: 3624.53, S1: 3613.46, S2: 3602.65, S3: 3591.57 },
+        camarilla: { R4: 3636.30, R3: 3630.28, R2: 3628.27, R1: 3626.27, S1: 3622.25, S2: 3620.25, S3: 3618.24, S4: 3612.22 },
+        atr_pivot: { P: 3624.53, R1: 3668.01, S1: 3581.05, R2: 3711.49, S2: 3537.58, atr: 43.48 }
+      }
+    }
+  },
+  gann: { ok: false, error: '江恩失败' }
+}, { assetType: 'index', showSectorContrib: false, foldLimit: 5 });
+const richHtml = richLevelsHost.innerHTML;
+assert(richHtml.includes('KDE 结构位') || richHtml.includes('KDE结构位'), '应展示 KDE 结构位');
+assert(richHtml.includes('3599.39') && (richHtml.includes('3607.50') || richHtml.includes('3607.5')), 'KDE 结构位应列出支撑/压力价');
+assert(richHtml.includes('Volume Profile') || richHtml.includes('日线 VP'), '应展示 Volume Profile');
+assert(richHtml.includes('3657.96') && richHtml.includes('POC'), 'VP 应展示 POC');
+assert(richHtml.includes('3561.84') && richHtml.includes('VAL'), 'VP 应展示 VAL');
+assert(richHtml.includes('3754.08') && richHtml.includes('VAH'), 'VP 应展示 VAH');
+assert(richHtml.includes('KDE') && richHtml.includes('VP') && (richHtml.includes('共振') || richHtml.includes('对照')), '应展示 KDE↔VP 对照');
+assert(richHtml.includes('黄金分割'), '应展示黄金分割');
+assert(richHtml.includes('3701.59') && richHtml.includes('3455.04'), '黄金分割应展示波段高低点');
+assert(richHtml.includes('0.236') && richHtml.includes('3513.23'), '黄金分割应展示回撤价位');
+assert(richHtml.includes('经典 Pivot') || richHtml.includes('经典Pivot'), '应展示经典 Pivot');
+assert(richHtml.includes('3657.22') && richHtml.includes('3624.53'), 'Pivot 应展示 R3/P');
+assert(richHtml.includes('Camarilla'), '应展示 Camarilla');
+assert((richHtml.includes('3636.30') || richHtml.includes('3636.3')) && richHtml.includes('3612.22'), 'Camarilla 应展示 R4/S4');
+
 console.log('test_m_pa_view: ok');

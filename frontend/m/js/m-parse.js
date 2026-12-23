@@ -138,7 +138,9 @@
     }
 
     function localDate(d) {
-        var x = d instanceof Date ? d : new Date();
+        var x = (d && typeof d.getFullYear === 'function' && typeof d.getMonth === 'function' && typeof d.getDate === 'function')
+            ? d
+            : new Date();
         var m = x.getMonth() + 1;
         var day = x.getDate();
         return x.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;

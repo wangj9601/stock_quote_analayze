@@ -8,6 +8,7 @@
     var state = {
         userId: null,
         groups: ['全部'],
+        groupRecords: [],
         currentGroup: '全部',
         stocks: [],
         sortKey: 'default',
@@ -347,8 +348,12 @@
             await enrichCardContext();
 
             var gSet = new Set(['全部']);
+            state.groupRecords = [];
             win.MParse.pickList(grpRes).forEach(function (g) {
                 var name = typeof g === 'string' ? g : (g.group_name || g.name);
+                if (typeof g === 'object' && g) {
+                    state.groupRecords.push({ id: g.id, name: name === 'default' ? '默认分组' : name, rawName: name });
+                }
                 if (name === 'default') name = '默认分组';
                 if (name) gSet.add(name);
             });
@@ -363,10 +368,120 @@
         }
     }
 
+    function groupRawName(displayName) {
+        return displayName === '默认分组' ? 'default' : displayName;
+    }
+
+    function findGroupRecord(displayName) {
+        var raw = groupRawName(displayName);
+        return state.groupRecords.filter(function (g) { return g.rawName === raw || g.name === displayName; })[0] || null;
+    }
+
+    async function downloadWatchlistExport() {
+        try {
+            var token = win.MApi.getToken();
+            var url = win.MApi.resolveUrl('/api/watchlist/export?format=csv');
+            var resp = await fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+            if (!resp.ok) throw new Error('导出失败 (' + resp.status + ')');
+            var blob = await resp.blob();
+            var a = doc.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'watchlist.csv';
+            a.click();
+            URL.revokeObjectURL(a.href);
+        } catch (err) {
+            win.MUI.toast(err.message || '导出失败', 'error');
+        }
+    }
+
+    function openManageGroupsDrawer() {
+        var rows = state.groupRecords.filter(function (g) { return g.rawName !== 'default'; });
+        var drawer = win.MDrawer.open({
+            title: '管理分组',
+            content:
+                '<div class="m-field"><label class="m-label">新建分组</label>' +
+                    '<div style="display:flex;gap:8px;"><input class="m-input" id="mWlNewGroupName" placeholder="分组名称" style="flex:1;min-width:0;">' +
+                    '<button type="button" class="m-btn m-btn-gold" id="mWlCreateGroupBtn" style="flex-shrink:0;min-width:72px;white-space:nowrap;">新建</button></div></div>' +
+                '<div id="mWlGroupManageList">' +
+                    (rows.length ? rows.map(function (g) {
+                        return '<div class="m-kv-item" style="gap:8px;">' +
+                            '<span class="m-kv-key">' + esc(g.name) + '</span>' +
+                            '<span style="display:flex;gap:6px;">' +
+                                '<button type="button" class="m-chip" data-rename="' + esc(g.id) + '">重命名</button>' +
+                                '<button type="button" class="m-chip" data-delg="' + esc(g.id) + '">删除</button>' +
+                            '</span></div>';
+                    }).join('') : '<div class="m-state-desc">暂无自定义分组</div>') +
+                '</div>' +
+                '<div style="display:flex;gap:8px;margin-top:12px;">' +
+                    '<button type="button" class="m-btn m-btn-ghost" style="flex:1" id="mWlExportBtn">导出自选</button>' +
+                    '<label class="m-btn m-btn-ghost" style="flex:1;position:relative;overflow:hidden;">导入自选' +
+                        '<input type="file" id="mWlImportFile" accept=".csv,.txt,.xls,.xlsx" style="position:absolute;inset:0;opacity:0;">' +
+                    '</label>' +
+                '</div>'
+        });
+        drawer.bodyEl.querySelector('#mWlCreateGroupBtn').addEventListener('click', async function () {
+            var name = drawer.bodyEl.querySelector('#mWlNewGroupName').value.trim();
+            if (!name) return;
+            try {
+                await win.MApi.post('/api/watchlist/groups', { user_id: state.userId, group_name: name });
+                win.MUI.toast('分组已创建', 'success');
+                drawer.close();
+                await loadWatchlist();
+            } catch (err) {
+                win.MUI.toast(err.message || '创建失败', 'error');
+            }
+        });
+        drawer.bodyEl.querySelectorAll('[data-rename]').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                var id = btn.getAttribute('data-rename');
+                var rec = state.groupRecords.filter(function (g) { return String(g.id) === String(id); })[0];
+                var next = win.prompt('请输入新的分组名称', rec ? rec.name : '');
+                if (!next || !next.trim()) return;
+                try {
+                    await win.MApi.put('/api/watchlist/groups/' + encodeURIComponent(id), { group_name: next.trim() });
+                    win.MUI.toast('已重命名', 'success');
+                    drawer.close();
+                    await loadWatchlist();
+                } catch (err) {
+                    win.MUI.toast(err.message || '重命名失败', 'error');
+                }
+            });
+        });
+        drawer.bodyEl.querySelectorAll('[data-delg]').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                try {
+                    await win.MApi.del('/api/watchlist/groups/' + encodeURIComponent(btn.getAttribute('data-delg')));
+                    win.MUI.toast('分组已删除', 'success');
+                    drawer.close();
+                    await loadWatchlist();
+                } catch (err) {
+                    win.MUI.toast(err.message || '删除失败', 'error');
+                }
+            });
+        });
+        drawer.bodyEl.querySelector('#mWlExportBtn').addEventListener('click', downloadWatchlistExport);
+        drawer.bodyEl.querySelector('#mWlImportFile').addEventListener('change', async function (ev) {
+            var file = ev.target.files && ev.target.files[0];
+            if (!file) return;
+            var fd = new FormData();
+            fd.append('file', file);
+            try {
+                await win.MApi.post('/api/watchlist/import?group_name=' + encodeURIComponent(groupRawName(state.currentGroup === '全部' ? '默认分组' : state.currentGroup)), fd);
+                win.MUI.toast('导入完成', 'success');
+                drawer.close();
+                await loadWatchlist();
+            } catch (err) {
+                win.MUI.toast(err.message || '导入失败', 'error');
+            }
+        });
+    }
+
     doc.addEventListener('DOMContentLoaded', function () {
         win.MShell.mountPrimary({ activeTab: 'watchlist', title: '自选' });
 
         doc.getElementById('mWlAddBtn').addEventListener('click', openAddStockDrawer);
+        var manageBtn = doc.getElementById('mWlManageBtn');
+        if (manageBtn) manageBtn.addEventListener('click', openManageGroupsDrawer);
 
         doc.querySelectorAll('#mWlSortHead [data-sort]').forEach(function (btn) {
             btn.addEventListener('click', function () {

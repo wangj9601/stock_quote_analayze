@@ -52,9 +52,57 @@
         return /权限|登录/.test(msg);
     }
 
+    function barDate(r) {
+        return String((r && (r.date || r.trade_date)) || '').slice(0, 10);
+    }
+
+    function weekKey(dateStr) {
+        var d = new Date(dateStr + 'T00:00:00');
+        if (isNaN(d.getTime())) return dateStr;
+        var day = d.getDay() || 7;
+        d.setDate(d.getDate() - day + 1);
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function aggregateBars(rows, period) {
+        if (period === 'daily' || !rows.length) return rows.slice();
+        var groups = [];
+        var curKey = '';
+        var bucket = null;
+        rows.forEach(function (r) {
+            var ds = barDate(r);
+            var key = period === 'weekly' ? weekKey(ds) : ds.slice(0, 7);
+            if (!bucket || key !== curKey) {
+                if (bucket) groups.push(bucket);
+                curKey = key;
+                bucket = {
+                    date: ds,
+                    trade_date: ds,
+                    open: Number(r.open),
+                    high: Number(r.high),
+                    low: Number(r.low),
+                    close: Number(r.close),
+                    volume: Number(r.volume) || 0
+                };
+            } else {
+                bucket.high = Math.max(bucket.high, Number(r.high));
+                bucket.low = Math.min(bucket.low, Number(r.low));
+                bucket.close = Number(r.close);
+                bucket.volume += Number(r.volume) || 0;
+                bucket.date = ds;
+                bucket.trade_date = ds;
+            }
+        });
+        if (bucket) groups.push(bucket);
+        return groups;
+    }
+
     doc.addEventListener('DOMContentLoaded', async function () {
         var shell = win.MShell.mountSecondary({ title: name || code, subtitle: code + ' · 指数' });
+        var dailyRows = [];
         var klineRows = [];
+        var period = 'daily';
+        var mainInd = 'ma';
         var toolbar = { date: '', useRealtime: false };
         function formatBarReadout(r) {
             if (!r) return '';
@@ -72,6 +120,43 @@
             }
         });
 
+        function renderKline() {
+            klineRows = aggregateBars(dailyRows, period);
+            if (!klineRows.length) {
+                chartCtrl.setReadout('暂无指数K线数据');
+                return;
+            }
+            var dates = klineRows.map(function (r) { return r.date || r.trade_date; });
+            var ohlc = klineRows.map(function (r) { return [Number(r.open), Number(r.close), Number(r.low), Number(r.high)]; });
+            var series = [{
+                name: 'K线',
+                type: 'candlestick',
+                data: ohlc,
+                itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' }
+            }];
+            if (win.MKlineInd && typeof win.MKlineInd.enrich === 'function') {
+                var ind = win.MKlineInd.enrich(klineRows);
+                var line = function (n, data, color) {
+                    return { name: n, type: 'line', data: data, showSymbol: false, lineStyle: { width: 1.2, color: color } };
+                };
+                if (mainInd === 'ema') {
+                    series.push(line('EMA12', ind.ema12, '#e5b342'), line('EMA26', ind.ema26, '#3b82f6'));
+                } else if (mainInd === 'boll') {
+                    series.push(line('BOLL上', ind.boll_upper, '#e5b342'), line('BOLL中', ind.boll_mid, '#3b82f6'), line('BOLL下', ind.boll_lower, '#089981'));
+                } else {
+                    series.push(line('MA5', ind.ma5, '#e5b342'), line('MA10', ind.ma10, '#3b82f6'), line('MA20', ind.ma20, '#c084fc'));
+                }
+            }
+            chartCtrl.setOption({
+                grid: { left: 52, right: 10, top: 14, bottom: 26 },
+                tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, showContent: false },
+                xAxis: { type: 'category', data: dates, axisLabel: { color: '#637083', fontSize: 10 } },
+                yAxis: { scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
+                series: series
+            });
+            chartCtrl.setReadout(formatBarReadout(klineRows[klineRows.length - 1]));
+        }
+
         async function loadPa() {
             var box = doc.getElementById('mIdxPaBox');
             if (!box || !win.MPaView) return;
@@ -82,7 +167,7 @@
                     date: toolbar.date,
                     useRealtime: toolbar.useRealtime
                 });
-                var res = await win.MApi.get('/api/analysis/index-analysis-bundle?' + q.toString(), { skipRedirect: true });
+                var res = await win.MApi.get('/api/analysis/index-analysis-bundle?' + q.toString(), { skipRedirect: true, timeoutMs: 90000 });
                 if (res && res.success === false) {
                     var fail = new Error(res.message || res.detail || '指数分析失败');
                     fail.status = res.status;
@@ -93,7 +178,7 @@
                     assetType: 'index',
                     showSectorContrib: true,
                     foldLimit: 5,
-                    fallbackCloses: klineRows
+                    fallbackCloses: dailyRows
                 });
             } catch (err) {
                 if (isAuthFailure(err)) {
@@ -103,6 +188,25 @@
                 win.MUI.renderError(box, err.message, loadPa);
             }
         }
+
+        doc.querySelectorAll('#mIdxPeriodBar [data-period]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                period = btn.getAttribute('data-period') || 'daily';
+                doc.querySelectorAll('#mIdxPeriodBar [data-period]').forEach(function (b) {
+                    b.classList.toggle('active', b === btn);
+                });
+                renderKline();
+            });
+        });
+        doc.querySelectorAll('#mIdxMainIndBar [data-main-ind]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                mainInd = btn.getAttribute('data-main-ind') || 'ma';
+                doc.querySelectorAll('#mIdxMainIndBar [data-main-ind]').forEach(function (b) {
+                    b.classList.toggle('active', b === btn);
+                });
+                renderKline();
+            });
+        });
 
         var dateInput = doc.getElementById('mIdxTradeDate');
         var refreshBtn = doc.getElementById('mIdxRefreshBtn');
@@ -129,7 +233,7 @@
         try {
             var [infoRes, kRes] = await Promise.all([
                 win.MApi.get('/api/market/index/' + encodeURIComponent(code), { skipRedirect: true }).catch(function () { return null; }),
-                win.MApi.get('/api/market/index/' + encodeURIComponent(code) + '/kline?limit=120', { skipRedirect: true }).catch(function () { return null; })
+                win.MApi.get('/api/market/index/' + encodeURIComponent(code) + '/kline?limit=500', { skipRedirect: true }).catch(function () { return null; })
             ]);
             var info = (infoRes && infoRes.data) ? infoRes.data : (infoRes || {});
             if (info.name) shell.setTitle(info.name, (info.code || code) + ' · 指数');
@@ -144,22 +248,8 @@
             var rows = [];
             if (Array.isArray(kPayload)) rows = kPayload;
             else if (kPayload && Array.isArray(kPayload.bars)) rows = kPayload.bars;
-            if (rows.length) {
-                klineRows = rows;
-                var dates = rows.map(function (r) { return r.date || r.trade_date; });
-                var ohlc = rows.map(function (r) { return [Number(r.open), Number(r.close), Number(r.low), Number(r.high)]; });
-                chartCtrl.setOption({
-                    grid: { left: 52, right: 10, top: 14, bottom: 26 },
-                    tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, showContent: false },
-                    xAxis: { type: 'category', data: dates, axisLabel: { color: '#637083', fontSize: 10 } },
-                    yAxis: { scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
-                    series: [{ type: 'candlestick', data: ohlc, itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' } }]
-                });
-                var last = rows[rows.length - 1];
-                chartCtrl.setReadout(formatBarReadout(last));
-            } else {
-                chartCtrl.setReadout('暂无指数K线数据');
-            }
+            dailyRows = rows;
+            renderKline();
 
             var keys = META_ORDER.filter(function (k) { return info[k] != null && info[k] !== ''; });
             Object.keys(info).forEach(function (k) {

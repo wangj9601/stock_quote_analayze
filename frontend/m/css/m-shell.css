@@ -277,7 +277,8 @@ body.m-scroll-locked {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 32px;
+    height: 44px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: var(--m-radius-pill);
     background: var(--m-surface-elevated);
@@ -687,6 +688,17 @@ body.m-scroll-locked {
 .m-chart-box.m-chart-fullscreen .m-chart-canvas {
     flex: 1;
     height: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }
 
 .m-chart-fs-btn {

@@ -32,7 +32,10 @@
 | 粘合带宽 `squeeze_pct` | `(上轨 − 下轨) / 收盘价`，越小越粘合 |
 | 粘合天数 `squeeze_days` | 自最新日向前，连续满足 `squeeze_pct ≤ ma_squeeze_pct` 的天数 |
 | HH20 | 近 20 日最高价（默认不含当日） |
-| Spring | 盘中跌破下轨（幅度在 1%~2%）但收盘收回下轨之上，且极度缩量 |
+| Spring | 单日盘中跌破下轨（1%~2%）但当日收盘收回下轨之上，且极度缩量（≤0.55×20日均量） |
+| 多日 Spring 洗盘 | 近 15 个交易日（不含当日）内盘中跌破下轨（0.5%~8%）并在 0~3 日内收盘站回下轨上方，且期间未深跌破位 |
+| 威科夫涨跌量比 | 近 20 个交易日（不含当日）内通道阳线平均成交量 / 阴线平均成交量（`up_down_vol_ratio`） |
+| POC 筹码偏离度 | 通道中枢 `(上轨+下轨)/2` 与近 60 日 Volume Profile 主筹码峰（POC）的偏离比例（`poc_dist_pct`） |
 | 地量 | 近 5 日均量 / 近 60 日均量 ≤ 阈值 |
 | 换手放大 | 当日换手率 / 近 20 日均换手率 |
 
@@ -47,7 +50,7 @@
 
 ## 3. SETUP（磨底条件）
 
-`detect_setup()` 需 **全部满足** 以下 5 项：
+`detect_setup()` 需 **全部满足** 以下 7 项：
 
 | # | 条件 | 规则 | 默认参数 |
 |---|------|------|----------|
@@ -56,14 +59,17 @@
 | 3 | 换手初筛 | 近 20 日均换手率 `≥ min_avg_20`（%） | `turnover.min_avg_20=1.0` |
 | 4 | 独立回踩 | 通道下轨支撑测试次数 `≥ min_touches` | `min_touches=2`、`touch_tol_pct=0.015`、`touch_leave_pct=0.03`、`touch_lookback=60` |
 | 5 | 地量 | **不含信号日**：近 5 日均量/近 60 日均量 `≤ dry_vol_ratio`，且换手同口径不超阈值 | `dry_vol.dry_vol_ratio=0.55`、`lookback_short=5`、`lookback_long=60` |
+| 6 | 威科夫量价吸筹 | **不含信号日**：近 `lookback` 日阳线均量 / 阴线均量 `≥ min_up_down_vol_ratio`（纯阳线无阴线视为通过） | `wyckoff.lookback=20`、`wyckoff.min_up_down_vol_ratio=0.9` |
+| 7 | 多日 Spring 洗盘 | **不含信号日**：近 `multi_day_lookback` 日内存在跌破下轨 0.5%~8% 且在 0~3 日内收盘站回下轨的洗盘动作 | `spring.require_multi_day_spring=true`、`multi_day_lookback=15`、`multi_day_recover_days=3` |
 
 **要点说明**
 
 - **年线只判斜率，不看是否站上**：`close ≥ MA250` 不能替代斜率条件；年线下行（斜率 < `slope_min`）直接否决。
 - **独立回踩计数**：连续贴轨只计 1 次；必须「离开下轨（收盘 ≥ 下轨×(1+`touch_leave_pct`)）后再回来」才计下一次。收盘 **有效跌破下轨（深于 Spring 上限）** 的触碰 **不计入** 支撑测试。每次计入的回踩写入 `touch_episodes`：`start_date` 为计入当天，`end_date` 为离开下轨之前的最后一天。选股表展示次数，明细列出各段起止日期。已落库的旧 trace 只有次数，重算后才有区间。
 - **地量缺换手不阻断**：若 `turnover_rate` 缺失，换手比这一项视为通过，仅按成交量比判定。
-- **地量不含信号日**：蓄势期地量在 `bars[:-1]` 上计算。信号日换手放大（BREAKOUT）不得否决 `setup_ok`，否则买点2/LPS 与 SETUP 同日互斥。
-- **当前默认基线**：`min_score=80`；PROBE 基准止损缓冲 **2%**、连续 **3** 日；通道失效缓冲 **1.5%**、连续 **3** 日；利润保护见 6.5。这就是原先「出场 v3」加上分≥80，已写进 `get_default_csb_config()`。
+- **地量 / 威科夫 / 多日 Spring 均不含信号日**：蓄势特征统一在 `bars[:-1]` 上计算，避免突破当日放量拉升污染通道统计或与 BREAKOUT 互斥。
+- **筹码峰重合度标签（仅参考不硬筛）**：仅对通过 `setup_ok` 的候选股轻量计算近 60 日 Volume Profile（`compute_volume_profile_from_bars`），输出 `poc_price`、`poc_dist_pct` 与 `poc_tag`（`≤3%` 记「筹码共振」，`3%~6%` 记「筹码贴近」，`>6%` 记「偏离主筹码峰」），不拖慢全市场扫描。
+- **当前默认基线**：`min_score=80`；PROBE 基准止损缓冲 **2%**、连续 **3** 日；通道失效缓冲 **1.5%**、连续 **3** 日；利润保护见 6.5；**威科夫涨跌量比 ≥ 0.9 + 多日 Spring 洗盘**（经 2022-08~2026-12 全市场实证：严格基线分≥80 胜率 52.2%→59.7%、均盈亏 +1.61%→+2.22%、失效止损 33.3%→30.6%；宽样本分≥50 胜率 51.7%→62.4%、均盈亏 +1.01%→+2.02%），已固化至 `get_default_csb_config()`。
 - **同 config_id 升级**：`_apply_v2_runtime` 只改写已知工厂旧值（`min_score=60`、PROBE 止损 1%/2 日、通道失效缓冲 0.5% 或确认 2 日、上影 0.30、粘合加权 20 日）。用户改成其它数值的保留。预计算入库地板分默认 **50**（`CSB_PRECOMPUTE_MIN_SCORE` / `precompute_min_score`），买点 `score≥地板分` 即写入 trace；选股页默认按同一地板分展示，回测等可显式按版本 `min_score`（默认 80）过滤。**只把回测/显式门槛从 80 调高时不必重跑预计算**；把展示门槛降到已入库地板分以下、或改通道/买点/出场规则，才需要重算。
 - 回测任务级预设见第 10 节。
 - 若 `len(bars) < 60`，通道判定直接返回 `insufficient_bars`。
@@ -267,7 +273,11 @@ LPS 在回测里很少单独成笔，原因是规则和记账方式，不是信�
   "channel":  { "ma_squeeze_pct": 0.04, "squeeze_days": 15, "touch_tol_pct": 0.015,
                 "min_touches": 2, "touch_leave_pct": 0.03, "touch_lookback": 60 },
   "ma250":    { "slope_min": -0.0005 },
-  "spring":   { "pierce_min_pct": 0.01, "pierce_max_pct": 0.02, "vol_ratio_max": 0.55 },
+  "spring":   { "pierce_min_pct": 0.01, "pierce_max_pct": 0.02, "vol_ratio_max": 0.55,
+                "multi_day_lookback": 15, "multi_day_recover_days": 3,
+                "multi_day_pierce_min_pct": 0.005, "multi_day_pierce_max_pct": 0.08,
+                "include_multi_day_in_spring_ok": true, "require_multi_day_spring": true },
+  "wyckoff":  { "lookback": 20, "min_up_down_vol_ratio": 0.9 },
   "turnover": { "min_avg_20": 1.0 },
   "dry_vol":  { "dry_vol_ratio": 0.55, "lookback_short": 5, "lookback_long": 60 },
   "entry":    { "vol_ratio_probe_max": 0.8, "vol_expand_mult": 2.0, "break_pct": 0.02,

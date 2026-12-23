@@ -24,10 +24,11 @@ assert(shell.includes('agent_drawer.js'), '壳层应动态加载桌面 AI 抽屉
 assert(shell.includes('css/m-agent.css'), '壳层应加载移动端 AI 样式');
 assert(shell.includes('BuiltinAgent'), '打开助手时应调用 BuiltinAgent');
 assert(css.includes('100vw') && css.includes('100dvh'), '移动端助手抽屉应全屏');
-assert(drawer.includes("indexOf('/m/')") && drawer.includes('view=desktop'), '移动端全屏应打开 /agent.html 并带 view=desktop');
-assert(marketsHtml.includes('m-shell.js?v=20261222a'), '行情页壳层版本应升到 20261222a');
-assert(stockHtml.includes('m-shell.js?v=20261222a'), '个股页壳层版本应升到 20261222a');
-assert(indexHtml.includes('m-shell.js?v=20261222a'), '首页壳层版本应升到 20261222a');
+assert(drawer.includes("indexOf('/m/')") && drawer.includes('/m/agent.html'), '移动端全屏应打开 /m/agent.html');
+assert(!drawer.includes('view=desktop'), '移动端全屏不得再打开桌面 view=desktop');
+assert(marketsHtml.includes('m-shell.js?v=20261223b'), '行情页壳层版本应升到 20261223b');
+assert(stockHtml.includes('m-shell.js?v=20261223b'), '个股页壳层版本应升到 20261223b');
+assert(indexHtml.includes('m-shell.js?v=20261223b'), '首页壳层版本应升到 20261223b');
 assert(!indexHtml.startsWith('\uFEFF'), '首页 HTML 不应带 BOM');
 
 console.log('test_m_agent_shell_bind: ok');

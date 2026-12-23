@@ -90,9 +90,9 @@
         if (win.BuiltinAgent) return Promise.resolve(win.BuiltinAgent);
         if (agentLoading) return agentLoading;
         var prefix = assetPrefix();
-        loadCssOnce(prefix + 'css/agent_drawer.css?v=20261222a');
-        loadCssOnce('css/m-agent.css?v=20261222a');
-        agentLoading = loadScriptOnce(prefix + 'js/agent_drawer.js?v=20261222a').then(function () {
+        loadCssOnce(prefix + 'css/agent_drawer.css?v=20261223b');
+        loadCssOnce('css/m-agent.css?v=20261223b');
+        agentLoading = loadScriptOnce(prefix + 'js/agent_drawer.js?v=20261223b').then(function () {
             if (win.BuiltinAgent && typeof win.BuiltinAgent.init === 'function') {
                 win.BuiltinAgent.init();
             }
@@ -383,7 +383,9 @@
         var opts = Object.assign({
             activeTab: 'home',
             title: '冰枫堂',
-            showSearch: true
+            showSearch: true,
+            showRefresh: true,
+            onRefresh: null
         }, cfg || {});
 
         doc.body.classList.add('m-has-topbar', 'm-has-tabbar');
@@ -392,16 +394,32 @@
         topbar.className = 'm-topbar';
         var loggedIn = win.MApi && win.MApi.isLoggedIn();
         var userHref = loggedIn ? '/m/profile.html' : '/m/login.html';
+        var refreshBtnHtml = opts.showRefresh
+            ? '<button type="button" class="m-topbar-icon-btn m-topbar-refresh-btn" aria-label="刷新行情">' +
+                '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>' +
+              '</button>'
+            : '';
         topbar.innerHTML =
             '<div class="m-topbar-title">' + esc(opts.title) + '</div>' +
             (opts.showSearch
                 ? '<button type="button" class="m-topbar-search-pill" aria-label="搜索股票"><span>⌕</span><span>搜代码 / 名称</span></button>'
                 : '<div style="flex:1"></div>') +
+            refreshBtnHtml +
             agentBtnHtml() +
             '<a class="m-topbar-icon-btn" href="' + userHref + '" aria-label="个人中心"><span class="m-topbar-avatar">' + esc(getUserInitial()) + '</span></a>';
 
         var searchBtn = topbar.querySelector('.m-topbar-search-pill');
         if (searchBtn) searchBtn.addEventListener('click', openSearch);
+        var refreshBtn = topbar.querySelector('.m-topbar-refresh-btn');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', function () {
+                if (typeof opts.onRefresh === 'function') {
+                    opts.onRefresh();
+                } else {
+                    win.location.reload();
+                }
+            });
+        }
         bindAgentButtons(topbar);
         doc.body.insertBefore(topbar, doc.body.firstChild);
 

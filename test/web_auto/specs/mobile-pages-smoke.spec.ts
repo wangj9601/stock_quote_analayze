@@ -17,22 +17,28 @@ const MOBILE_PAGES = [
   'board_detail.html?code=BK0001&name=测试板块',
   'indicator_data.html?code=600519',
   'indicator_details.html?code=600519',
+  'stock_csb_score_detail.html?code=600519',
   'stock_csb_trace.html?code=600519',
   'stock_cupb_trace.html?code=600519',
+  'stock_gms_score_detail.html?code=600519',
   'stock_gms_trace.html?code=600519',
+  'stock_rpe_score_detail.html?code=600519',
   'stock_rpe_trace.html?code=600519',
   'stock_rs_trace.html?code=600519',
+  'stock_sbbr_score_detail.html?code=600519',
   'stock_sbbr_trace.html?code=600519',
+  'stock_smc_score_detail.html?code=600519',
   'stock_smc_trace.html?code=600519',
   'stock_urt_trace.html?code=600519',
   'stock_urt_score_detail.html?code=600519',
   'stock_vsb_trace.html?code=600519',
   'five_day_change_calculator.html',
   'triple_volume_observe.html',
+  'agent.html',
 ]
 
-test.describe('全站 28 个手机版页面无异常与无横向溢出巡检', () => {
-  test('在 390x844 视口逐页巡检全部 28 页', async ({ browser }) => {
+test.describe('全站 34 个手机版页面无异常与无横向溢出巡检', () => {
+  test('在 390x844 视口逐页巡检全部 34 页', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       screen: { width: 390, height: 844 },

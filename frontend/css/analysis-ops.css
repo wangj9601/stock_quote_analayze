@@ -1689,3 +1689,41 @@ body.ops-map.trade-channel-page .analysis-tabs > .tab-nav {
     display: flex !important;
 }
 
+/* 复盘目录：抬升面 + 可读芯片，避免白底被全局链接色冲掉 */
+body.ops-map[data-channel="analyze"] .dr-toc {
+    background: var(--ops-ground-elevated) !important;
+    border: 1px solid var(--color-border) !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+}
+
+body.ops-map[data-channel="analyze"] .dr-toc a {
+    color: var(--ops-ink-muted) !important;
+    background: rgba(0, 0, 0, 0.28) !important;
+    border: 1px solid rgba(217, 226, 236, 0.28) !important;
+    border-radius: 1px !important;
+    text-decoration: none !important;
+}
+
+body.ops-map[data-channel="analyze"] .dr-toc a:hover,
+body.ops-map[data-channel="analyze"] .dr-toc a:focus-visible {
+    color: var(--ops-gold) !important;
+    background: var(--ops-overlay-film) !important;
+    border-color: var(--ops-gold) !important;
+    box-shadow: var(--ops-focus) !important;
+}
+
+body.ops-map[data-channel="analyze"] .dr-collapse-btn {
+    color: var(--ops-ink-muted) !important;
+    background: transparent !important;
+    border: 1px solid rgba(217, 226, 236, 0.28) !important;
+    border-radius: 1px !important;
+}
+
+body.ops-map[data-channel="analyze"] .dr-collapse-btn:hover,
+body.ops-map[data-channel="analyze"] .dr-collapse-btn:focus-visible {
+    color: var(--ops-gold) !important;
+    border-color: var(--ops-gold) !important;
+    box-shadow: var(--ops-focus) !important;
+}
+

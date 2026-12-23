@@ -9,11 +9,39 @@ import difflib
 import time
 import aiohttp
 import logging
-from models import StockNoticeReport, StockNews, StockResearchReport
+try:
+    from backend_api.models import StockNoticeReport, StockNews, StockResearchReport
+except ImportError:
+    from models import StockNoticeReport, StockNews, StockResearchReport  # type: ignore
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/stock/news", tags=["stock_news"])
+
+
+def notice_row_to_dict(row):
+    """把公告 ORM 行收成综合资讯可用的字典。StockNoticeReport 没有 to_dict。"""
+    if row is None:
+        return {}
+    if isinstance(row, dict):
+        return dict(row)
+    publish_date = getattr(row, "publish_date", None)
+    if hasattr(publish_date, "strftime"):
+        if getattr(publish_date, "hour", None) is None:
+            publish_date = publish_date.strftime("%Y-%m-%d")
+        else:
+            publish_date = publish_date.strftime("%Y-%m-%d %H:%M:%S")
+    elif publish_date is not None:
+        publish_date = str(publish_date)
+    return {
+        "id": getattr(row, "id", None),
+        "code": getattr(row, "code", None),
+        "name": getattr(row, "name", None),
+        "notice_title": getattr(row, "notice_title", None) or "",
+        "notice_type": getattr(row, "notice_type", None) or "",
+        "publish_date": publish_date or "",
+        "url": getattr(row, "url", None) or "",
+    }
 
 def clean_nan(obj):
     """清理NaN和inf值"""
@@ -391,7 +419,7 @@ async def get_stock_news_combined(
             db = SessionLocal()
             try:
                 announcements = db.query(StockNoticeReport).filter(StockNoticeReport.code == symbol).order_by(StockNoticeReport.publish_date.desc()).limit(announcement_limit).all()
-                announcement_data = [row.to_dict() for row in announcements]
+                announcement_data = [notice_row_to_dict(row) for row in announcements]
 
                 if announcement_data:
                     print(f"[stock_news_combined] 从数据库获取到公告数据: {len(announcement_data)} 条")

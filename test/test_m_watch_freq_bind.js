@@ -24,11 +24,11 @@ const marketsJs = read('frontend/m/js/markets.js');
 const indPath = path.join(root, 'frontend', 'm', 'js', 'm-kline-ind.js');
 
 assert(fs.existsSync(indPath), '应提供 frontend/m/js/m-kline-ind.js');
-assert(stockHtml.includes('m-kline-ind.js?v=20261222d'), '个股页应引入指标脚本');
+assert(stockHtml.includes('m-kline-ind.js?v=20261223b'), '个股页应引入指标脚本');
 assert(stockHtml.includes('data-period="quarterly"') && stockHtml.includes('data-period="annual"'), '个股页应有季K/年K');
 assert(stockHtml.includes('data-main-ind="boll"') && stockHtml.includes('data-sub-ind="macd"'), '个股页应有主图/副图指标切换');
 assert(stockHtml.includes('id="mStockBoards"') && stockHtml.includes('id="mQPrev"'), '个股页应有所属板块和昨收');
-assert(stockHtml.includes('js/stock.js?v=20261222d'), '个股脚本版本应升到 20261222d');
+assert(stockHtml.includes('js/stock.js?v=20261223c'), '个股脚本版本应升到 20261223c');
 assert(stockJs.includes("indicator=macd,kdj,rsi,boll"), 'K线应请求 MACD/KDJ/RSI/BOLL');
 assert(stockJs.includes('/industry_boards'), '个股页应请求所属行业概念');
 assert(stockJs.includes('mStockAuctionDate') && stockJs.includes('auction/stock/'), '个股竞价应支持改日期');
@@ -36,11 +36,11 @@ assert(stockJs.includes('/api/market/auction/list?page=1&page_size=1'), '个股�
 assert(stockJs.includes('m-date-filter-row') && marketsJs.includes('m-date-filter-row'), '日期筛选应使用独立样式，避免覆盖筛选页两列布局');
 assert(stockJs.includes('MKlineInd.enrich'), 'K线应走指标补算');
 
-assert(boardHtml.includes('js/board_detail.js?v=20261222d'), '板块脚本版本应升到 20261222d');
+assert(boardHtml.includes('js/board_detail.js?v=20261223b'), '板块脚本版本应升到 20261223b');
 assert(boardJs.includes('latest_price') && boardJs.includes('up_count') && boardJs.includes('down_count'), '板块行情头应展示指数点位和涨跌家数');
 assert(boardJs.includes('成交额') && boardJs.includes('turnover_rate'), '板块行情头应展示成交额和换手率');
 
-assert(marketsHtml.includes('js/markets.js?v=20261222d'), '行情脚本版本应升到 20261222d');
+assert(marketsHtml.includes('js/markets.js?v=20261223b'), '行情脚本版本应升到 20261223b');
 assert(marketsJs.includes('mDragonDate') && marketsJs.includes('board_type='), '龙虎榜应支持日期和机构/游资筛选');
 assert(marketsJs.includes('mAuctionDate') && marketsJs.includes('stage='), '集合竞价应支持日期和阶段筛选');
 

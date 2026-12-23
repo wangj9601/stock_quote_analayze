@@ -769,6 +769,93 @@ async def delete_watchlist_by_code(
     return JSONResponse({'success': True, 'message': "删除成功"})
 
 
+class WatchlistGroupRenameBody(BaseModel):
+    group_name: str
+
+
+class WatchlistGroupRenameByNameBody(BaseModel):
+    old_name: str
+    new_name: str
+    user_id: Optional[int] = None
+
+
+@router.put("/groups/rename")
+async def rename_watchlist_group_by_name(
+    body: WatchlistGroupRenameByNameBody,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """兼容桌面端按旧名重命名分组。"""
+    old_name = str(body.old_name or "").strip()
+    new_name = str(body.new_name or "").strip()
+    if not old_name or not new_name:
+        return JSONResponse({'success': False, 'message': '分组名不能为空'}, status_code=400)
+    group = db.query(WatchlistGroup).filter(
+        WatchlistGroup.user_id == current_user.id,
+        WatchlistGroup.group_name == old_name
+    ).first()
+    if not group:
+        return JSONResponse({'success': False, 'message': '分组不存在'}, status_code=404)
+    try:
+        await rename_watchlist_group(group.id, WatchlistGroupRenameBody(group_name=new_name), current_user, db)
+        return JSONResponse({'success': True, 'message': '分组重命名成功'})
+    except HTTPException as exc:
+        return JSONResponse({'success': False, 'message': str(exc.detail)}, status_code=exc.status_code)
+
+
+@router.put("/groups/{group_id}")
+async def rename_watchlist_group(
+    group_id: int,
+    body: WatchlistGroupRenameBody,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """重命名自选股分组，并同步该分组下成分的 group_name。"""
+    new_name = (body.group_name or "").strip()
+    if not new_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="分组名不能为空"
+        )
+
+    group = db.query(WatchlistGroup).filter(
+        WatchlistGroup.id == group_id,
+        WatchlistGroup.user_id == current_user.id
+    ).first()
+    if not group:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="分组不存在"
+        )
+    if group.group_name == "default":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="不能重命名默认分组"
+        )
+    if new_name == group.group_name:
+        return group
+
+    existing = db.query(WatchlistGroup).filter(
+        WatchlistGroup.user_id == current_user.id,
+        WatchlistGroup.group_name == new_name
+    ).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该分组名已存在"
+        )
+
+    old_name = group.group_name
+    group.group_name = new_name
+    db.query(Watchlist).filter(
+        Watchlist.user_id == current_user.id,
+        Watchlist.group_name == old_name
+    ).update({"group_name": new_name})
+    db.commit()
+    db.refresh(group)
+    return group
+
+
 @router.delete("/groups/{group_id}")
 async def delete_watchlist_group(
     group_id: int,

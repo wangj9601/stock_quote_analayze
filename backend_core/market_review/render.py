@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend_core.market_review.picks import drop_zhab_overlapping_picks
 from backend_core.market_review.rules import (
     format_daily_breadth_clause,
     format_pct_ratio,
@@ -146,6 +147,7 @@ def _name_cell(row: Dict[str, Any]) -> str:
 
 
 def _picks_markdown(picks: Dict[str, Any]) -> List[str]:
+    picks = drop_zhab_overlapping_picks(picks if isinstance(picks, dict) else {})
     lines = [
         "# **明日个股**",
         "",

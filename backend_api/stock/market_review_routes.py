@@ -34,6 +34,26 @@ from backend_core.market_review.period_render import (
     period_title,
     render_period_markdown,
 )
+from backend_core.market_review.plan_verify import (
+    backfill_recent_plans,
+    get_daily_verification_for_trade_date,
+    get_period_verification_summary,
+    verify_daily_plan,
+)
+from backend_core.market_review.extras import (
+    get_journal,
+    get_sentiment_promo_and_lhb,
+    save_journal,
+)
+from backend_core.market_review.events_external import get_events_and_external
+
+
+class JournalBody(BaseModel):
+    position_pct: Optional[float] = None
+    mood_score: Optional[int] = None
+    discipline: Optional[list] = None
+    error_tags: Optional[list] = None
+    reflection_md: Optional[str] = None
 
 router = APIRouter(prefix="/api/market_review", tags=["market_review"])
 
@@ -426,3 +446,164 @@ def _attachment_headers(fname: str, ascii_name: str) -> dict:
             f"filename*=UTF-8''{quote(fname)}"
         ),
     }
+
+
+@router.get("/plan_verify/daily")
+async def api_plan_verify_daily(
+    trade_date: Optional[str] = Query(None, description="当前复盘交易日 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """查询上一交易日预案在 trade_date 当日的验证结果及 T+3/T+5 追踪。"""
+    d = _norm_date(trade_date)
+    try:
+        data = get_daily_verification_for_trade_date(db, d)
+        return {"success": True, "data": data}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"预案验证查询失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.post("/plan_verify/recompute")
+async def api_plan_verify_recompute(
+    plan_date: Optional[str] = Query(None, description="指定验证的计划日 YYYY-MM-DD"),
+    days: Optional[int] = Query(None, ge=1, le=120, description="批量回补最近 N 个交易日"),
+    db: Session = Depends(get_db),
+):
+    """重算指定日期或回补最近 N 个交易日的预案验证。"""
+    try:
+        if days is not None:
+            res = backfill_recent_plans(db, days=days)
+            return {"success": True, "data": res}
+        d = _norm_date(plan_date)
+        res = verify_daily_plan(db, d)
+        return {"success": True, "data": res}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"预案验证重算失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.get("/plan_verify/period")
+async def api_plan_verify_period(
+    type: str = Query("week", description="week 或 month"),
+    date: Optional[str] = Query(None, description="区间内任一日期 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """汇总周期内日预案验证（按分组与情绪季节）及上一期周期计划验证。"""
+    kind = _norm_kind(type)
+    anchor = _norm_date(date)
+    try:
+        data = get_period_verification_summary(db, kind, anchor)
+        return {"success": True, "data": data}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"周期预案验证查询失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.get("/extras/daily")
+async def api_review_extras_daily(
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """封板稳固率、连板晋级率（几进几）及龙虎榜/游资摘要。"""
+    d = _norm_date(trade_date)
+    try:
+        return {"success": True, "data": get_sentiment_promo_and_lhb(db, d)}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"复盘增强数据查询失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.get("/journal/daily")
+async def api_review_journal_get(
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """获取当日个人复盘日志与 formal_trades 交割汇总。"""
+    d = _norm_date(trade_date)
+    try:
+        return {"success": True, "data": get_journal(db, d)}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"个人复盘日志查询失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.put("/journal/daily")
+async def api_review_journal_put(
+    body: JournalBody,
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
+):
+    """保存当日个人复盘日志。"""
+    d = _norm_date(trade_date)
+    try:
+        data = save_journal(
+            db,
+            d,
+            position_pct=body.position_pct,
+            mood_score=body.mood_score,
+            discipline=body.discipline,
+            error_tags=body.error_tags,
+            reflection_md=body.reflection_md,
+        )
+        return {"success": True, "data": data}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"个人复盘日志保存失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.get("/events/daily")
+async def api_review_events_daily(
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    horizon_days: int = Query(7, ge=1, le=30, description="向后查看的事件天数"),
+    db: Session = Depends(get_db),
+):
+    """查询未来 N 日事件日历（解禁/IPO）及外部变量（外汇/期货/港股指数）。"""
+    d = _norm_date(trade_date)
+    try:
+        return {"success": True, "data": get_events_and_external(db, d, horizon_days=horizon_days)}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"事件日历与外部变量查询失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.post("/events/collect")
+async def api_review_events_collect(
+    background_tasks: BackgroundTasks,
+    trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
+    include_futures: bool = Query(False, description="是否同时采集全球期货（耗时较长，默认后台执行）"),
+):
+    """触发采集限售解禁、新股 IPO、外汇及可选的全球期货快照。"""
+    from backend_core.data_collectors.akshare.review_events_external import (
+        collect_all_review_events,
+    )
+
+    d = _norm_date(trade_date)
+    if include_futures:
+        background_tasks.add_task(collect_all_review_events, d, True)
+        return {
+            "success": True,
+            "message": "事件日历与全球期货采集已在后台启动（约需 1-2 分钟）",
+            "trade_date": d,
+        }
+    try:
+        res = collect_all_review_events(d, include_futures=False)
+        return {"success": True, "data": res}
+    except Exception as e:
+        return JSONResponse(
+            {"success": False, "message": f"事件日历采集失败: {e}"},
+            status_code=500,
+        )

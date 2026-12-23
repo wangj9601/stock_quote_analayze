@@ -17,6 +17,9 @@
         dragonType: 'all',
         auctionDate: '',
         auctionStage: 'final',
+        auctionPage: 1,
+        auctionItems: [],
+        auctionTotal: 0,
         heatmapBoardCode: null,
         heatmapPayload: null,
         rotationPayload: null,
@@ -42,6 +45,8 @@
     ];
 
     var SPECIAL_PILLS = [
+        { key: 'hot', label: '热门关注' },
+        { key: 'stats', label: '市场统计' },
         { key: 'heatmap', label: '热力图' },
         { key: 'fund', label: '资金气泡' },
         { key: 'rotation', label: '相对轮动' },
@@ -678,6 +683,60 @@
         win.MUI.renderSkeleton(listWrap, 6, 'cards');
         var kind = state.specialKind === 'concept' ? 'concept' : 'industry';
         try {
+            if (state.special === 'hot') {
+                if (heat) {
+                    heat.innerHTML = '<div class="m-state-desc" style="margin-bottom:8px;">按成交量排序的真实热门标的，来自行情榜。</div>';
+                }
+                var hotRes = await win.MApi.get('/api/stock/quote_board_list?ranking_type=volume&market=all&page=1&page_size=30', { skipRedirect: true });
+                var hotList = win.MParse.pickList(hotRes);
+                renderSimpleRows(listWrap, hotList.map(function (s) {
+                    var code = s.code || s.stock_code || '';
+                    var name = s.name || s.stock_name || code;
+                    var pct = s.change_percent != null ? s.change_percent : s.pct_chg;
+                    var href = '/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
+                    return '<a class="m-quote-row" href="' + href + '">' +
+                        '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
+                        '<div class="m-quote-code m-num">' + esc(code) + (s.amount != null ? (' · 额 ' + win.MFormat.amount(s.amount)) : '') + '</div></div>' +
+                        '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(s.current_price != null ? s.current_price : s.current) + '</div></div>' +
+                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
+                }));
+                return;
+            }
+            if (state.special === 'stats') {
+                var [idxRes, riseRes, fallRes, reviewRes] = await Promise.all([
+                    win.MApi.get('/api/market/indices', { skipRedirect: true }).catch(function () { return null; }),
+                    win.MApi.get('/api/stock/quote_board_list?ranking_type=rise&market=all&page=1&page_size=1', { skipRedirect: true }).catch(function () { return null; }),
+                    win.MApi.get('/api/stock/quote_board_list?ranking_type=fall&market=all&page=1&page_size=1', { skipRedirect: true }).catch(function () { return null; }),
+                    win.MApi.get('/api/market_review/daily', { skipRedirect: true }).catch(function () { return null; })
+                ]);
+                var indices = (idxRes && Array.isArray(idxRes.data)) ? idxRes.data : [];
+                var review = (reviewRes && reviewRes.data) ? reviewRes.data : reviewRes;
+                var rules = (review && review.rules_json) || {};
+                var breadth = ((rules.market_env || {}).breadth) || {};
+                var volSum = indices.reduce(function (acc, it) { return acc + (Number(it.volume) || 0); }, 0);
+                if (heat) heat.innerHTML = '';
+                listWrap.innerHTML =
+                    '<div class="m-card"><div class="m-card-title" style="margin-bottom:8px;">市场统计</div>' +
+                    '<div class="m-kv-list">' +
+                        '<div class="m-kv-item"><span class="m-kv-key">核心指数成交量合计</span><span class="m-kv-val m-num">' + win.MFormat.volume(volSum) + '</span></div>' +
+                        '<div class="m-kv-item"><span class="m-kv-key">上涨家数</span><span class="m-kv-val m-num">' + esc(breadth.up_count != null ? breadth.up_count : '--') + '</span></div>' +
+                        '<div class="m-kv-item"><span class="m-kv-key">下跌家数</span><span class="m-kv-val m-num">' + esc(breadth.down_count != null ? breadth.down_count : '--') + '</span></div>' +
+                        '<div class="m-kv-item"><span class="m-kv-key">涨停 / 跌停</span><span class="m-kv-val m-num">' +
+                            esc((review && review.limit_up_count != null ? review.limit_up_count : '--') + ' / ' + (breadth.limit_down_count != null ? breadth.limit_down_count : '--')) +
+                        '</span></div>' +
+                        '<div class="m-kv-item"><span class="m-kv-key">涨幅榜覆盖</span><span class="m-kv-val m-num">' + esc((riseRes && riseRes.total) != null ? riseRes.total : '--') + '</span></div>' +
+                        '<div class="m-kv-item"><span class="m-kv-key">跌幅榜覆盖</span><span class="m-kv-val m-num">' + esc((fallRes && fallRes.total) != null ? fallRes.total : '--') + '</span></div>' +
+                    '</div></div>' +
+                    (indices.length ? '<div class="m-card" style="padding:0;overflow:hidden;">' + indices.slice(0, 8).map(function (idx) {
+                        var pct = idx.change_percent;
+                        return '<a class="m-quote-row" href="/m/index_detail.html?code=' + encodeURIComponent(idx.code || '') + '&name=' + encodeURIComponent(idx.name || '') + '">' +
+                            '<div style="min-width:0"><div class="m-quote-name">' + esc(idx.name || idx.code) + '</div>' +
+                            '<div class="m-quote-code m-num">量 ' + win.MFormat.volume(idx.volume) + '</div></div>' +
+                            '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(idx.current) + '</div></div>' +
+                            '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
+                    }).join('') + '</div>' : '');
+                return;
+            }
             if (state.special === 'heatmap') {
                 var hm = await win.MApi.get('/api/market/heatmap?board_kind=' + encodeURIComponent(kind), { skipRedirect: true });
                 state.heatmapPayload = (hm && hm.data) ? hm.data : hm;
@@ -814,49 +873,72 @@
                 return;
             }
             if (state.special === 'auction') {
-                var aqUrl = '/api/market/auction/list?page=1&page_size=40&stage=' + encodeURIComponent(state.auctionStage || 'final');
-                if (state.auctionDate) aqUrl += '&date=' + encodeURIComponent(state.auctionDate);
-                var aq = await win.MApi.get(aqUrl, { skipRedirect: true });
-                var aqItems = win.MParse.pickList(aq);
-                if (heat) {
-                    heat.innerHTML =
-                        '<div class="m-date-filter-row">' +
-                            '<input class="m-date-input" id="mAuctionDate" type="date" value="' + esc(state.auctionDate || (aq && aq.trade_date) || '') + '">' +
-                            '<button type="button" class="m-chip' + (state.auctionStage === 'final' ? ' active' : '') + '" data-aq-stage="final">收盘竞价</button>' +
-                            '<button type="button" class="m-chip' + (state.auctionStage === 'live' ? ' active' : '') + '" data-aq-stage="live">实时竞价</button>' +
-                        '</div>' +
-                        '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">竞价日 ' + esc((aq && aq.trade_date) || '--') +
-                        (aq && aq.total != null ? (' · ' + aq.total + ' 只') : '') + '</div>';
-                    var auctionDateEl = heat.querySelector('#mAuctionDate');
-                    if (auctionDateEl) {
-                        auctionDateEl.addEventListener('change', function () {
-                            state.auctionDate = auctionDateEl.value || '';
-                            loadSpecial();
-                        });
-                    }
-                    heat.querySelectorAll('[data-aq-stage]').forEach(function (btn) {
-                        btn.addEventListener('click', function () {
-                            state.auctionStage = btn.getAttribute('data-aq-stage') || 'final';
-                            loadSpecial();
-                        });
-                    });
-                }
-                renderSimpleRows(listWrap, aqItems.map(function (s) {
-                    var code = s.code || '';
-                    var name = s.name || code;
-                    var pct = s.auction_pct != null ? s.auction_pct : s.change_percent;
-                    var href = '/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
-                    return '<a class="m-quote-row" href="' + href + '">' +
-                        '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
-                        '<div class="m-quote-code m-num">' + esc(code) + ' · 竞价量 ' + esc(win.MFormat.volume(s.auction_volume)) + '</div></div>' +
-                        '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(s.auction_price) + '</div></div>' +
-                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
-                }));
+                await loadAuction(false);
                 return;
             }
             win.MUI.renderEmpty(listWrap, '未知专题');
         } catch (err) {
             win.MUI.renderError(listWrap, err.message, loadSpecial);
+        }
+    }
+
+    async function loadAuction(append) {
+        var heat = doc.getElementById('mMarketsBoardHeat');
+        var listWrap = doc.getElementById('mMarketsListWrap');
+        if (!append) {
+            state.auctionPage = 1;
+            state.auctionItems = [];
+        }
+        var aqUrl = '/api/market/auction/list?page=' + state.auctionPage + '&page_size=40&stage=' + encodeURIComponent(state.auctionStage || 'final');
+        if (state.auctionDate) aqUrl += '&date=' + encodeURIComponent(state.auctionDate);
+        var aq = await win.MApi.get(aqUrl, { skipRedirect: true });
+        var aqItems = win.MParse.pickList(aq);
+        state.auctionTotal = (aq && aq.total) || (append ? state.auctionItems.length + aqItems.length : aqItems.length);
+        state.auctionItems = append ? state.auctionItems.concat(aqItems) : aqItems;
+        if (heat && !append) {
+            heat.innerHTML =
+                '<div class="m-date-filter-row">' +
+                    '<input class="m-date-input" id="mAuctionDate" type="date" value="' + esc(state.auctionDate || (aq && aq.trade_date) || '') + '">' +
+                    '<button type="button" class="m-chip' + (state.auctionStage === 'final' ? ' active' : '') + '" data-aq-stage="final">收盘竞价</button>' +
+                    '<button type="button" class="m-chip' + (state.auctionStage === 'live' ? ' active' : '') + '" data-aq-stage="live">实时竞价</button>' +
+                '</div>' +
+                '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:8px;">竞价日 ' + esc((aq && aq.trade_date) || '--') +
+                (aq && aq.total != null ? (' · ' + aq.total + ' 只') : '') + '</div>';
+            var auctionDateEl = heat.querySelector('#mAuctionDate');
+            if (auctionDateEl) {
+                auctionDateEl.addEventListener('change', function () {
+                    state.auctionDate = auctionDateEl.value || '';
+                    loadSpecial();
+                });
+            }
+            heat.querySelectorAll('[data-aq-stage]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    state.auctionStage = btn.getAttribute('data-aq-stage') || 'final';
+                    loadSpecial();
+                });
+            });
+        }
+        renderSimpleRows(listWrap, state.auctionItems.map(function (s) {
+            var code = s.code || '';
+            var name = s.name || code;
+            var pct = s.auction_pct != null ? s.auction_pct : s.change_percent;
+            var href = '/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name);
+            return '<a class="m-quote-row" href="' + href + '">' +
+                '<div style="min-width:0"><div class="m-quote-name">' + esc(name) + '</div>' +
+                '<div class="m-quote-code m-num">' + esc(code) + ' · 竞价量 ' + esc(win.MFormat.volume(s.auction_volume)) + '</div></div>' +
+                '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(s.auction_price) + '</div></div>' +
+                '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div></a>';
+        }));
+        if (state.auctionItems.length < state.auctionTotal) {
+            var more = doc.createElement('button');
+            more.type = 'button';
+            more.className = 'm-btn m-btn-ghost m-btn-block';
+            more.textContent = '加载更多';
+            more.addEventListener('click', function () {
+                state.auctionPage += 1;
+                loadAuction(true);
+            });
+            listWrap.appendChild(more);
         }
     }
 

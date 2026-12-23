@@ -9,6 +9,19 @@ const DailyReviewPage = {
     _stockStartupObserved: new Set(),
     _stockStartupRowsByCode: Object.create(null),
     _smcTradeGradeRowsByCode: Object.create(null),
+    _picksRowsByCode: Object.create(null),
+    _smcSeq: 0,
+    _verifySeq: 0,
+    _extrasSeq: 0,
+    _journalSeq: 0,
+    _eventsSeq: 0,
+    _lastExtras: null,
+    _lastVerify: null,
+    _smcItems: [],
+    _smcMeta: null,
+    _smcPage: 1,
+    _smcPageSize: 50,
+    _initedOnce: false,
 
     init() {
         const dateEl = document.getElementById('drTradeDate');
@@ -38,12 +51,204 @@ const DailyReviewPage = {
             exportPdfBtn.dataset.bound = '1';
             exportPdfBtn.addEventListener('click', () => this.exportPdf());
         }
-        const bosEl = document.getElementById('drSmcIncludeBos');
-        if (bosEl && !bosEl.dataset.bound) {
-            bosEl.dataset.bound = '1';
-            bosEl.addEventListener('change', () => this.loadSmcTradeGrade());
+        const RC = window.ReviewCommon;
+        const bind = (id, evt, fn) => {
+            const el = document.getElementById(id);
+            const key = 'bound_' + evt;
+            if (el && !el.dataset[key]) {
+                el.dataset[key] = '1';
+                el.addEventListener(evt, fn);
+            }
+        };
+        bind('drSmcIncludeBos', 'change', () => this.loadSmcTradeGrade());
+        bind('drVerifyRecomputeBtn', 'click', () => this.recomputePlanVerify(false));
+        bind('drVerifyBackfillBtn', 'click', () => this.recomputePlanVerify(true));
+        bind('drJournalSaveBtn', 'click', () => this.saveJournal());
+        bind('drApplyTemplateBtn', 'click', () => this.applyTemplate());
+        bind('drEventsCollectBtn', 'click', () => this.collectEvents(false));
+        bind('drEventsFuturesBtn', 'click', () => this.collectEvents(true));
+        bind('drExportMdBtn', 'click', () => this.exportMd());
+        bind('drPrevDayBtn', 'click', () => this.shiftDay(-1));
+        bind('drNextDayBtn', 'click', () => this.shiftDay(1));
+        bind('drTradeDate', 'change', () => this.onDateChange());
+        bind('drViewpoint', 'input', () => this._setDirty(true));
+        bind('drAdvice', 'input', () => this._setDirty(true));
+        const resetSmc = () => { this._smcPage = 1; this.renderSmcTable(); };
+        bind('drSmcSideFilter', 'change', resetSmc);
+        bind('drSmcGradeFilter', 'change', resetSmc);
+        bind('drSmcSearchInput', 'input', () => {
+            clearTimeout(this._smcSearchTimer);
+            this._smcSearchTimer = setTimeout(resetSmc, 200);
+        });
+        const panel = document.getElementById('daily-review');
+        if (panel && !panel.dataset.obsBound) {
+            panel.dataset.obsBound = '1';
+            panel.addEventListener('click', (e) => {
+                const btn = e.target && e.target.closest ? e.target.closest('[data-review-observe-btn]') : null;
+                if (btn && panel.contains(btn)) this.addPickObserve(btn);
+            });
         }
-        this.load();
+        if (RC) {
+            RC.bindToc(document.getElementById('drToc'));
+            RC.bindSectionCollapsers(panel);
+        }
+        // 仅首次进入自动加载，切换子 Tab 不再覆盖未保存的编辑内容
+        if (!this._initedOnce) {
+            this._initedOnce = true;
+            const ud = RC && RC.readUrlDate('daily-review');
+            if (ud && dateEl) dateEl.value = ud;
+            this.load({ force: true });
+        }
+    },
+
+    _isDirty() {
+        const dot = document.getElementById('drDirtyDot');
+        return !!(dot && !dot.hidden);
+    },
+
+    _setDirty(on) {
+        const dot = document.getElementById('drDirtyDot');
+        if (dot) dot.hidden = !on;
+    },
+
+    _confirmDiscard() {
+        if (!this._isDirty()) return true;
+        return window.confirm('有未保存的观点/建议修改，继续将丢弃这些修改，是否继续？');
+    },
+
+    _collectZt() {
+        const el = document.getElementById('drCollectZt');
+        return el && !el.checked ? 'false' : 'true';
+    },
+
+    shiftDay(delta) {
+        const el = document.getElementById('drTradeDate');
+        if (!el || !window.ReviewCommon) return;
+        const base = el.value || this.localDate(new Date());
+        const prev = el.value;
+        el.value = window.ReviewCommon.shiftDate(base, 'day', delta);
+        if (el.value !== prev) this.onDateChange();
+    },
+
+    onDateChange() {
+        const el = document.getElementById('drTradeDate');
+        if (!this._confirmDiscard()) {
+            if (el && this._loadedDate) el.value = this._loadedDate;
+            return;
+        }
+        this.load({ force: true });
+    },
+
+    async exportMd() {
+        const d = this.tradeDate();
+        this.setStatus('正在生成 Markdown…', 'busy');
+        const unlock = this.lockToolbar('drExportMdBtn', '导出中…');
+        try {
+            const target = this._loadedDate || d;
+            const name = await window.ReviewCommon.downloadExport(
+                `${this.API_BASE_URL}/api/market_review/export.md?trade_date=${encodeURIComponent(target)}`,
+                `daily_review_${target}.md`
+            );
+            this.setStatus(`已下载 ${name}`, 'ok');
+        } catch (e) {
+            this.setStatus(e.message || 'Markdown 导出失败', 'error');
+        } finally {
+            unlock();
+        }
+    },
+
+    _markObservedButtons() {
+        const RC = window.ReviewCommon;
+        if (!RC) return;
+        document.querySelectorAll('#daily-review [data-review-observe-btn]').forEach((b) => {
+            const c = b.getAttribute('data-code') || '';
+            if (RC.isObserved(c)) RC.markObserved(c);
+        });
+    },
+
+    addPickObserve(btn) {
+        const RC = window.ReviewCommon;
+        if (!RC) return;
+        const code = btn.getAttribute('data-code') || '';
+        const name = btn.getAttribute('data-name') || code;
+        const bucket = btn.getAttribute('data-bucket') || '';
+        const row = this._picksRowsByCode[code] || {};
+        RC.addObserve({
+            code,
+            name,
+            btn,
+            signalDate: this._loadedDate || this.tradeDate() || null,
+            snapshot: {
+                from: 'picks',
+                bucket,
+                stance: row.stance || null,
+                reason: row.reason || null,
+                trigger: row.trigger || null,
+                concept: row.concept || null,
+                pattern: row.pattern || null,
+                note: row.trigger || row.reason || null,
+            },
+        }).then((ok) => { if (ok) this._stockStartupObserved.add(code); });
+    },
+
+    renderSmcTable() {
+        const summary = document.getElementById('drSmcTradeGradeSummary');
+        const body = document.getElementById('drSmcTradeGradeBody');
+        const pager = document.getElementById('drSmcPager');
+        if (!body) return;
+        const all = this._smcItems || [];
+        const meta = this._smcMeta;
+        if (!all.length) {
+            if (pager) pager.hidden = true;
+            return;
+        }
+        const sideSel = (document.getElementById('drSmcSideFilter') || {}).value || 'all';
+        const gradeSel = (document.getElementById('drSmcGradeFilter') || {}).value || 'all';
+        const kw = String((document.getElementById('drSmcSearchInput') || {}).value || '').trim().toLowerCase();
+        const list = all.filter((r) => {
+            if (sideSel !== 'all' && this.smcTradeGradeSide(r) !== sideSel) return false;
+            if (gradeSel !== 'all' && String(r.trade_grade || '').toUpperCase() !== gradeSel) return false;
+            if (kw) {
+                const hay = [r.code, r.name, r.event_key_label, r.event_key, r.trade_hint].join(' ').toLowerCase();
+                if (hay.indexOf(kw) < 0) return false;
+            }
+            return true;
+        });
+        const size = this._smcPageSize;
+        const pages = Math.max(1, Math.ceil(list.length / size));
+        if (this._smcPage > pages) this._smcPage = pages;
+        if (this._smcPage < 1) this._smcPage = 1;
+        const start = (this._smcPage - 1) * size;
+        const slice = list.slice(start, start + size);
+        if (summary && meta) {
+            let txt = `共 ${meta.total} 条 · 多 ${meta.bull} / 空 ${meta.bear}${meta.includeBos ? '（含 BOS C）' : '（仅 CHOCH A/B）'}`;
+            if (list.length !== all.length) txt += ` · 筛选后 ${list.length} 条`;
+            summary.textContent = txt;
+        }
+        body.innerHTML = slice.length
+            ? this.smcTradeGradeTableHtml(slice)
+            : '<tr><td colspan="8" class="dr-empty-cell">无匹配结果</td></tr>';
+        this.bindSmcTradeGradeObserve(body);
+        if (pager) {
+            if (list.length <= size) {
+                pager.hidden = true;
+                pager.innerHTML = '';
+            } else {
+                pager.hidden = false;
+                pager.innerHTML = `<span>第 ${this._smcPage} / ${pages} 页 · 每页 ${size} 条</span>
+                    <span class="dr-pager-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" data-smc-page="prev" ${this._smcPage <= 1 ? 'disabled' : ''}>上一页</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-smc-page="next" ${this._smcPage >= pages ? 'disabled' : ''}>下一页</button>
+                    </span>`;
+                pager.querySelectorAll('[data-smc-page]').forEach((b) => {
+                    b.addEventListener('click', () => {
+                        this._smcPage += b.getAttribute('data-smc-page') === 'next' ? 1 : -1;
+                        this.renderSmcTable();
+                    });
+                });
+            }
+        }
+        this._notifyScrollFab();
     },
 
     tradeDate() {
@@ -76,7 +281,8 @@ const DailyReviewPage = {
         };
     },
 
-    async load() {
+    async load(opts) {
+        if (!(opts && opts.force) && !this._confirmDiscard()) return;
         const d = this.tradeDate();
         const seq = ++this._seq;
         this.setStatus('加载中…', 'busy');
@@ -96,9 +302,19 @@ const DailyReviewPage = {
                 return;
             }
             this.data = payload.data || {};
-            this._loadedDate = d;
+            const resolved = String(payload.resolved_trade_date || d).slice(0, 10);
+            this._loadedDate = resolved;
+            if (resolved && resolved !== d) {
+                const dateEl = document.getElementById('drTradeDate');
+                if (dateEl) dateEl.value = resolved;
+            }
             this.render(this.data);
-            this.setStatus(`已加载 ${d}（口径 ${this.data.limit_source || '--'}）`, 'ok');
+            if (payload.fallback_used) {
+                this.setStatus(`${d} 暂无快照，已显示最近交易日 ${resolved}（口径 ${this.data.limit_source || '--'}）`, 'ok');
+            } else {
+                this.setStatus(`已加载 ${resolved}（口径 ${this.data.limit_source || '--'}）`, 'ok');
+            }
+            if (window.ReviewCommon) window.ReviewCommon.syncUrl('daily-review', resolved);
             this._loaded = true;
         } catch (e) {
             if (seq !== this._seq) return;
@@ -110,6 +326,7 @@ const DailyReviewPage = {
     },
 
     async compute() {
+        if (!this._confirmDiscard()) return;
         const d = this.tradeDate();
         const seq = ++this._seq;
         this.setStatus('正在重算（可能需数十秒）…', 'busy');
@@ -117,7 +334,7 @@ const DailyReviewPage = {
         try {
             const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
             const resp = await fetchFn(
-                `${this.API_BASE_URL}/api/market_review/compute?trade_date=${encodeURIComponent(d)}&collect_zt=true&export_md=false&sync=true`,
+                `${this.API_BASE_URL}/api/market_review/compute?trade_date=${encodeURIComponent(d)}&collect_zt=${this._collectZt()}&export_md=false&sync=true`,
                 { method: 'POST' }
             );
             const payload = await resp.json().catch(() => ({}));
@@ -164,8 +381,11 @@ const DailyReviewPage = {
             if (!resp.ok || !payload.success) {
                 throw new Error(payload.message || '保存失败');
             }
-            this.data = payload.data || {};
-            this.render(this.data);
+            const saved = payload.data || {};
+            this.data = this.data || {};
+            this.data.viewpoint_md = saved.viewpoint_md != null ? saved.viewpoint_md : viewpoint;
+            this.data.advice_md = saved.advice_md != null ? saved.advice_md : advice;
+            this._setDirty(false);
             this.setStatus(`${d} 观点/建议已保存`, 'ok');
         } catch (e) {
             this.setStatus(e.message || '保存失败', 'error');
@@ -265,12 +485,22 @@ const DailyReviewPage = {
         this.fillBody('drSealBody', 4, []);
         this.fillBody('drFlowBody', 2, []);
         this.fillBody('drMainFlowBody', 2, []);
-        this.fillBody('drNoChaseBody', 7, []);
-        this.fillBody('drTrackBody', 11, []);
-        this.fillBody('drSidelineBody', 4, []);
+        this.fillBody('drNoChaseBody', 8, []);
+        this.fillBody('drTrackBody', 13, []);
+        this.fillBody('drSidelineBody', 5, []);
         this.fillBody('drAvoidBody', 3, []);
-        this.fillBody('drZhabBody', 9, []);
-        this.fillBody('drSmcTradeGradeBody', 7, []);
+        this.fillBody('drZhabBody', 10, []);
+        this.fillBody('drSmcTradeGradeBody', 8, []);
+        this.fillBody('drVerifyBody', 11, []);
+        const vm = document.getElementById('drVerifyMetrics');
+        if (vm) vm.innerHTML = '';
+        const vs = document.getElementById('drVerifySummary');
+        if (vs) vs.textContent = '暂无昨日预案验证数据。';
+        this._smcItems = [];
+        this._smcMeta = null;
+        const smcPager = document.getElementById('drSmcPager');
+        if (smcPager) smcPager.hidden = true;
+        this._setDirty(false);
         const smcSum = document.getElementById('drSmcTradeGradeSummary');
         if (smcSum) smcSum.textContent = '';
         ['drEnvSummary', 'drMarginSummary', 'drFgiSummary', 'drCrowdingSummary', 'drMainSide', 'drRotation', 'drLadder', 'drMarketLeader', 'drCurveNote'].forEach((id) => {
@@ -594,6 +824,10 @@ const DailyReviewPage = {
     },
 
     async refreshStockStartupObserved() {
+        if (window.ReviewCommon) {
+            this._stockStartupObserved = await window.ReviewCommon.refreshObservedCodes();
+            return;
+        }
         this._stockStartupObserved = new Set();
         try {
             const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
@@ -721,6 +955,7 @@ const DailyReviewPage = {
             });
         };
         mark('[data-dr-observe]', 'data-dr-observe');
+        if (window.ReviewCommon) window.ReviewCommon.markObserved(c);
         mark('[data-dr-smc-observe]', 'data-dr-smc-observe');
     },
 
@@ -901,42 +1136,457 @@ const DailyReviewPage = {
             this._smcTradeGradeRowsByCode = Object.create(null);
             return;
         }
+        const smcSeq = ++this._smcSeq;
         if (summary) summary.textContent = '加载交易级 SMC…';
         body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载中…</td></tr>';
         const bosEl = document.getElementById('drSmcIncludeBos');
         const includeBos = !!(bosEl && bosEl.checked);
         try {
             const loaded = await this.fetchSmcTradeGradeAll(d, includeBos);
+            if (smcSeq !== this._smcSeq) return;
             const pack = loaded.pack || {};
             const items = loaded.items || [];
             const total = pack.total || items.length || 0;
             const bull = (pack.summary && pack.summary.bullish) || 0;
             const bear = (pack.summary && pack.summary.bearish) || 0;
-            if (summary) {
-                summary.textContent = total
-                    ? `共 ${total} 条 · 多 ${bull} / 空 ${bear}${includeBos ? '（含 BOS C）' : '（仅 CHOCH A/B）'}`
-                    : '当日无交易级事件（默认 A/B）。';
-            }
+            this._smcMeta = { total, bull, bear, includeBos };
+            this._smcItems = items;
             if (!items.length) {
+                if (summary) summary.textContent = '当日无交易级事件（默认 A/B）。';
                 body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">暂无</td></tr>';
                 this._smcTradeGradeRowsByCode = Object.create(null);
+                const pg = document.getElementById('drSmcPager');
+                if (pg) pg.hidden = true;
                 return;
             }
             await this.refreshStockStartupObserved();
+            if (smcSeq !== this._smcSeq) return;
             const byCode = Object.create(null);
             items.forEach((r) => {
                 const code = String((r && r.code) || '').trim();
                 if (code) byCode[code] = r;
             });
             this._smcTradeGradeRowsByCode = byCode;
-            body.innerHTML = this.smcTradeGradeTableHtml(items);
-            this.bindSmcTradeGradeObserve(body);
+            this._smcPage = 1;
+            this.renderSmcTable();
         } catch (e) {
+            if (smcSeq !== this._smcSeq) return;
             console.warn('[daily_review] loadSmcTradeGrade failed', e);
             if (summary) summary.textContent = (e && e.message) || '交易级 SMC 加载失败';
             body.innerHTML = '<tr><td colspan="8" class="dr-empty-cell">加载失败</td></tr>';
             this._smcTradeGradeRowsByCode = Object.create(null);
         }
+    },
+
+    _verifyBadgeHtml(outcome) {
+        const map = {
+            hit: ['dr-badge--hit', '命中'],
+            miss: ['dr-badge--miss', '未命中'],
+            neutral: ['dr-badge--neutral', '中性'],
+            pending: ['dr-badge--pending', '待验证'],
+        };
+        const pair = map[outcome] || map.neutral;
+        return `<span class="dr-badge ${pair[0]}">${pair[1]}</span>`;
+    },
+
+    uniqueVerifyItems(items) {
+        const rank = { no_chase: 0, avoid: 1, track: 2, zhab_breakout: 3, zhab_setup: 4, sideline: 5 };
+        const best = Object.create(null);
+        const order = [];
+        (items || []).forEach((r) => {
+            const c = String((r && r.code) || '').trim();
+            if (!c) return;
+            const prev = best[c];
+            if (!prev) {
+                best[c] = r;
+                order.push(c);
+                return;
+            }
+            const rp = rank[r.bucket] == null ? 99 : rank[r.bucket];
+            const pp = rank[prev.bucket] == null ? 99 : rank[prev.bucket];
+            if (rp < pp) best[c] = r;
+        });
+        return order.map((c) => best[c]);
+    },
+
+    async loadPlanVerify() {
+        const summary = document.getElementById('drVerifySummary');
+        const metrics = document.getElementById('drVerifyMetrics');
+        const body = document.getElementById('drVerifyBody');
+        if (!body) return;
+        const d = this._loadedDate || this.tradeDate();
+        if (!d) {
+            body.innerHTML = '<tr><td colspan="11" class="dr-empty-cell">暂无</td></tr>';
+            return;
+        }
+        const seq = ++this._verifySeq;
+        if (summary) summary.textContent = '正在加载昨日预案验证…';
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const resp = await fetchFn(
+                `${this.API_BASE_URL}/api/market_review/plan_verify/daily?trade_date=${encodeURIComponent(d)}`
+            );
+            const payload = await resp.json().catch(() => ({}));
+            if (seq !== this._verifySeq) return;
+            if (!resp.ok || !payload.success) {
+                throw new Error(payload.message || `加载失败 (${resp.status})`);
+            }
+            const pack = payload.data || {};
+            this._lastVerify = pack;
+            const s = pack.summary || {};
+            const items = this.uniqueVerifyItems(pack.items || []);
+            if (!pack.plan_date || !items.length) {
+                if (summary) summary.textContent = pack.note || '暂无上一交易日的预案验证记录。';
+                if (metrics) metrics.innerHTML = '';
+                body.innerHTML = '<tr><td colspan="11" class="dr-empty-cell">暂无</td></tr>';
+                return;
+            }
+            if (summary) {
+                summary.textContent = `计划日 ${pack.plan_date}（情绪：${pack.season || '—'}）→ 评估日 ${pack.trade_date} · 默认展示 T+1 并附带 T+3 / T+5（初始宽松口径）。`;
+            }
+            if (metrics) {
+                metrics.innerHTML = `
+                    <div class="dr-metric"><span>验证样本</span><strong>${s.total || 0}</strong></div>
+                    <div class="dr-metric"><span>总体命中率</span><strong>${s.hit_rate != null ? s.hit_rate.toFixed(1) + '%' : '—'}</strong><em>命中 ${s.hits || 0} / 未中 ${s.misses || 0}</em></div>
+                    <div class="dr-metric"><span>可跟踪 T+1 均值</span><strong>${s.track_avg_ret_1 != null ? (s.track_avg_ret_1 > 0 ? '+' : '') + s.track_avg_ret_1.toFixed(2) + '%' : '—'}</strong></div>
+                    <div class="dr-metric"><span>可跟踪超额均值</span><strong>${s.track_avg_excess_1 != null ? (s.track_avg_excess_1 > 0 ? '+' : '') + s.track_avg_excess_1.toFixed(2) + '%' : '—'}</strong></div>
+                    <div class="dr-metric"><span>避坑命中率</span><strong>${s.avoid_rate != null ? s.avoid_rate.toFixed(1) + '%' : '—'}</strong><em>不追 / 回避</em></div>
+                `;
+            }
+            body.innerHTML = items.map((r) => `<tr>
+                <td>${this.stockCell(r)}</td>
+                <td>${this.escapeHtml(r.bucket_label || r.bucket || '—')}</td>
+                <td>${this.escapeHtml(r.stance || '—')}</td>
+                <td class="num">${this.fmt(r.p_sup)}</td>
+                <td class="num">${this.fmt(r.p_res)}</td>
+                <td class="num">${this.signed(r.ret_1_pct)}</td>
+                <td class="num">${this.signed(r.excess_1_pct)}</td>
+                <td class="num">${this.signed(r.ret_3_pct)}</td>
+                <td class="num">${this.signed(r.ret_5_pct)}</td>
+                <td>${this._verifyBadgeHtml(r.outcome)}</td>
+                <td>${this.escapeHtml(r.outcome_note || '')}</td>
+            </tr>`).join('');
+            this._notifyScrollFab();
+        } catch (e) {
+            if (seq !== this._verifySeq) return;
+            if (summary) summary.textContent = (e && e.message) || '预案验证加载失败';
+            body.innerHTML = '<tr><td colspan="11" class="dr-empty-cell">加载失败</td></tr>';
+        }
+    },
+
+    async recomputePlanVerify(backfill30) {
+        const btnId = backfill30 ? 'drVerifyBackfillBtn' : 'drVerifyRecomputeBtn';
+        const btn = document.getElementById(btnId);
+        const summary = document.getElementById('drVerifySummary');
+        const prevTxt = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = backfill30 ? '回补中…' : '重算中…';
+        }
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const d = this._loadedDate || this.tradeDate();
+            const q = backfill30
+                ? 'days=30'
+                : `plan_date=${encodeURIComponent(d)}`;
+            const resp = await fetchFn(`${this.API_BASE_URL}/api/market_review/plan_verify/recompute?${q}`, { method: 'POST' });
+            const payload = await resp.json().catch(() => ({}));
+            if (!resp.ok || !payload.success) {
+                throw new Error(payload.message || '重算失败');
+            }
+            if (backfill30 && window.CommonUtils) {
+                const info = payload.data || {};
+                CommonUtils.showToast(`已回补 ${info.days_processed || 0} 日（${info.daily_items || 0} 条日预案）`, 'success');
+            } else if (summary) {
+                summary.textContent = '重算完成，正在刷新…';
+            }
+            await this.loadPlanVerify();
+        } catch (e) {
+            if (window.CommonUtils) CommonUtils.showToast((e && e.message) || '重算失败', 'error');
+            else if (summary) summary.textContent = (e && e.message) || '重算失败';
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = prevTxt;
+            }
+        }
+    },
+
+    async loadExtras() {
+        const sum = document.getElementById('drPromoSummary');
+        const metrics = document.getElementById('drPromoMetrics');
+        const tierBody = document.getElementById('drPromoTierBody');
+        if (!tierBody) return;
+        const d = this._loadedDate || this.tradeDate();
+        if (!d) return;
+        const seq = ++this._extrasSeq;
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const resp = await fetchFn(`${this.API_BASE_URL}/api/market_review/extras/daily?trade_date=${encodeURIComponent(d)}`);
+            const payload = await resp.json().catch(() => ({}));
+            if (seq !== this._extrasSeq) return;
+            if (!resp.ok || !payload.success) throw new Error(payload.message || `加载失败 (${resp.status})`);
+            const data = payload.data || {};
+            this._lastExtras = data;
+            const p = data.promo || {};
+            const l = data.lhb || {};
+            if (sum) {
+                const bits = [];
+                if (p.available) bits.push(`涨停 ${p.zt_count} 家，封板稳固率 ${p.solid_rate != null ? p.solid_rate + '%' : '—'}（零炸板 ${p.solid_count} 家，总炸板 ${p.total_breaks} 次）`);
+                if (p.overall_promo_rate != null) bits.push(`整体晋级率 ${p.overall_promo_rate}%（对照 ${p.prev_date || '上日'}）`);
+                if (l.available) bits.push(`龙虎榜 ${l.stock_count} 只${l.org_net_yi != null ? `，机构净额 ${l.org_net_yi > 0 ? '+' : ''}${l.org_net_yi} 亿` : ''}${l.hot_money_net_yi != null ? `，游资净额 ${l.hot_money_net_yi > 0 ? '+' : ''}${l.hot_money_net_yi} 亿` : ''}`);
+                sum.textContent = bits.length ? bits.join('；') + '。' : '当日暂无涨停池或龙虎榜快照数据。';
+            }
+            if (metrics) {
+                metrics.innerHTML = `
+                    <div class="dr-metric"><span>封板稳固率</span><strong>${p.solid_rate != null ? p.solid_rate.toFixed(1) + '%' : '—'}</strong><em>零炸板 ${p.solid_count || 0}/${p.zt_count || 0}</em></div>
+                    <div class="dr-metric"><span>总炸板次数</span><strong>${p.available ? (p.total_breaks || 0) : '—'}</strong><em>开板 ${p.broken_once_count || 0} 家</em></div>
+                    <div class="dr-metric"><span>整体晋级率</span><strong>${p.overall_promo_rate != null ? p.overall_promo_rate.toFixed(1) + '%' : '—'}</strong></div>
+                    <div class="dr-metric"><span>龙虎榜机构净额</span><strong>${l.org_net_yi != null ? (l.org_net_yi > 0 ? '+' : '') + l.org_net_yi.toFixed(2) + '亿' : '—'}</strong></div>
+                    <div class="dr-metric"><span>龙虎榜游资净额</span><strong>${l.hot_money_net_yi != null ? (l.hot_money_net_yi > 0 ? '+' : '') + l.hot_money_net_yi.toFixed(2) + '亿' : '—'}</strong></div>
+                `;
+            }
+            this.fillBody('drPromoTierBody', 3, (p.tiers || []).map((t) => `<tr>
+                <td>${this.escapeHtml(t.label)}</td>
+                <td class="num">${t.promoted}/${t.base}</td>
+                <td class="num">${t.rate != null ? t.rate.toFixed(1) + '%' : '—'}</td>
+            </tr>`));
+            this.fillBody('drLhbSeatBody', 3, (l.top_seats || []).map((r) => `<tr>
+                <td>${this.escapeHtml(r.seat_name || '—')}</td>
+                <td class="num">${this.fmt(r.buy_yi)}</td>
+                <td class="num">${this.signed(r.net_yi)}</td>
+            </tr>`));
+            const lhbRow = (r) => `<tr>
+                <td>${this.stockCell(r)}</td>
+                <td class="num">${this.signed(r.change_percent)}</td>
+                <td class="num">${this.signed(r.net_yi)}</td>
+                <td class="num">${this.signed(r.org_net_yi)}</td>
+            </tr>`;
+            this.fillBody('drLhbBuyBody', 4, (l.top_buy || []).map(lhbRow));
+            this.fillBody('drLhbSellBody', 4, (l.top_sell || []).map(lhbRow));
+        } catch (e) {
+            if (seq !== this._extrasSeq) return;
+            if (sum) sum.textContent = (e && e.message) || '封板晋级与龙虎榜加载失败';
+        }
+    },
+
+    async loadJournal() {
+        const statsEl = document.getElementById('drJournalStats');
+        const tbody = document.getElementById('drJournalTradesBody');
+        if (!tbody) return;
+        const d = this._loadedDate || this.tradeDate();
+        if (!d) return;
+        const seq = ++this._journalSeq;
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const resp = await fetchFn(`${this.API_BASE_URL}/api/market_review/journal/daily?trade_date=${encodeURIComponent(d)}`);
+            const payload = await resp.json().catch(() => ({}));
+            if (seq !== this._journalSeq) return;
+            if (!resp.ok || !payload.success) throw new Error(payload.message || `加载失败 (${resp.status})`);
+            const data = payload.data || {};
+            const j = data.journal || {};
+            const st = data.stats_recent || {};
+            const posEl = document.getElementById('drJournalPos');
+            const moodEl = document.getElementById('drJournalMood');
+            const refEl = document.getElementById('drJournalReflection');
+            if (posEl) posEl.value = j.position_pct != null ? j.position_pct : '';
+            if (moodEl) moodEl.value = j.mood_score != null ? String(j.mood_score) : '';
+            if (refEl) refEl.value = j.reflection_md || '';
+            const discSet = new Set(j.discipline || []);
+            document.querySelectorAll('input[name="drDiscipline"]').forEach((c) => { c.checked = discSet.has(c.value); });
+            const errSet = new Set(j.error_tags || []);
+            document.querySelectorAll('input[name="drErrorTag"]').forEach((c) => { c.checked = errSet.has(c.value); });
+            if (statsEl) {
+                statsEl.textContent = st.closed_count
+                    ? `近 ${st.closed_count} 笔已平仓：胜率 ${st.win_rate != null ? st.win_rate + '%' : '—'} · 累计盈亏 ${st.total_pnl != null ? (st.total_pnl > 0 ? '+' : '') + st.total_pnl.toFixed(2) : '—'} · 均值 ${st.avg_pnl_pct != null ? (st.avg_pnl_pct > 0 ? '+' : '') + st.avg_pnl_pct + '%' : '—'}`
+                    : '记录当日仓位、情绪自评、纪律执行与错误归因；暂无已平仓 formal_trades 统计。';
+            }
+            this.fillBody('drJournalTradesBody', 7, (data.trades_today || []).map((r) => `<tr>
+                <td>${this.stockCell(r)}</td>
+                <td>${this.escapeHtml(r.source || '—')}</td>
+                <td>${this.escapeHtml(r.status || '—')}</td>
+                <td class="num">${this.fmt(r.entry_price)}</td>
+                <td class="num">${this.fmt(r.exit_price)}</td>
+                <td class="num">${this.signed(r.pnl_amount)}</td>
+                <td class="num">${this.signed(r.pnl_percent)}</td>
+            </tr>`));
+        } catch (e) {
+            if (seq !== this._journalSeq) return;
+            if (statsEl) statsEl.textContent = (e && e.message) || '个人复盘日志加载失败';
+        }
+    },
+
+    async saveJournal() {
+        const d = this._loadedDate || this.tradeDate();
+        const stEl = document.getElementById('drJournalStatus');
+        const btn = document.getElementById('drJournalSaveBtn');
+        if (!d) return;
+        const posRaw = (document.getElementById('drJournalPos') || {}).value;
+        const moodRaw = (document.getElementById('drJournalMood') || {}).value;
+        const discipline = Array.from(document.querySelectorAll('input[name="drDiscipline"]:checked')).map((c) => c.value);
+        const error_tags = Array.from(document.querySelectorAll('input[name="drErrorTag"]:checked')).map((c) => c.value);
+        const reflection_md = (document.getElementById('drJournalReflection') || {}).value || '';
+        if (btn) btn.disabled = true;
+        if (stEl) { stEl.textContent = '保存中…'; stEl.className = 'dr-status is-busy'; }
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const resp = await fetchFn(`${this.API_BASE_URL}/api/market_review/journal/daily?trade_date=${encodeURIComponent(d)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    position_pct: posRaw !== '' ? Number(posRaw) : null,
+                    mood_score: moodRaw !== '' ? Number(moodRaw) : null,
+                    discipline,
+                    error_tags,
+                    reflection_md,
+                }),
+            });
+            const payload = await resp.json().catch(() => ({}));
+            if (!resp.ok || !payload.success) throw new Error(payload.message || '保存失败');
+            if (stEl) { stEl.textContent = '已保存'; stEl.className = 'dr-status is-ok'; }
+            if (window.CommonUtils) CommonUtils.showToast(`${d} 个人复盘已保存`, 'success');
+        } catch (e) {
+            if (stEl) { stEl.textContent = (e && e.message) || '保存失败'; stEl.className = 'dr-status is-error'; }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    },
+
+    async loadEvents() {
+        const sumEl = document.getElementById('drEventsSummary');
+        const resBody = document.getElementById('drEvtRestrictedBody');
+        if (!resBody) return;
+        const d = this._loadedDate || this.tradeDate();
+        if (!d) return;
+        const seq = ++this._eventsSeq;
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const resp = await fetchFn(`${this.API_BASE_URL}/api/market_review/events/daily?trade_date=${encodeURIComponent(d)}&horizon_days=7`);
+            const payload = await resp.json().catch(() => ({}));
+            if (seq !== this._eventsSeq) return;
+            if (!resp.ok || !payload.success) throw new Error(payload.message || `加载失败 (${resp.status})`);
+            const data = payload.data || {};
+            const rs = data.restricted || {};
+            const ipo = data.ipo || {};
+            const ext = data.external || {};
+            if (sumEl) {
+                sumEl.textContent = `未来 7 日（${data.trade_date || d} ~ ${data.end_date || ''}）：限售解禁 ${rs.total_count || 0} 家（合计 ${this.fmt(rs.total_value_yi)} 亿），新股事件 ${ipo.count || 0} 只；外盘快照日 ${ext.snapshot_date || '暂无'}。`;
+            }
+            const fxKey = ['USD/CNY', 'EUR/CNY', 'GBP/CNY', 'EUR/USD', 'USD/JPY', 'AUD/USD', 'HKD/CNY'];
+            const fxAll = ext.fx || [];
+            const fxShow = fxAll.filter((x) => fxKey.indexOf(x.symbol) >= 0);
+            this.fillBody('drExtFxBody', 2, (fxShow.length ? fxShow : fxAll.slice(0, 8)).map((r) => `<tr>
+                <td>${this.escapeHtml(r.symbol || r.name || '—')}</td>
+                <td class="num">${this.fmt(r.price, 4)}</td>
+            </tr>`));
+            this.fillBody('drExtHkBody', 3, (ext.hk_indexes || []).map((r) => `<tr>
+                <td>${this.escapeHtml(r.name || r.code || '—')}</td>
+                <td class="num">${this.fmt(r.close)}</td>
+                <td class="num">${this.signed(r.change_percent)}</td>
+            </tr>`));
+            const fWrap = document.getElementById('drExtFuturesWrap');
+            const fRows = ext.futures || [];
+            if (fWrap) fWrap.hidden = !fRows.length;
+            this.fillBody('drExtFuturesBody', 4, fRows.map((r) => `<tr>
+                <td>${this.escapeHtml(r.name || '—')}</td>
+                <td>${this.escapeHtml(r.symbol || '—')}</td>
+                <td class="num">${this.fmt(r.price)}</td>
+                <td class="num">${this.signed(r.change_pct)}</td>
+            </tr>`));
+            this.fillBody('drEvtRestrictedBody', 4, (rs.rows || []).map((r) => `<tr>
+                <td>${this.escapeHtml(r.release_date || '—')}</td>
+                <td>${this.stockCell(r)}</td>
+                <td class="num">${this.fmt(r.value_yi)}</td>
+                <td class="num">${this.fmt(r.float_ratio_pct)}</td>
+            </tr>`));
+            this.fillBody('drEvtIpoBody', 4, (ipo.rows || []).map((r) => `<tr>
+                <td>${this.stockCell(r)}</td>
+                <td>${this.escapeHtml(r.apply_date || '—')}</td>
+                <td>${this.escapeHtml(r.listing_date || '—')}</td>
+                <td class="num">${this.fmt(r.issue_price)}</td>
+            </tr>`));
+        } catch (e) {
+            if (seq !== this._eventsSeq) return;
+            if (sumEl) sumEl.textContent = (e && e.message) || '事件与外部变量加载失败';
+        }
+    },
+
+    async collectEvents(includeFutures) {
+        const btn = document.getElementById(includeFutures ? 'drEventsFuturesBtn' : 'drEventsCollectBtn');
+        const prevTxt = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = includeFutures ? '启动中…' : '采集中…';
+        }
+        try {
+            const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const d = this._loadedDate || this.tradeDate();
+            const resp = await fetchFn(
+                `${this.API_BASE_URL}/api/market_review/events/collect?trade_date=${encodeURIComponent(d)}&include_futures=${includeFutures ? 'true' : 'false'}`,
+                { method: 'POST' }
+            );
+            const payload = await resp.json().catch(() => ({}));
+            if (!resp.ok || !payload.success) throw new Error(payload.message || '采集失败');
+            if (window.CommonUtils) {
+                CommonUtils.showToast(
+                    includeFutures ? '已后台启动全球期货采集，约 1-2 分钟后刷新' : '事件日历与外汇采集完成',
+                    'success'
+                );
+            }
+            if (!includeFutures) await this.loadEvents();
+        } catch (e) {
+            if (window.CommonUtils) CommonUtils.showToast((e && e.message) || '采集失败', 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = prevTxt;
+            }
+        }
+    },
+
+    applyTemplate() {
+        const vpEl = document.getElementById('drViewpoint');
+        const adEl = document.getElementById('drAdvice');
+        if (!vpEl || !adEl) return;
+        if ((vpEl.value.trim() || adEl.value.trim()) && !window.confirm('编辑器已有内容，套用模板将覆盖当前文本（未保存），是否继续？')) {
+            return;
+        }
+        const d = this.data || {};
+        const rules = d.rules_json || {};
+        const env = rules.market_env || {};
+        const breadth = env.breadth || {};
+        const main = ((d.mainline_json || {}).sector || {}).main || {};
+        const p = (this._lastExtras || {}).promo || {};
+        const vs = (this._lastVerify || {}).summary || {};
+        const pos = (document.getElementById('drJournalPos') || {}).value || '未填';
+        const disc = Array.from(document.querySelectorAll('input[name="drDiscipline"]:checked')).map((c) => c.value);
+        const vp = [
+            `### 1. 市场环境（${this._loadedDate || this.tradeDate()}）`,
+            `- 成交额：${this.fmt(d.vol_trillion)} 万亿；涨跌家数：${breadth.up_count ?? '--'}/${breadth.down_count ?? '--'}；涨停 ${d.limit_up_count ?? '--'} / 跌停 ${breadth.limit_down_count ?? '--'}。`,
+            `- 情绪季节：${d.season || '--'}；连板高度 ${d.height ?? '--'} 板；硬门槛 ${(d.hard_gates && d.hard_gates.rate) || '--'}。`,
+            p.available ? `- 封板稳固率：${p.solid_rate != null ? p.solid_rate + '%' : '--'}；整体晋级率：${p.overall_promo_rate != null ? p.overall_promo_rate + '%' : '--'}。` : '',
+            '',
+            '### 2. 主线与资金',
+            main.board_name ? `- 主线：${main.board_name}（涨跌 ${this.fmt(main.change_percent)}%，净流入 ${this.fmt(this.yiValue(main), 1)} 亿）。` : '- 主线：暂无明确主线，注意轮动。',
+            '',
+            '### 3. 昨日预案验证',
+            vs.total ? `- 样本 ${vs.total} 条，命中率 ${vs.hit_rate != null ? vs.hit_rate + '%' : '--'}，可跟踪 T+1 均值 ${vs.track_avg_ret_1 != null ? vs.track_avg_ret_1 + '%' : '--'}。` : '- 昨日预案验证待补充。',
+        ].filter(Boolean).join('\n');
+        const ad = [
+            '### 1. 仓位基调',
+            `- 当前收盘仓位：${pos}%；次日建议仓位上限：【待填写】%。`,
+            '',
+            '### 2. 次日预案（触发条件）',
+            '- 进攻条件：放量且主线核心回踩不破支撑时低吸。',
+            '- 防守条件：跌破关键支撑或情绪转弱时减仓/空仓。',
+            '',
+            '### 3. 纪律与风险',
+            `- 今日已执行纪律：${disc.length ? disc.join('、') : '待勾选'}。`,
+            '- 不做清单：不追高位加速板，不逆势扛单。',
+        ].join('\n');
+        vpEl.value = vp;
+        adEl.value = ad;
+        this._setDirty(true);
     },
 
     async renderStockStartup(stockStartup) {
@@ -1001,18 +1651,29 @@ const DailyReviewPage = {
         if (!picks) {
             if (disclaimer) disclaimer.textContent = '重算后生成明日个股。规则合成参考，非投资建议。';
             if (note) note.textContent = '';
-            this.fillBody('drNoChaseBody', 7, []);
-            this.fillBody('drTrackBody', 11, []);
-            this.fillBody('drSidelineBody', 4, []);
+            this.fillBody('drNoChaseBody', 8, []);
+            this.fillBody('drTrackBody', 13, []);
+            this.fillBody('drSidelineBody', 5, []);
             this.fillBody('drAvoidBody', 3, []);
-            this.fillBody('drZhabBody', 9, []);
+            this.fillBody('drZhabBody', 10, []);
             return;
         }
+        const pickMap = Object.create(null);
+        []
+            .concat(picks.no_chase || [], picks.track || [], picks.sideline || [], picks.avoid || [])
+            .concat((picks.zhab && picks.zhab.breakout) || [], (picks.zhab && picks.zhab.setup) || [])
+            .forEach((r) => {
+                const c = String((r && r.code) || '').trim();
+                if (c && !pickMap[c]) pickMap[c] = r;
+            });
+        this._picksRowsByCode = pickMap;
+        const RCp = window.ReviewCommon;
+        const obsBtn = (r, bucket) => (RCp ? RCp.observeBtnHtml(r, bucket, '加入交易观察（来源：每日复盘明日个股）') : '—');
         if (disclaimer) disclaimer.textContent = picks.disclaimer || '规则合成参考，非投资建议。';
         if (note) note.textContent = picks.note || '';
         this.fillBody(
             'drNoChaseBody',
-            7,
+            8,
             (picks.no_chase || []).map(
                 (r) => `<tr>
                     <td>${this.stockCell(r)}</td>
@@ -1022,12 +1683,13 @@ const DailyReviewPage = {
                     <td>${this.escapeHtml(r.limit_band || '--')}</td>
                     <td>${this.escapeHtml(r.stance || '--')}</td>
                     <td>${this.escapeHtml(r.trigger || '--')}</td>
+                    <td class="dr-op-cell">${obsBtn(r, 'no_chase')}</td>
                 </tr>`
             )
         );
         this.fillBody(
             'drTrackBody',
-            12,
+            13,
             (picks.track || []).map((r) => {
                 let stance = r.stance || '--';
                 if (r.brief_stance) stance += `（简报${r.brief_stance}）`;
@@ -1044,18 +1706,20 @@ const DailyReviewPage = {
                     <td class="num">${this.fmt(r.rsi)}</td>
                     <td>${this.escapeHtml(r.kdj || '--')}</td>
                     <td>${this.escapeHtml(r.trend || '--')}</td>
+                    <td class="dr-op-cell">${obsBtn(r, 'track')}</td>
                 </tr>`;
             })
         );
         this.fillBody(
             'drSidelineBody',
-            4,
+            5,
             (picks.sideline || []).map(
                 (r) => `<tr>
                     <td>${this.stockCell(r)}</td>
                     <td>${this.escapeHtml(r.industry || '--')}</td>
                     <td class="num">${this.signed(r.change_percent)}</td>
                     <td>${this.escapeHtml(r.stance || '只观察')}</td>
+                    <td class="dr-op-cell">${obsBtn(r, 'sideline')}</td>
                 </tr>`
             )
         );
@@ -1071,10 +1735,23 @@ const DailyReviewPage = {
             )
         );
         const zhab = picks.zhab && typeof picks.zhab === 'object' ? picks.zhab : {};
-        const zhabRows = [].concat(zhab.breakout || [], zhab.setup || []);
+        const occupied = new Set();
+        []
+            .concat(picks.no_chase || [], picks.track || [], picks.sideline || [], picks.avoid || [])
+            .forEach((r) => {
+                const c = String((r && r.code) || '').trim();
+                if (c) occupied.add(c);
+            });
+        const zhabSeen = new Set();
+        const zhabRows = [].concat(zhab.breakout || [], zhab.setup || []).filter((r) => {
+            const c = String((r && r.code) || '').trim();
+            if (!c || occupied.has(c) || zhabSeen.has(c)) return false;
+            zhabSeen.add(c);
+            return true;
+        });
         this.fillBody(
             'drZhabBody',
-            9,
+            10,
             zhabRows.map((r) => {
                 const stage = r.signal_type === 'breakout' ? '突破确认' : '蓄势观察';
                 return `<tr>
@@ -1087,6 +1764,7 @@ const DailyReviewPage = {
                     <td>${this.escapeHtml(r.stance || '--')}</td>
                     <td>${this.escapeHtml(r.trigger || '--')}</td>
                     <td class="num">${this.fmt(r.score)}</td>
+                    <td class="dr-op-cell">${obsBtn(r, 'zhab')}</td>
                 </tr>`;
             })
         );
@@ -1318,6 +1996,10 @@ const DailyReviewPage = {
         this.renderStartup(data.mainline_json && data.mainline_json.startup);
         this.renderStockStartup(data.mainline_json && data.mainline_json.stock_startup);
         this.loadSmcTradeGrade();
+        this.loadPlanVerify();
+        this.loadExtras();
+        this.loadJournal();
+        this.loadEvents();
 
         const sector = (data.mainline_json && data.mainline_json.sector) || {};
         const main = sector.main || {};
@@ -1353,7 +2035,9 @@ const DailyReviewPage = {
             'drCrowdingBody',
             7,
             (crowding.rows || []).map((r) => {
-                const name = this.escapeHtml(r.board_name || r.board_code || '--');
+                const name = r.board_code
+                    ? this.boardLinkHtml('industry', r)
+                    : this.escapeHtml(r.board_name || '--');
                 const flag = r.high_crowding ? ' ⚠' : '';
                 return `<tr>
                     <td>${name}${flag}</td>
@@ -1496,6 +2180,10 @@ const DailyReviewPage = {
         if (vp) vp.value = data.viewpoint_md || '';
         const ad = document.getElementById('drAdvice');
         if (ad) ad.value = data.advice_md || '';
+        this._setDirty(false);
+        if (window.ReviewCommon) {
+            window.ReviewCommon.refreshObservedCodes().then(() => this._markObservedButtons());
+        }
         this._notifyScrollFab();
     },
 };

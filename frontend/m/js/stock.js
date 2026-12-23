@@ -26,17 +26,24 @@
         chartCtrl: null,
         shell: null,
         deepCache: {},
-        bundleData: null
+        bundleData: null,
+        deepReq: 0,
+        newsFilter: ''
     };
 
     var TRACE_LINKS = [
         { label: 'URT 上升趋势追溯', page: 'stock_urt_trace.html' },
         { label: 'URT 评分明细', page: 'stock_urt_score_detail.html' },
         { label: 'CSB 通道突破追溯', page: 'stock_csb_trace.html' },
+        { label: 'CSB 评分明细', page: 'stock_csb_score_detail.html' },
         { label: 'SMC 结构事件追溯', page: 'stock_smc_trace.html' },
+        { label: 'SMC 评分明细', page: 'stock_smc_score_detail.html' },
         { label: 'GMS 多维融合追溯', page: 'stock_gms_trace.html' },
+        { label: 'GMS 评分明细', page: 'stock_gms_score_detail.html' },
         { label: 'SBBR 做小做底追溯', page: 'stock_sbbr_trace.html' },
+        { label: 'SBBR 评分明细', page: 'stock_sbbr_score_detail.html' },
         { label: 'RPE 策略追溯', page: 'stock_rpe_trace.html' },
+        { label: 'RPE 评分明细', page: 'stock_rpe_score_detail.html' },
         { label: 'RS 相对强度追溯', page: 'stock_rs_trace.html' },
         { label: 'CUPB 杯柄形态追溯', page: 'stock_cupb_trace.html' },
         { label: 'VSB 三倍量追溯', page: 'stock_vsb_trace.html' },
@@ -389,9 +396,14 @@
         return status === 401 || status === 403 || /权限|登录/.test(msg);
     }
 
-    async function renderDiagFromBundle(body) {
+    function isStaleDeepReq(reqId) {
+        return reqId != null && reqId !== state.deepReq;
+    }
+
+    async function renderDiagFromBundle(body, reqId) {
         var res;
         function renderPublicDiagFallback(title) {
+            if (isStaleDeepReq(reqId)) return;
             body.innerHTML =
                 '<div class="m-state-box"><div class="m-state-title">' + esc(title) + '</div>' +
                 '<div class="m-state-desc">集合竞价、主力资金流向与两融仍可查看；SMC 与阻力支撑需分析权限。</div></div>' +
@@ -404,8 +416,9 @@
         }
 
         try {
-            res = await win.MApi.get('/api/analysis/stock-analysis-bundle?code=' + encodeURIComponent(stockCode) + '&use_realtime=false', { skipRedirect: true });
+            res = await win.MApi.get('/api/analysis/stock-analysis-bundle?code=' + encodeURIComponent(stockCode) + '&use_realtime=false', { skipRedirect: true, timeoutMs: 90000 });
         } catch (err) {
+            if (isStaleDeepReq(reqId)) return;
             if (isAuthFailure(err)) {
                 renderPublicDiagFallback('无个股分析权限或未登录');
                 return;
@@ -413,6 +426,7 @@
             win.MUI.renderError(body, err.message, function () { loadDeepTab('diag'); });
             return;
         }
+        if (isStaleDeepReq(reqId)) return;
         if (res && res.success === false) {
             if (isAuthFailure({ status: res.status, message: res.message || res.detail })) {
                 renderPublicDiagFallback('无个股分析权限或未登录');
@@ -435,6 +449,7 @@
                 tp.error = (fbErr && fbErr.message) || tp.error || '综合交易计划回退失败';
             }
         }
+        if (isStaleDeepReq(reqId)) return;
 
         var html = '';
         if (plan && typeof plan === 'object') {
@@ -505,6 +520,7 @@
             '<div id="mStockAuctionBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
             '<div id="mStockMainForceBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
             '<div id="mStockMarginBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>';
+        if (isStaleDeepReq(reqId)) return;
         body.innerHTML = html;
         if (win.MPaView) {
             win.MPaView.render(doc.getElementById('mStockPaBox'), data, {
@@ -659,7 +675,10 @@
                 xAxis: { type: 'category', data: emSeries.map(function (r) { return r.trade_date || r.date || ''; }), axisLabel: { color: '#637083', fontSize: 10 } },
                 yAxis: { splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: '#9aa5b5', fontSize: 10 } },
                 series: [
-                    { name: '主力净流入', type: 'bar', data: emSeries.map(function (r) { return Number(r.main_net_inflow) || 0; }), itemStyle: { color: '#f23645' } },
+                    { name: '主力净流入', type: 'bar', data: emSeries.map(function (r) {
+                        var v = Number(r.main_net_inflow) || 0;
+                        return { value: v, itemStyle: { color: v >= 0 ? '#f23645' : '#089981' } };
+                    }) },
                     { name: '大单净流入', type: 'line', data: emSeries.map(function (r) { return r.large_net_inflow != null ? Number(r.large_net_inflow) : null; }), showSymbol: false, lineStyle: { color: '#e5b342' } }
                 ]
             });
@@ -722,8 +741,10 @@
         }
     }
 
-    async function renderFlowTab(body) {
+    async function renderFlowTab(body, reqId) {
         var foldFlow = false;
+        var flowChartCtrl = null;
+        if (isStaleDeepReq(reqId)) return;
         body.innerHTML =
             '<div id="mStockMainForceBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
             '<div id="mStockFlowBox" class="m-card" style="padding:12px;margin-bottom:10px;"></div>' +
@@ -738,6 +759,7 @@
             win.MUI.renderSkeleton(box, 3, 'lines');
             try {
                 var fRes = await win.MApi.get('/api/stock_fund_flow/daily?code=' + encodeURIComponent(stockCode) + '&days=20', { skipRedirect: true });
+                if (isStaleDeepReq(reqId) || !box) return;
                 var fData = (fRes && fRes.data && !Array.isArray(fRes.data)) ? fRes.data : null;
                 var series = (fData && Array.isArray(fData.series)) ? fData.series : ((fRes && Array.isArray(fRes.data)) ? fRes.data : []);
                 if (!series.length) {
@@ -763,7 +785,11 @@
                         }).join('') + '</div>' +
                         (series.length > 5 ? '<button type="button" class="m-pa-fold-btn" id="mStockFlowFold">' + (foldFlow ? '收起' : '展开全部') + '</button>' : '');
                     var chartBox = doc.getElementById('mStockFlowChart');
-                    var ctrl = win.MChart.create(chartBox, { height: 200 });
+                    if (flowChartCtrl && typeof flowChartCtrl.dispose === 'function') {
+                        try { flowChartCtrl.dispose(); } catch (_) {}
+                    }
+                    flowChartCtrl = win.MChart.create(chartBox, { height: 200 });
+                    var ctrl = flowChartCtrl;
                     ctrl.setOption({
                         grid: { left: 52, right: 10, top: 14, bottom: 26 },
                         tooltip: { trigger: 'axis', showContent: false },
@@ -790,25 +816,59 @@
         await Promise.all([loadMainForce(), loadFund(), loadMargin()]);
     }
 
+    function newsTypeLabel(t) {
+        var s = String(t || '').toLowerCase();
+        if (s === 'announcement' || s === 'notice') return '公告';
+        if (s === 'research' || s === 'report') return '研报';
+        return '新闻';
+    }
+
+    function newsPdfUrl(item) {
+        var url = item && (item.url || item.pdf_url || item.link);
+        if (!url) return '';
+        var base = (win.Config && typeof win.Config.getApiUrl === 'function') ? win.Config.getApiUrl('') : '';
+        return String(base).replace(/\/+$/, '') + '/api/stock/news/pdf_redirect?url=' + encodeURIComponent(url) +
+            '&title=' + encodeURIComponent(item.title || 'PDF文档');
+    }
+
+    function openStockNewsDetail(item) {
+        if (!item || !win.MDrawer) return;
+        var content = item.content || item.summary || item.description || '暂无正文内容';
+        var pdf = newsPdfUrl(item);
+        win.MDrawer.open({
+            title: item.title || '资讯正文',
+            full: true,
+            content:
+                '<div style="font-size:17px;font-weight:700;line-height:1.45;margin-bottom:8px;">' + esc(item.title || '--') + '</div>' +
+                '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:14px;">' +
+                    esc([newsTypeLabel(item.type), item.source, item.publish_time || item.date, item.rating].filter(Boolean).join(' · ')) +
+                '</div>' +
+                (pdf ? '<a class="m-btn m-btn-gold m-btn-block" style="margin-bottom:12px;" href="' + esc(pdf) + '" target="_blank" rel="noopener">打开原文</a>' : '') +
+                '<div style="font-size:14px;line-height:1.75;color:var(--m-text);white-space:pre-wrap;">' + esc(content) + '</div>'
+        });
+    }
+
     async function loadDeepTab(tab) {
         state.deepTab = tab;
+        var reqId = (state.deepReq = (state.deepReq || 0) + 1);
         var body = doc.getElementById('mStockDeepBody');
         if (!body) return;
         win.MUI.renderSkeleton(body, 4, 'lines');
 
         try {
             if (tab === 'diag') {
-                await renderDiagFromBundle(body);
+                await renderDiagFromBundle(body, reqId);
                 return;
             }
 
             if (tab === 'flow') {
-                await renderFlowTab(body);
+                await renderFlowTab(body, reqId);
                 return;
             }
 
             if (tab === 'fin') {
                 var finRes = await win.MApi.get('/api/stock/latest_financial?code=' + encodeURIComponent(stockCode), { skipRedirect: true });
+                if (isStaleDeepReq(reqId)) return;
                 var fin = (finRes && finRes.data) ? finRes.data : finRes;
                 if (!fin || typeof fin !== 'object' || !Object.keys(fin).length) {
                     win.MUI.renderEmpty(body, '暂无财务数据');
@@ -861,6 +921,7 @@
                     win.MUI.renderEmpty(body, '暂无财务数据');
                     return;
                 }
+                if (isStaleDeepReq(reqId)) return;
                 body.innerHTML = '<div class="m-kv-list">' + entries.slice(0, 12).map(function (kv) {
                     var key = kv[0];
                     var val = kv[1];
@@ -878,20 +939,59 @@
             }
 
             if (tab === 'news') {
-                var nRes = await win.MApi.get('/api/stock/news/news_combined?symbol=' + encodeURIComponent(stockCode) + '&news_limit=10', { skipRedirect: true });
+                var nRes = await win.MApi.get(
+                    '/api/stock/news/news_combined?symbol=' + encodeURIComponent(stockCode) +
+                    '&news_limit=50&announcement_limit=20&research_limit=10',
+                    { skipRedirect: true, timeoutMs: 90000 }
+                );
+                if (isStaleDeepReq(reqId)) return;
                 var nList = (nRes && Array.isArray(nRes.data)) ? nRes.data : ((nRes && Array.isArray(nRes.news)) ? nRes.news : []);
                 if (!nList.length) {
                     win.MUI.renderEmpty(body, '暂无个股资讯');
                     return;
                 }
-                body.innerHTML = nList.slice(0, 12).map(function (n) {
-                    return '<div class="m-kv-item" style="flex-direction:column;gap:4px;">' +
-                        '<div style="font-size:13px;font-weight:600;color:var(--m-text)">' + esc(n.title || n.news_title || '--') + '</div>' +
-                        '<div style="font-size:11px;color:var(--m-text-muted)">' + esc((n.publish_time || n.date || '') + (n.source ? ' · ' + n.source : '')) + '</div>' +
-                    '</div>';
-                }).join('');
+                var newsFilter = state.newsFilter || '';
+                function paintNews() {
+                    var shown = nList.filter(function (n) {
+                        if (!newsFilter) return true;
+                        var t = String(n.type || '').toLowerCase();
+                        if (newsFilter === 'announcement') return t === 'announcement' || t === 'notice';
+                        if (newsFilter === 'research') return t === 'research' || t === 'report';
+                        return t !== 'announcement' && t !== 'notice' && t !== 'research' && t !== 'report';
+                    });
+                    body.innerHTML =
+                        '<div class="m-hscroll" style="margin-bottom:8px;">' +
+                            '<button type="button" class="m-chip' + (!newsFilter ? ' active' : '') + '" data-news-filter="">全部</button>' +
+                            '<button type="button" class="m-chip' + (newsFilter === 'news' ? ' active' : '') + '" data-news-filter="news">新闻</button>' +
+                            '<button type="button" class="m-chip' + (newsFilter === 'announcement' ? ' active' : '') + '" data-news-filter="announcement">公告</button>' +
+                            '<button type="button" class="m-chip' + (newsFilter === 'research' ? ' active' : '') + '" data-news-filter="research">研报</button>' +
+                        '</div>' +
+                        (shown.length ? shown.map(function (n, idx) {
+                            return '<button type="button" class="m-kv-item m-stock-news-item" data-news-idx="' + idx + '" style="flex-direction:column;align-items:flex-start;gap:4px;width:100%;text-align:left;background:transparent;border:0;padding:10px 0;">' +
+                                '<div style="font-size:13px;font-weight:600;color:var(--m-text)">' + esc(n.title || n.news_title || '--') + '</div>' +
+                                '<div style="font-size:11px;color:var(--m-text-muted)">' +
+                                    esc([newsTypeLabel(n.type), n.publish_time || n.date || '', n.source, n.rating].filter(Boolean).join(' · ')) +
+                                '</div>' +
+                            '</button>';
+                        }).join('') : '<div class="m-state-desc">该分类暂无资讯</div>');
+                    body.querySelectorAll('[data-news-filter]').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            newsFilter = btn.getAttribute('data-news-filter') || '';
+                            state.newsFilter = newsFilter;
+                            paintNews();
+                        });
+                    });
+                    body.querySelectorAll('[data-news-idx]').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            var idx = Number(btn.getAttribute('data-news-idx'));
+                            openStockNewsDetail(shown[idx]);
+                        });
+                    });
+                }
+                paintNews();
             }
         } catch (err) {
+            if (isStaleDeepReq(reqId)) return;
             win.MUI.renderError(body, err.message, function () { loadDeepTab(tab); });
         }
     }

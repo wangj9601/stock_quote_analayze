@@ -1,5 +1,6 @@
 /* 冰枫堂手机版 - 主流券商暗色设计令牌 */
 :root {
+    color-scheme: dark;
     /* 色彩体系 */
     --m-bg: #0b0e14;
     --m-surface: #131822;

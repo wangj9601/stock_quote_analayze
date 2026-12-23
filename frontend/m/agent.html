@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script src="../js/viewport-router.js?v=20261223e"></script>
+    <title>AI 投研助手 - 冰枫堂手机版</title>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-agent.css?v=20261223e">
+    <style>
+        #agentFullscreenBtn { display: none !important; }
+        .agent-drawer { transform: none !important; }
+    </style>
+</head>
+<body>
+    <main class="m-main">
+        <div class="m-state-box">
+            <div class="m-state-title">AI 投研助手</div>
+            <div class="m-state-desc" id="mAgentStatusText">正在打开会话…</div>
+            <button type="button" class="m-btn m-btn-gold" id="mAgentReopenBtn" style="margin-top:8px;">打开投研会话</button>
+        </div>
+    </main>
+
+    <script src="../js/config.js?v=20261223e"></script>
+    <script src="../js/permission-registry.js?v=20261223e"></script>
+    <script src="../js/permission.js?v=20261223e"></script>
+    <script src="js/m-api.js?v=20261223e"></script>
+    <script src="js/m-parse.js?v=20261223e"></script>
+    <script src="components/m-ui.js?v=20261223e"></script>
+    <script src="components/m-drawer.js?v=20261223e"></script>
+    <script src="components/m-shell.js?v=20261223e"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            window.MShell.mountSecondary({ title: 'AI 投研助手', subtitle: '手机会话' });
+            function openSession() {
+                if (window.MShell && typeof window.MShell.openAgent === 'function') {
+                    window.MShell.openAgent();
+                    var st = document.getElementById('mAgentStatusText');
+                    if (st) st.textContent = '会话已就绪，关闭抽屉后可点下方按钮重新打开';
+                }
+            }
+            var reopenBtn = document.getElementById('mAgentReopenBtn');
+            if (reopenBtn) reopenBtn.addEventListener('click', openSession);
+            openSession();
+        });
+    </script>
+</body>
+</html>

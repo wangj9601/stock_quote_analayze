@@ -78,9 +78,11 @@ const AnalysisPage = {
             'js/market_analysis.js?v=20261113-bgate1',
         ],
         'market-review': [
+            'js/echarts.min.js',
             'js/page_scroll_fab.js',
-            'js/daily_review.js?v=20261218-smc-sides',
-            'js/period_review.js?v=20261212-period-observe',
+            'js/review_common.js?v=20261223-review-opt',
+            'js/daily_review.js?v=20261223-pick-unique',
+            'js/period_review.js?v=20261223-review-opt',
         ],
         'technical-tools': [
             'js/kde_levels_tool.js?v=20261015-idxlv',
@@ -505,9 +507,22 @@ const AnalysisPage = {
         root.querySelectorAll('.dr-subpanel').forEach((panel) => {
             panel.classList.toggle('active', panel.id === panelId);
         });
-        if (panelId === 'daily-review' && window.DailyReviewPage) DailyReviewPage.init();
-        if (panelId === 'weekly-review' && window.PeriodReviewWeek) PeriodReviewWeek.init();
-        if (panelId === 'monthly-review' && window.PeriodReviewMonth) PeriodReviewMonth.init();
+        let activeDate = '';
+        if (panelId === 'daily-review' && window.DailyReviewPage) {
+            DailyReviewPage.init();
+            activeDate = DailyReviewPage.tradeDate();
+        }
+        if (panelId === 'weekly-review' && window.PeriodReviewWeek) {
+            PeriodReviewWeek.init();
+            activeDate = PeriodReviewWeek.anchor();
+        }
+        if (panelId === 'monthly-review' && window.PeriodReviewMonth) {
+            PeriodReviewMonth.init();
+            activeDate = PeriodReviewMonth.anchor();
+        }
+        if (window.ReviewCommon && typeof window.ReviewCommon.syncUrl === 'function') {
+            window.ReviewCommon.syncUrl(panelId, activeDate);
+        }
         this.syncReviewScrollFabSoon(120);
     },
 

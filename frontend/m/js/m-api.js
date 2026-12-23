@@ -26,7 +26,8 @@
         '/api/stock/urt-trade-observe',
         '/api/stock/urt-formal-trade',
         '/api/stock/vsb-observe-stocks',
-        '/api/recommend'
+        '/api/recommend',
+        '/api/stock/trade-desk'
     ];
 
     function resolveUrl(pathOrUrl) {
@@ -137,7 +138,11 @@
             } catch (err) {
                 if (timer) win.clearTimeout(timer);
                 lastError = err;
-                if (err && err.name === 'AbortError') throw err;
+                if (err && err.name === 'AbortError') {
+                    var timeoutErr = new Error('请求超时，请稍后重试');
+                    timeoutErr.name = 'AbortError';
+                    throw timeoutErr;
+                }
                 if (attempt < retries) {
                     attempt++;
                     await sleep(450 * Math.pow(2, attempt - 1), activeSignal);

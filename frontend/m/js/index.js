@@ -22,12 +22,16 @@
             var href = '/m/index_detail.html?code=' + encodeURIComponent(idx.code || '') +
                 '&name=' + encodeURIComponent(idx.name || '') +
                 '&market=' + encodeURIComponent(market);
+            var stamp = idx.timestamp || idx.update_time || '';
             return '<a class="m-index-card" href="' + href + '">' +
                 '<div class="m-index-name">' + esc(idx.name || idx.code) + '</div>' +
                 '<div class="m-index-price m-num ' + cls + '">' + win.MFormat.price(idx.current) + '</div>' +
                 '<div class="m-index-change m-num ' + cls + '">' +
                     '<span>' + win.MFormat.signed(idx.change) + '</span>' +
                     '<span>' + win.MFormat.pct(pct) + '</span>' +
+                '</div>' +
+                '<div class="m-index-meta m-num" style="font-size:11px;color:var(--m-text-muted);margin-top:4px;">' +
+                    '量 ' + win.MFormat.volume(idx.volume) + (stamp ? (' · ' + esc(String(stamp).slice(0, 19))) : '') +
                 '</div>' +
             '</a>';
         }).join('');

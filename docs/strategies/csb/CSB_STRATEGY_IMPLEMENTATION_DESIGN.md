@@ -13,6 +13,7 @@
 
 ```
 换手初筛 → MA5/10/20/60 粘合通道(≥15日) + 年线走平/向上 → N≥2 次独立回踩 + 地量
+  → 威科夫涨跌量比(≥0.9) + 多日 Spring 洗盘（通过后轻量标注 60 日 Volume Profile POC 筹码共振标签）
   → 买点1 PROBE（缩量止跌/Spring）
   → 买点2 BREAKOUT（放量实体阳线突破上轨）
   → 买点3 LPS（突破后缩量回踩确认）
@@ -25,10 +26,10 @@
 
 | 文件 | 职责 |
 |------|------|
-| `config.py` | `CSBConfigManager`：默认参数（基线分≥80、出场 v3、利润保护）、多版本 CRUD、缓存；读取时把工厂旧值升到当前基线，并可将默认行写回同一 `config_id` |
+| `config.py` | `CSBConfigManager`：默认参数（基线分≥80、出场 v3、利润保护、威科夫量比≥0.9、多日 Spring 洗盘）、多版本 CRUD、缓存；含 `CSB_V2_EXIT_OVERLAY` / `CSB_V3_WYCKOFF_SPRING_OVERLAY` 实证模板及默认行同 `config_id` 基线同步 |
 | `indicators.py` | 纯函数指标（SMA、归一化斜率、均量/均换手、实体%、上影比）—— 可单测 |
 | `channel.py` | 通道：MA5/10/20/60 计算、上下轨、粘合带宽、连续粘合天数、HH20、通道状态 |
-| `setup_detector.py` | SETUP：换手初筛、年线斜率、独立回踩计数、Spring、地量（**地量默认不含信号日**） |
+| `setup_detector.py` | SETUP：换手初筛、年线斜率、独立回踩计数、单日/多日 Spring 洗盘、地量、威科夫涨跌量比（均默认不含信号日），以及 SETUP 通过后的 60 日 Volume Profile POC 筹码偏离度标注 |
 | `entry_detector.py` | 买点：`detect_probe` / `detect_breakout` / `confirm_lps` / `detect_lps` / `detect_entry`（优先级 BREAKOUT>LPS>PROBE；BREAKOUT 当日 setup 失败时可回退前一日） |
 | `defense_exit.py` | 防守出场：假突破（仅 BREAKOUT）、基准止损、通道失效（仅 PROBE）、派发、阶梯跟踪与利润保护、到期平仓 |
 | `strategy_engine.py` | `evaluate_one`（单票）、`CSBStrategyEngine.screen`（全市场/池扫描）、`screen_universe_for_dates`（区间一次扫描）、`compute_score_detail` |
@@ -41,7 +42,7 @@
 | `backtest_runner.py` | 回测执行器：多出场模式、次日开盘入场、同股持仓冷却、评分/因子分桶、命中率对照 |
 | `backtest_worker.py` | 后台回测线程：暂停/继续/取消协作式控制、自动创建命中率对照任务 |
 | `backtest_storage.py` | 回测任务/报告持久化（`csb_backtest_tasks`） |
-| `backtest_factor_report.py` | 因子展平、评分分桶、因子分桶、命中率对照结构 |
+| `backtest_factor_report.py` | 因子展平（含威科夫涨跌量比、多日 Spring、POC 偏离度）、评分分桶、因子分桶（含天量 ≥3.5 分桶）、命中率对照结构 |
 | `backtest_pdf.py` | 回测详情 PDF 渲染（依赖 `xhtml2pdf`） |
 | `json_safe.py` | JSON 落库前的安全清洗（PG JSON 兼容） |
 
@@ -229,3 +230,6 @@ POST /api/admin/csb/backtests
 | `test_csb_defense.py` | 防守出场规则 |
 | `test_csb_admin_backtest_api.py` | 管理端回测 API |
 | `test_csb_backtest_pause_resume.py` | 回测暂停/继续 |
+
+| `test/test_csb_default_baseline.py` | 默认基线校验（分≥80、出场 v3、威科夫量比≥0.9、多日 Spring）与旧工厂配置运行期升级 |
+| `test/test_csb_wyckoff_spring_factors.py` | 威科夫涨跌量比、多日 Spring 洗盘、POC 筹码偏离度与回测因子分桶单测 |

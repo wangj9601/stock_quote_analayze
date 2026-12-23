@@ -54,12 +54,12 @@ def get_default_csb_config() -> Dict[str, Any]:
             "multi_day_recover_days": 3,
             "multi_day_pierce_min_pct": 0.005,
             "multi_day_pierce_max_pct": 0.08,
-            "include_multi_day_in_spring_ok": False,
-            "require_multi_day_spring": False,
+            "include_multi_day_in_spring_ok": True,
+            "require_multi_day_spring": True,
         },
         "wyckoff": {
             "lookback": 20,
-            "min_up_down_vol_ratio": None,
+            "min_up_down_vol_ratio": 0.9,
         },
         "turnover": {
             "min_avg_20": 1.0,
@@ -441,8 +441,8 @@ class CSBConfigManager:
         to_store = copy.deepcopy(merged)
         to_store.pop("_config_id", None)
         row.config_params = to_store
-        if not (row.description or "").strip() or "基线" not in str(row.description or ""):
-            row.description = "CSB 默认参数（出场 v3 + 分≥80 + 利润保护；同 config_id 升级，无需重跑预计算）"
+        if not (row.description or "").strip() or "威科夫" not in str(row.description or ""):
+            row.description = "CSB 默认参数（出场 v3 + 分≥80 + 威科夫量比≥0.9 + 多日Spring洗盘）"
         db.commit()
         self._invalidate_cache(int(row.id))
         return {

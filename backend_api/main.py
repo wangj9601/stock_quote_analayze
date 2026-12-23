@@ -418,6 +418,14 @@ except Exception as e:
     print(f"news_router 导入失败: {type(e).__name__}: {e}")
     news_router = None
 
+# 个股综合资讯（新闻/公告/研报）。桌面与移动端详情页都请求 /api/stock/news/news_combined
+try:
+    from .stock.stock_news import router as stock_news_router
+    print("stock_news_router 导入成功")
+except Exception as e:
+    print(f"stock_news_router 导入失败: {type(e).__name__}: {e}")
+    stock_news_router = None
+
 # 尝试导入数据采集路由
 try:
     from .stock.data_collection_api import router as data_collection_router
@@ -848,6 +856,7 @@ _include_router(app, gms_trace_router, "gms_trace")
 _include_router(app, vsb_signal_router, "vsb_signal")
 _include_router(app, history_router, "history")
 _include_router(app, news_router, "新闻")
+_include_router(app, stock_news_router, "个股资讯")
 _include_router(app, data_collection_router, "数据采集")
 _include_router(app, collection_workflow_router, "采集流程")
 _include_router(app, stock_analysis_router, "股票分析")

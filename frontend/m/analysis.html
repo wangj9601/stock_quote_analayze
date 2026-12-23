@@ -3,40 +3,46 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <script src="../js/viewport-router.js?v=20261217c"></script>
+    <script src="../js/viewport-router.js?v=20261223e"></script>
     <title>市场分析 - 冰枫堂手机版</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
-    <link rel="stylesheet" href="css/m-tokens.css?v=20261217c">
-    <link rel="stylesheet" href="css/m-shell.css?v=20261217c">
-    <link rel="stylesheet" href="css/m-pages.css?v=20261222e">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261223e">
 </head>
 <body data-channel="analyze">
     <!-- 顶部大类 Tab（受权限控制） -->
     <div class="m-sticky-bar">
         <div class="m-hscroll" id="mAnaTabs">
             <button type="button" class="m-chip analysis-tab active" data-tab="board-analysis" data-perm="channel.analyze.tab.board">板块分析</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="stock-ai" data-perm="channel.analyze.tab.stock_ai">个股分析</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="index-ai" data-perm="channel.analyze.tab.index">指数分析</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="industry-index" data-perm="channel.analyze.tab.industry_index">行业指数</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="concept-index" data-perm="channel.analyze.tab.concept_index">概念指数</button>
             <button type="button" class="m-chip analysis-tab" data-tab="leader-mid" data-perm="channel.analyze.tab.leader_mid">领涨中军</button>
             <button type="button" class="m-chip analysis-tab" data-tab="market-analysis" data-perm="channel.analyze.tab.market">大盘资金</button>
             <button type="button" class="m-chip analysis-tab" data-tab="rotation" data-perm="channel.analyze.tab.board">板块轮动</button>
             <button type="button" class="m-chip analysis-tab" data-tab="market-review" data-perm="channel.analyze.tab.market">每日复盘</button>
             <button type="button" class="m-chip analysis-tab" data-tab="rs-rating" data-perm="channel.analyze.tab.rs">RS 强度</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="technical" data-perm="channel.analyze.tab.technical">技术工具</button>
+            <button type="button" class="m-chip analysis-tab" data-tab="report" data-perm="channel.analyze.tab.report">分析报告</button>
         </div>
         <div class="m-hscroll" id="mAnaSubBar" style="margin-top:6px;"></div>
     </div>
 
     <main class="m-main" id="mAnaContainer"></main>
 
-    <script src="../js/config.js?v=20261217c"></script>
-    <script src="../js/permission-registry.js?v=20261217c"></script>
-    <script src="../js/permission.js?v=20261217c"></script>
-    <script src="../js/echarts.min.js?v=20261217c"></script>
-    <script src="js/m-api.js?v=20261217c"></script>
-    <script src="js/m-parse.js?v=20261218b"></script>
-    <script src="components/m-ui.js?v=20261217c"></script>
-    <script src="components/m-drawer.js?v=20261217c"></script>
-    <script src="components/m-chart.js?v=20261222a"></script>
-    <script src="components/m-shell.js?v=20261222a"></script>
-    <script src="components/m-trace-shell.js?v=20261222b"></script>
-    <script src="js/analysis.js?v=20261222f"></script>
+    <script src="../js/config.js?v=20261223e"></script>
+    <script src="../js/permission-registry.js?v=20261223e"></script>
+    <script src="../js/permission.js?v=20261223e"></script>
+    <script src="../js/echarts.min.js?v=20261223e"></script>
+    <script src="js/m-api.js?v=20261223e"></script>
+    <script src="js/m-parse.js?v=20261223e"></script>
+    <script src="components/m-ui.js?v=20261223e"></script>
+    <script src="components/m-drawer.js?v=20261223e"></script>
+    <script src="components/m-chart.js?v=20261223e"></script>
+    <script src="components/m-shell.js?v=20261223e"></script>
+    <script src="components/m-trace-shell.js?v=20261223e"></script>
+    <script src="js/analysis.js?v=20261223e"></script>
 </body>
 </html>

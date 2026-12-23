@@ -6,6 +6,9 @@
 
     var esc = function (s) { return win.MFormat.escapeHtml(s); };
     var currentCat = '';
+    var newsPage = 1;
+    var newsItems = [];
+    var newsTotal = 0;
 
     async function openNewsDetail(item) {
         var drawer = win.MDrawer.open({
@@ -48,28 +51,34 @@
                 btn.addEventListener('click', function () {
                     currentCat = btn.dataset.cat;
                     wrap.querySelectorAll('[data-cat]').forEach(function (b) { b.classList.toggle('active', b === btn); });
-                    loadNewsList();
+                    loadNewsList(false);
                 });
             });
         } catch (_) {}
     }
 
-    async function loadNewsList() {
+    async function loadNewsList(append) {
         var box = doc.getElementById('mNewsList');
-        win.MUI.renderSkeleton(box, 5, 'cards');
+        if (!append) {
+            newsPage = 1;
+            newsItems = [];
+            win.MUI.renderSkeleton(box, 5, 'cards');
+        }
         try {
-            var q = new URLSearchParams({ page: 1, page_size: 40 });
+            var q = new URLSearchParams({ page: newsPage, page_size: 40 });
             if (currentCat) q.set('category_id', currentCat);
             var res = await win.MApi.get('/api/news/list?' + q.toString(), { skipRedirect: true });
             var list = win.MParse.pickList(res);
-            if (!list.length) {
+            newsTotal = (res && (res.total || (res.data && res.data.total))) || (append ? newsItems.length + list.length : list.length);
+            newsItems = append ? newsItems.concat(list) : list;
+            if (!newsItems.length) {
                 win.MUI.renderEmpty(box, '暂无资讯');
                 return;
             }
             box.innerHTML = '';
             win.MUI.createBatchList({
                 container: box,
-                items: list,
+                items: newsItems,
                 batchSize: 25,
                 renderItem: function (n) {
                     var card = doc.createElement('article');
@@ -86,14 +95,26 @@
                     return card;
                 }
             });
+            if (newsItems.length < newsTotal || list.length >= 40) {
+                if (list.length >= 40 && newsTotal <= newsItems.length) newsTotal = newsItems.length + 1;
+                var more = doc.createElement('button');
+                more.type = 'button';
+                more.className = 'm-btn m-btn-ghost m-btn-block';
+                more.textContent = '加载更多';
+                more.addEventListener('click', function () {
+                    newsPage += 1;
+                    loadNewsList(true);
+                });
+                box.appendChild(more);
+            }
         } catch (err) {
-            win.MUI.renderError(box, err.message, loadNewsList);
+            win.MUI.renderError(box, err.message, function () { loadNewsList(false); });
         }
     }
 
     doc.addEventListener('DOMContentLoaded', function () {
         win.MShell.mountPrimary({ activeTab: 'more', title: '资讯' });
         loadCategories();
-        loadNewsList();
+        loadNewsList(false);
     });
 })(window, document);

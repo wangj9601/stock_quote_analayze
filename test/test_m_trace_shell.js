@@ -123,7 +123,7 @@ assert(vsbHtml.includes('defaultDays: 365'), 'VSB 默认回溯应覆盖更早的
   'frontend/m/analysis.html',
   'frontend/m/screening.html'
 ].forEach(function (html) {
-  assert(read(html).includes('m-trace-shell.js?v=20261222b'), html + ' 应升级追溯脚本版本');
+  assert(read(html).includes('m-trace-shell.js?v=20261223b'), html + ' 应升级追溯脚本版本');
 });
 
 const shellSrc = read('frontend/m/components/m-trace-shell.js');

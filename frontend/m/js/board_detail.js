@@ -356,7 +356,7 @@
                 var bundlePath = kind === 'concept'
                     ? '/api/analysis/concept-index-analysis-bundle?board_code='
                     : '/api/analysis/industry-index-analysis-bundle?board_code=';
-                var res = await win.MApi.get(bundlePath + encodeURIComponent(displayCode || code), { skipRedirect: true });
+                var res = await win.MApi.get(bundlePath + encodeURIComponent(displayCode || code), { skipRedirect: true, timeoutMs: 90000 });
                 if (res && res.success === false) throw new Error(res.message || '板块分析失败');
                 win.MPaView.render(paBox, (res && res.data) ? res.data : (res || {}), {
                     assetType: kind === 'concept' ? 'concept_index' : 'industry_index',
@@ -374,10 +374,56 @@
             }
         }
 
-        try {
+        var memberPage = 1;
+        var memberItems = [];
+        var memberTotal = 0;
+        var memberPageSize = 80;
+
+        function renderMembers() {
+            doc.getElementById('mBoardCount').textContent = '共 ' + memberTotal + ' 只';
+            if (!memberItems.length) {
+                win.MUI.renderEmpty(box, '暂无成分股数据');
+                return;
+            }
+            box.innerHTML = '';
+            win.MUI.createBatchList({
+                container: box,
+                items: memberItems,
+                batchSize: 40,
+                renderItem: function (s) {
+                    var sc = s.code || s.stock_code || '';
+                    var sn = s.name || s.stock_name || sc;
+                    var price = s.current_price != null ? s.current_price : (s.current != null ? s.current : s.close);
+                    var sp = s.change_percent != null ? s.change_percent : s.pct_chg;
+                    var a = doc.createElement('a');
+                    a.className = 'm-quote-row';
+                    a.style.padding = '10px 0';
+                    a.style.background = 'transparent';
+                    a.href = '/m/stock.html?code=' + encodeURIComponent(sc) + '&name=' + encodeURIComponent(sn);
+                    a.innerHTML =
+                        '<div style="min-width:0"><div class="m-quote-name">' + esc(sn) + '</div><div class="m-quote-code m-num">' + esc(sc) + '</div></div>' +
+                        '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(price) + '</div></div>' +
+                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(sp) + '">' + win.MFormat.pct(sp) + '</div>';
+                    return a;
+                }
+            });
+            if (memberItems.length < memberTotal) {
+                var more = doc.createElement('button');
+                more.type = 'button';
+                more.className = 'm-btn m-btn-ghost m-btn-block';
+                more.textContent = '加载更多';
+                more.addEventListener('click', function () {
+                    memberPage += 1;
+                    loadMembers(true);
+                });
+                box.appendChild(more);
+            }
+        }
+
+        async function loadMembers(append) {
             var q = new URLSearchParams({
-                page: '1',
-                page_size: '80',
+                page: String(memberPage),
+                page_size: String(memberPageSize),
                 board_code_source: source
             });
             if (name) q.set('board_name', name);
@@ -386,47 +432,25 @@
             var parsed = unwrapStocks(res);
             var list = parsed.list;
             var meta = parsed.meta || {};
-
-            displayName = meta.board_name || name || code;
-            displayCode = meta.board_code || code;
-            if (displayName) {
-                shell.setTitle(displayName, (kind === 'concept' ? '概念板块' : '行业板块') + ' · ' + (displayCode || ''));
-                doc.getElementById('mBoardHeaderCard').innerHTML =
-                    '<div style="font-size:18px;font-weight:700">' + esc(displayName) + '</div>' +
-                    '<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;">代码：' + esc(displayCode || '--') +
-                    ' · 来源：' + esc(meta.board_code_source_label || source) + '</div>';
+            memberTotal = meta.total != null ? meta.total : (append ? memberItems.length + list.length : list.length);
+            memberItems = append ? memberItems.concat(list) : list;
+            if (!append) {
+                displayName = meta.board_name || name || code;
+                displayCode = meta.board_code || code;
+                if (displayName) {
+                    shell.setTitle(displayName, (kind === 'concept' ? '概念板块' : '行业板块') + ' · ' + (displayCode || ''));
+                    doc.getElementById('mBoardHeaderCard').innerHTML =
+                        '<div style="font-size:18px;font-weight:700">' + esc(displayName) + '</div>' +
+                        '<div style="font-size:12px;color:var(--m-text-muted);margin-top:4px;">代码：' + esc(displayCode || '--') +
+                        ' · 来源：' + esc(meta.board_code_source_label || source) + '</div>';
+                }
+                renderQuote(null, meta, memberItems);
             }
+            renderMembers();
+        }
 
-            renderQuote(null, meta, list);
-
-            var total = meta.total != null ? meta.total : list.length;
-            doc.getElementById('mBoardCount').textContent = '共 ' + total + ' 只';
-            if (!list.length) {
-                win.MUI.renderEmpty(box, '暂无成分股数据');
-            } else {
-                box.innerHTML = '';
-                win.MUI.createBatchList({
-                    container: box,
-                    items: list,
-                    batchSize: 40,
-                    renderItem: function (s) {
-                        var sc = s.code || s.stock_code || '';
-                        var sn = s.name || s.stock_name || sc;
-                        var price = s.current_price != null ? s.current_price : (s.current != null ? s.current : s.close);
-                        var sp = s.change_percent != null ? s.change_percent : s.pct_chg;
-                        var a = doc.createElement('a');
-                        a.className = 'm-quote-row';
-                        a.style.padding = '10px 0';
-                        a.style.background = 'transparent';
-                        a.href = '/m/stock.html?code=' + encodeURIComponent(sc) + '&name=' + encodeURIComponent(sn);
-                        a.innerHTML =
-                            '<div style="min-width:0"><div class="m-quote-name">' + esc(sn) + '</div><div class="m-quote-code m-num">' + esc(sc) + '</div></div>' +
-                            '<div class="m-quote-mid"><div class="m-quote-price m-num">' + win.MFormat.price(price) + '</div></div>' +
-                            '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(sp) + '">' + win.MFormat.pct(sp) + '</div>';
-                        return a;
-                    }
-                });
-            }
+        try {
+            await loadMembers(false);
         } catch (err) {
             win.MUI.renderError(quoteBox, err.message);
             win.MUI.renderError(box, err.message);

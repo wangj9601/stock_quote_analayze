@@ -35,6 +35,12 @@
         'stock_smc_trace.html': 1,
         'stock_urt_trace.html': 1,
         'stock_urt_score_detail.html': 1,
+        'stock_gms_score_detail.html': 1,
+        'stock_csb_score_detail.html': 1,
+        'stock_sbbr_score_detail.html': 1,
+        'stock_rpe_score_detail.html': 1,
+        'stock_smc_score_detail.html': 1,
+        'agent.html': 1,
         'stock_vsb_trace.html': 1,
         'five_day_change_calculator.html': 1,
         'triple_volume_observe.html': 1

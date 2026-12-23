@@ -1393,6 +1393,33 @@ def exec_zt_pool_em_daily(ctx: WorkflowContext) -> NodeResult:
         )
 
 
+def exec_review_events_external(ctx: WorkflowContext) -> NodeResult:
+    """复盘事件日历（解禁/IPO）与外部变量（外汇/可选全球期货）。"""
+    if not _has_explicit_trade_date(ctx) and cn_session_closed_today():
+        return NodeResult.skip("A股休市，跳过复盘事件日历与外部变量采集")
+    try:
+        from backend_core.data_collectors.akshare.review_events_external import (
+            collect_all_review_events,
+        )
+
+        trade_date = _resolve_node_trade_date(ctx)
+        include_futures = bool((ctx.params or {}).get("include_futures", False))
+        result = collect_all_review_events(
+            trade_date=trade_date,
+            include_futures=include_futures,
+        )
+        return NodeResult.ok(
+            "复盘事件日历与外部变量采集完成",
+            data={"result": _safe(result), "trade_date": trade_date, "include_futures": include_futures},
+        )
+    except Exception as e:
+        logger.exception("复盘事件日历与外部变量采集异常")
+        return NodeResult.ok(
+            f"复盘事件日历与外部变量采集异常（已跳过）: {e}",
+            data={"error": str(e)},
+        )
+
+
 def exec_market_daily_review(ctx: WorkflowContext) -> NodeResult:
     """每日复盘指标落库；可指定交易日补历史。"""
     if not _has_explicit_trade_date(ctx) and cn_session_closed_today():

@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="css/ops-shell.css">
     <link rel="stylesheet" href="css/ops-data.css?v=20261007b">
     <link rel="stylesheet" href="css/ops-responsive.css?v=20261201-navfs">
-    <link rel="stylesheet" href="css/analysis.css?v=20261218-smc-sides">
+    <link rel="stylesheet" href="css/analysis.css?v=20261223-dr-toc">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
     <link rel="stylesheet" href="css/recommend.css?v=20261208-detail-polish">
     <script>
@@ -24,9 +24,9 @@
             } catch (e) { /* ignore */ }
         })();
     </script>
-    <link rel="stylesheet" href="css/analysis-ops.css?v=20261218-smc-sides">
+    <link rel="stylesheet" href="css/analysis-ops.css?v=20261223-dr-toc">
     <link rel="stylesheet" href="css/index_detail.css?v=20261015-idx">
-    <link rel="stylesheet" href="css/ops-surfaces.css?v=20261201-smcbadge">
+    <link rel="stylesheet" href="css/ops-surfaces.css?v=20261223-dr-toc">
 </head>
 
 <body data-channel="analyze" class="ops-map">
@@ -1423,15 +1423,40 @@
                     <div class="dr-workbench" data-perm="channel.analyze.tab.market">
                         <p class="dr-desc">日终情绪复盘：量能 / 连板高度 / Lo·Hi·Sp / 硬门槛 / 主线（同花顺<strong>概念</strong>；行业仅当日赛道确认）；涨停连板优先东财涨停池，失败则回退日终涨幅代理。</p>
                         <div class="dr-toolbar">
-                            <label>交易日 <input type="date" id="drTradeDate"></label>
+                            <div class="dr-date-nav">
+                                <button type="button" class="btn btn-secondary btn-sm" id="drPrevDayBtn" title="上一交易日">‹ 上一日</button>
+                                <label>交易日 <input type="date" id="drTradeDate"></label>
+                                <button type="button" class="btn btn-secondary btn-sm" id="drNextDayBtn" title="下一交易日">下一日 ›</button>
+                            </div>
                             <button type="button" class="btn btn-secondary" id="drLoadBtn">加载</button>
                             <button type="button" class="btn btn-primary" id="drComputeBtn">重算</button>
-                            <button type="button" class="btn btn-secondary" id="drSaveBtn">保存观点/建议</button>
+                            <label class="dr-inline-check dr-toolbar-check" title="重算前先重新采集东财涨停池（若已采集可取消以加快重算）">
+                                <input type="checkbox" id="drCollectZt" checked />
+                                采涨停池
+                            </label>
+                            <button type="button" class="btn btn-secondary" id="drSaveBtn">保存观点/建议<span class="dr-dirty-dot" id="drDirtyDot" hidden title="有未保存修改">●</span></button>
                             <button type="button" class="btn btn-secondary" id="drExportPdfBtn">导出 PDF</button>
+                            <button type="button" class="btn btn-secondary" id="drExportMdBtn">导出 MD</button>
                             <span class="dr-status" id="drStatus" role="status" aria-live="polite"></span>
                         </div>
+                        <nav class="dr-toc" id="drToc" aria-label="每日复盘目录">
+                            <a href="#drEnvSection" data-toc-target="drEnvSection">大盘环境</a>
+                            <a href="#drPlanVerifySection" data-toc-target="drPlanVerifySection">昨日验证</a>
+                            <a href="#drPromoLhbSection" data-toc-target="drPromoLhbSection">晋级/龙虎榜</a>
+                            <a href="#drGatesSection" data-toc-target="drGatesSection">硬门槛</a>
+                            <a href="#drStructureSection" data-toc-target="drStructureSection">当日结构</a>
+                            <a href="#drMainlineSection" data-toc-target="drMainlineSection">主线板块</a>
+                            <a href="#drStartupSection" data-toc-target="drStartupSection">板块启动</a>
+                            <a href="#drSmcTradeGradeSection" data-toc-target="drSmcTradeGradeSection">交易级 SMC</a>
+                            <a href="#drStockStartupSection" data-toc-target="drStockStartupSection">个股启动</a>
+                            <a href="#drSentimentSection" data-toc-target="drSentimentSection">情绪观察</a>
+                            <a href="#drPicksSection" data-toc-target="drPicksSection">明日个股</a>
+                            <a href="#drJournalSection" data-toc-target="drJournalSection">个人复盘</a>
+                            <a href="#drEventsSection" data-toc-target="drEventsSection">事件/外盘</a>
+                            <a href="#drEditorsSection" data-toc-target="drEditorsSection">观点与建议</a>
+                        </nav>
                         <div class="dr-metrics" id="drMetrics"></div>
-                        <section class="dr-section" id="drEnvSection">
+                        <section class="dr-section" id="drEnvSection" data-collapsible>
                             <h3>大盘环境</h3>
                             <p class="dr-summary" id="drEnvSummary"></p>
                             <p class="dr-summary" id="drMarginSummary"></p>
@@ -1465,7 +1490,83 @@
                             <h3>趋势摘要</h3>
                             <p id="drTrendSummary" class="dr-summary"></p>
                         </section>
-                        <section class="dr-section">
+                        <section class="dr-section" id="drPlanVerifySection" data-collapsible>
+                            <h3>昨日预案验证</h3>
+                            <div class="dr-verify-head">
+                                <p class="dr-summary" id="drVerifySummary">加载后显示上一交易日预案在今日（及后续 T+3 / T+5）的验证结果（初始宽松口径）。</p>
+                                <div class="dr-verify-actions">
+                                    <button type="button" class="btn btn-secondary btn-sm" id="drVerifyRecomputeBtn">重算验证</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="drVerifyBackfillBtn" title="回补最近 30 个交易日的预案验证">回补30日</button>
+                                </div>
+                            </div>
+                            <div class="dr-metrics dr-verify-metrics" id="drVerifyMetrics"></div>
+                            <div class="dr-table-wrap">
+                                <table class="dr-table">
+                                    <thead>
+                                        <tr>
+                                            <th>个股</th>
+                                            <th>分组</th>
+                                            <th>立场</th>
+                                            <th class="num">支撑</th>
+                                            <th class="num">压力</th>
+                                            <th class="num">T+1%</th>
+                                            <th class="num">T+1超额%</th>
+                                            <th class="num">T+3%</th>
+                                            <th class="num">T+5%</th>
+                                            <th>判定</th>
+                                            <th>判定说明</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="drVerifyBody"><tr><td colspan="11" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                </table>
+                            </div>
+                        </section>
+                        <section class="dr-section" id="drPromoLhbSection" data-collapsible>
+                            <h3>封板晋级与龙虎榜</h3>
+                            <p class="dr-summary" id="drPromoSummary">加载后显示封板稳固率、连板晋级率（几进几）及龙虎榜/游资摘要。</p>
+                            <div class="dr-metrics dr-verify-metrics" id="drPromoMetrics"></div>
+                            <div class="dr-pair">
+                                <div>
+                                    <h3 class="dr-subhead">连板晋级率（几进几）</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>梯队</th><th class="num">晋级/基数</th><th class="num">晋级率%</th></tr></thead>
+                                            <tbody id="drPromoTierBody"><tr><td colspan="3" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h3 class="dr-subhead">游资席位净买入</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>席位</th><th class="num">买入(亿)</th><th class="num">净额(亿)</th></tr></thead>
+                                            <tbody id="drLhbSeatBody"><tr><td colspan="3" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="dr-pair" style="margin-top:0.75rem;">
+                                <div>
+                                    <h3 class="dr-subhead">龙虎榜净买入前六</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>个股</th><th class="num">涨幅%</th><th class="num">净额(亿)</th><th class="num">机构(亿)</th></tr></thead>
+                                            <tbody id="drLhbBuyBody"><tr><td colspan="4" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h3 class="dr-subhead">龙虎榜净卖出前四</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>个股</th><th class="num">涨幅%</th><th class="num">净额(亿)</th><th class="num">机构(亿)</th></tr></thead>
+                                            <tbody id="drLhbSellBody"><tr><td colspan="4" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="dr-section" id="drGatesSection" data-collapsible>
                             <h3>五项硬门槛 <small id="drGatesRate"></small></h3>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
@@ -1474,7 +1575,7 @@
                                 </table>
                             </div>
                         </section>
-                        <section class="dr-section" id="drStructureSection">
+                        <section class="dr-section" id="drStructureSection" data-collapsible>
                             <h3>当日结构</h3>
                             <p class="dr-summary" id="drMainSide"></p>
                             <h3 class="dr-subhead">板块拥挤度</h3>
@@ -1561,7 +1662,7 @@
                                 </div>
                             </div>
                         </section>
-                        <section class="dr-section">
+                        <section class="dr-section" id="drMainlineSection" data-collapsible>
                             <h3>主线板块（近10日·同花顺概念）</h3>
                             <p class="dr-summary" id="drMainlineSummary"></p>
                             <div class="dr-table-wrap">
@@ -1579,7 +1680,7 @@
                                 </table>
                             </div>
                         </section>
-                        <section class="dr-section" id="drStartupSection">
+                        <section class="dr-section" id="drStartupSection" data-collapsible>
                             <h3>启动观察（板块）</h3>
                             <p class="dr-summary">低迷后的拐头：改善承接为启动，左侧潜伏为观察，改善虚火为不确认。不改主线上榜。全面走强和主升确认不在此列。</p>
                             <p class="dr-summary" id="drStartupSummary"></p>
@@ -1598,15 +1699,27 @@
                                 </table>
                             </div>
                         </section>
-                        <section class="dr-section" id="drSmcTradeGradeSection">
+                        <section class="dr-section" id="drSmcTradeGradeSection" data-collapsible>
                             <h3>交易级 SMC</h3>
                             <p class="dr-summary">少而准：默认 CHOCH + 同向 OB/FVG（A/B），排除结构位移未确认；不自动下单，价区仅供人工确认。列表按做空/回避、做多分组展示。</p>
-                            <p class="dr-summary">
+                            <div class="dr-smc-filter">
                                 <label class="dr-inline-check">
                                     <input type="checkbox" id="drSmcIncludeBos" />
                                     含 BOS 延续(C)
                                 </label>
-                            </p>
+                                <select id="drSmcSideFilter" aria-label="按方向筛选">
+                                    <option value="all">全部方向</option>
+                                    <option value="short">仅做空/回避</option>
+                                    <option value="long">仅做多</option>
+                                </select>
+                                <select id="drSmcGradeFilter" aria-label="按等级筛选">
+                                    <option value="all">全部等级</option>
+                                    <option value="A">仅 A 级</option>
+                                    <option value="B">仅 B 级</option>
+                                    <option value="C">仅 C 级</option>
+                                </select>
+                                <input type="search" id="drSmcSearchInput" placeholder="搜索代码 / 名称 / 结构…" aria-label="搜索交易级 SMC" />
+                            </div>
                             <p class="dr-summary" id="drSmcTradeGradeSummary"></p>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
@@ -1625,8 +1738,9 @@
                                     <tbody id="drSmcTradeGradeBody"><tr><td colspan="8">加载中…</td></tr></tbody>
                                 </table>
                             </div>
+                            <div class="dr-pager" id="drSmcPager" hidden></div>
                         </section>
-                        <section class="dr-section" id="drStockStartupSection">
+                        <section class="dr-section" id="drStockStartupSection" data-collapsible>
                             <h3>启动观察（个股）</h3>
                             <p class="dr-summary">低迷后的拐头：启动须 SMC 结构确认；涨停/连板不进启动。不给买卖点，价位见结构资金。与「明日个股·可跟踪」不同。</p>
                             <p class="dr-summary" id="drStockStartupSummary"></p>
@@ -1661,29 +1775,29 @@
                             <h3 class="dr-subhead">次日观察</h3>
                             <ol class="dr-summary" id="drSentimentWatch"></ol>
                         </section>
-                        <section class="dr-section" id="drPicksSection">
+                        <section class="dr-section" id="drPicksSection" data-collapsible>
                             <h3>明日个股</h3>
                             <p class="dr-summary" id="drPicksDisclaimer"></p>
                             <p class="dr-summary" id="drPicksNote"></p>
                             <h3 class="dr-subhead">不追</h3>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
-                                    <thead><tr><th>个股</th><th class="num">连板</th><th class="num">封单(亿)</th><th class="num">炸板</th><th>涨跌停</th><th>立场</th><th>次日</th></tr></thead>
-                                    <tbody id="drNoChaseBody"><tr><td colspan="7">加载中…</td></tr></tbody>
+                                    <thead><tr><th>个股</th><th class="num">连板</th><th class="num">封单(亿)</th><th class="num">炸板</th><th>涨跌停</th><th>立场</th><th>次日</th><th>操作</th></tr></thead>
+                                    <tbody id="drNoChaseBody"><tr><td colspan="8">加载中…</td></tr></tbody>
                                 </table>
                             </div>
                             <h3 class="dr-subhead">可跟踪</h3>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
-                                    <thead><tr><th>个股</th><th>概念</th><th>策略</th><th>立场</th><th class="num">支撑</th><th class="num">压力</th><th>明日触发</th><th>形态</th><th>MACD</th><th class="num">RSI</th><th>KDJ</th><th>趋势</th></tr></thead>
-                                    <tbody id="drTrackBody"><tr><td colspan="12">加载中…</td></tr></tbody>
+                                    <thead><tr><th>个股</th><th>概念</th><th>策略</th><th>立场</th><th class="num">支撑</th><th class="num">压力</th><th>明日触发</th><th>形态</th><th>MACD</th><th class="num">RSI</th><th>KDJ</th><th>趋势</th><th>操作</th></tr></thead>
+                                    <tbody id="drTrackBody"><tr><td colspan="13">加载中…</td></tr></tbody>
                                 </table>
                             </div>
                             <h3 class="dr-subhead">支线只观察</h3>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
-                                    <thead><tr><th>个股</th><th>行业</th><th class="num">涨幅%</th><th>立场</th></tr></thead>
-                                    <tbody id="drSidelineBody"><tr><td colspan="4">加载中…</td></tr></tbody>
+                                    <thead><tr><th>个股</th><th>行业</th><th class="num">涨幅%</th><th>立场</th><th>操作</th></tr></thead>
+                                    <tbody id="drSidelineBody"><tr><td colspan="5">加载中…</td></tr></tbody>
                                 </table>
                             </div>
                             <h3 class="dr-subhead">回避</h3>
@@ -1697,19 +1811,128 @@
                             <p class="dr-summary">涨停后 1–6 日高位缩量蓄势；突破确认才可执行，蓄势阶段仅观察回踩支撑。</p>
                             <div class="dr-table-wrap">
                                 <table class="dr-table">
-                                    <thead><tr><th>个股</th><th>阶段</th><th>涨停日</th><th class="num">整理日</th><th class="num">支撑</th><th class="num">上沿</th><th>立场</th><th>触发</th><th class="num">得分</th></tr></thead>
-                                    <tbody id="drZhabBody"><tr><td colspan="9">加载中…</td></tr></tbody>
+                                    <thead><tr><th>个股</th><th>阶段</th><th>涨停日</th><th class="num">整理日</th><th class="num">支撑</th><th class="num">上沿</th><th>立场</th><th>触发</th><th class="num">得分</th><th>操作</th></tr></thead>
+                                    <tbody id="drZhabBody"><tr><td colspan="10">加载中…</td></tr></tbody>
                                 </table>
                             </div>
                         </section>
-                        <section class="dr-section dr-editors">
-                            <div>
-                                <h3>观点与盘面分析</h3>
-                                <textarea id="drViewpoint" rows="5" placeholder="可编辑后保存" aria-label="观点与盘面分析"></textarea>
+                        <section class="dr-section" id="drJournalSection" data-collapsible>
+                            <h3>个人交易复盘</h3>
+                            <p class="dr-summary" id="drJournalStats">记录当日仓位、情绪自评、纪律执行与错误归因，并汇总 formal_trades 交割记录。</p>
+                            <div class="dr-journal-grid">
+                                <label>收盘仓位% <input type="number" id="drJournalPos" min="0" max="100" step="5" placeholder="如 40" /></label>
+                                <label>心态评分
+                                    <select id="drJournalMood">
+                                        <option value="">未评</option>
+                                        <option value="5">5 - 冷静执行</option>
+                                        <option value="4">4 - 较稳</option>
+                                        <option value="3">3 - 一般</option>
+                                        <option value="2">2 - 略有急躁</option>
+                                        <option value="1">1 - 上头/失控</option>
+                                    </select>
+                                </label>
+                                <div class="dr-journal-actions">
+                                    <button type="button" class="btn btn-primary btn-sm" id="drJournalSaveBtn">保存个人复盘</button>
+                                    <span class="dr-status" id="drJournalStatus"></span>
+                                </div>
+                            </div>
+                            <div class="dr-journal-checks">
+                                <span class="dr-journal-label">纪律检查：</span>
+                                <label class="dr-inline-check"><input type="checkbox" name="drDiscipline" value="按计划买卖" />按计划买卖</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drDiscipline" value="控制仓位上限" />控制仓位上限</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drDiscipline" value="严格执行止损" />严格执行止损</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drDiscipline" value="未追高打板" />未追高打板</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drDiscipline" value="盘前有预案" />盘前有预案</label>
+                            </div>
+                            <div class="dr-journal-checks">
+                                <span class="dr-journal-label">错误归因：</span>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="追高" />追高</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="扛单未止损" />扛单未止损</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="卖飞" />卖飞</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="仓位过重" />仓位过重</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="逆势抄底" />逆势抄底</label>
+                                <label class="dr-inline-check"><input type="checkbox" name="drErrorTag" value="无计划临时起意" />无计划临时起意</label>
+                            </div>
+                            <textarea id="drJournalReflection" class="dr-journal-textarea" rows="3" placeholder="今日做得最好的一件事 & 最需要改的一件事…"></textarea>
+                            <h3 class="dr-subhead">当日交割 / 正式交易记录</h3>
+                            <div class="dr-table-wrap">
+                                <table class="dr-table">
+                                    <thead><tr><th>个股</th><th>来源</th><th>状态</th><th class="num">买入价</th><th class="num">卖出价</th><th class="num">盈亏额</th><th class="num">盈亏%</th></tr></thead>
+                                    <tbody id="drJournalTradesBody"><tr><td colspan="7" class="dr-empty-cell">暂无</td></tr></tbody>
+                                </table>
+                            </div>
+                        </section>
+                        <section class="dr-section" id="drEventsSection" data-collapsible>
+                            <h3>事件日历与外部变量</h3>
+                            <div class="dr-verify-head">
+                                <p class="dr-summary" id="drEventsSummary">加载后显示未来 7 日限售解禁、新股 IPO，以及外汇 / 全球期货 / 港股指数对照。</p>
+                                <div class="dr-verify-actions">
+                                    <button type="button" class="btn btn-secondary btn-sm" id="drEventsCollectBtn" title="采集限售解禁、IPO 与外汇快照">采集更新</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="drEventsFuturesBtn" title="后台采集含全球期货（A50/黄金/原油/铜等，约1-2分钟）">后台采全球期货</button>
+                                </div>
+                            </div>
+                            <div class="dr-pair">
+                                <div>
+                                    <h3 class="dr-subhead">外汇快照</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>货币对</th><th class="num">中间价</th></tr></thead>
+                                            <tbody id="drExtFxBody"><tr><td colspan="2" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h3 class="dr-subhead">港股指数对照</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>指数</th><th class="num">收盘</th><th class="num">涨跌%</th></tr></thead>
+                                            <tbody id="drExtHkBody"><tr><td colspan="3" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="drExtFuturesWrap" style="margin-top:0.75rem;" hidden>
+                                <h3 class="dr-subhead">全球期货快照</h3>
+                                <div class="dr-table-wrap">
+                                    <table class="dr-table">
+                                        <thead><tr><th>品种</th><th>代码</th><th class="num">最新价</th><th class="num">涨跌%</th></tr></thead>
+                                        <tbody id="drExtFuturesBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="dr-pair" style="margin-top:0.75rem;">
+                                <div>
+                                    <h3 class="dr-subhead">未来 7 日限售解禁（前 15）</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>日期</th><th>个股</th><th class="num">解禁市值(亿)</th><th class="num">占比%</th></tr></thead>
+                                            <tbody id="drEvtRestrictedBody"><tr><td colspan="4" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h3 class="dr-subhead">未来 7 日新股 IPO</h3>
+                                    <div class="dr-table-wrap">
+                                        <table class="dr-table">
+                                            <thead><tr><th>新股</th><th>申购日</th><th>上市日</th><th class="num">发行价</th></tr></thead>
+                                            <tbody id="drEvtIpoBody"><tr><td colspan="4" class="dr-empty-cell">加载中…</td></tr></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="dr-section dr-editors" id="drEditorsSection">
+                            <div class="dr-editors-head">
+                                <h3>观点与盘面分析 / 操作建议</h3>
+                                <button type="button" class="btn btn-secondary btn-sm" id="drApplyTemplateBtn" title="根据当前已加载的数据一键填入结构化复盘模板">一键套用模板</button>
                             </div>
                             <div>
-                                <h3>操作建议</h3>
-                                <textarea id="drAdvice" rows="5" placeholder="可编辑后保存" aria-label="操作建议"></textarea>
+                                <h3 class="dr-subhead">观点与盘面分析</h3>
+                                <textarea id="drViewpoint" rows="6" placeholder="可编辑后保存，或点击「一键套用模板」自动生成草稿" aria-label="观点与盘面分析"></textarea>
+                            </div>
+                            <div>
+                                <h3 class="dr-subhead">操作建议</h3>
+                                <textarea id="drAdvice" rows="6" placeholder="可编辑后保存" aria-label="操作建议"></textarea>
                             </div>
                         </section>
                     </div>
@@ -1719,11 +1942,16 @@
                     <div class="dr-workbench" data-perm="channel.analyze.tab.market">
                         <p class="dr-desc">按自然周汇总已有每日复盘。个股是下周计划，不是把每日「明日个股」拼在一起，也不是按周五收盘价买入。</p>
                         <div class="dr-toolbar">
-                            <label>周内日期 <input type="date" id="wrTradeDate"></label>
+                            <div class="dr-date-nav">
+                                <button type="button" class="btn btn-secondary btn-sm" id="wrPrevBtn" title="上一周">‹ 上周</button>
+                                <label>周内日期 <input type="date" id="wrTradeDate"></label>
+                                <button type="button" class="btn btn-secondary btn-sm" id="wrNextBtn" title="下一周">下周 ›</button>
+                            </div>
                             <button type="button" class="btn btn-secondary" id="wrLoadBtn">加载</button>
                             <button type="button" class="btn btn-primary" id="wrComputeBtn">重算</button>
-                            <button type="button" class="btn btn-secondary" id="wrSaveBtn">保存观点/建议</button>
+                            <button type="button" class="btn btn-secondary" id="wrSaveBtn">保存观点/建议<span class="dr-dirty-dot" id="wrDirtyDot" hidden title="有未保存修改">●</span></button>
                             <button type="button" class="btn btn-secondary" id="wrExportPdfBtn">导出 PDF</button>
+                            <button type="button" class="btn btn-secondary" id="wrExportMdBtn">导出 MD</button>
                             <span class="dr-status" id="wrStatus" role="status" aria-live="polite"></span>
                         </div>
                         <div id="wrBody"></div>
@@ -1734,11 +1962,16 @@
                     <div class="dr-workbench" data-perm="channel.analyze.tab.market">
                         <p class="dr-desc">按自然月汇总已有每日复盘。个股是下月计划，不是按月末收盘价买入。区间里没有日复盘的日期会列出来，不会自动逐日补算。</p>
                         <div class="dr-toolbar">
-                            <label>月内日期 <input type="date" id="mrTradeDate"></label>
+                            <div class="dr-date-nav">
+                                <button type="button" class="btn btn-secondary btn-sm" id="mrPrevBtn" title="上一月">‹ 上月</button>
+                                <label>月内日期 <input type="date" id="mrTradeDate"></label>
+                                <button type="button" class="btn btn-secondary btn-sm" id="mrNextBtn" title="下一月">下月 ›</button>
+                            </div>
                             <button type="button" class="btn btn-secondary" id="mrLoadBtn">加载</button>
                             <button type="button" class="btn btn-primary" id="mrComputeBtn">重算</button>
-                            <button type="button" class="btn btn-secondary" id="mrSaveBtn">保存观点/建议</button>
+                            <button type="button" class="btn btn-secondary" id="mrSaveBtn">保存观点/建议<span class="dr-dirty-dot" id="mrDirtyDot" hidden title="有未保存修改">●</span></button>
                             <button type="button" class="btn btn-secondary" id="mrExportPdfBtn">导出 PDF</button>
+                            <button type="button" class="btn btn-secondary" id="mrExportMdBtn">导出 MD</button>
                             <span class="dr-status" id="mrStatus" role="status" aria-live="polite"></span>
                         </div>
                         <div id="mrBody"></div>

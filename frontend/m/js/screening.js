@@ -167,7 +167,57 @@
             buildUrl: function (f) {
                 return '/api/screening/pvfrs-strategy?scope=' + encodeURIComponent(f.scope === 'watchlist' ? 'watchlist' : 'all');
             }
+        },
+        'cyb-midline': {
+            name: '创业板中线',
+            tracePage: 'stock_urt_trace.html',
+            slow: true,
+            buildUrl: function () { return '/api/screening/cyb-midline-strategy?months=4'; }
+        },
+        'parking-apron': {
+            name: '停机坪',
+            tracePage: 'stock_urt_trace.html',
+            slow: true,
+            buildUrl: function () { return '/api/screening/parking-apron-strategy'; }
+        },
+        'backtrace-ma250': {
+            name: '回踩年线',
+            tracePage: 'stock_urt_trace.html',
+            slow: true,
+            buildUrl: function () { return '/api/screening/backtrace-ma250-strategy'; }
+        },
+        'high-tight-flag': {
+            name: '高而窄的旗形',
+            tracePage: 'stock_urt_trace.html',
+            slow: true,
+            buildUrl: function () { return '/api/screening/high-tight-flag-strategy'; }
+        },
+        'one-yang-three-lines': {
+            name: '一阳穿三线',
+            tracePage: 'stock_urt_trace.html',
+            slow: true,
+            buildUrl: function () {
+                return '/api/screening/one-yang-three-lines?min_increase_percent=3&min_body_ratio=0.7&min_cross_lines=3&min_volume_ratio=2&min_turnover_rate=3&max_turnover_rate=10&recent_days=1&ma_periods=5,10,20,30';
+            }
+        },
+        canslim: {
+            name: 'CANSLIM',
+            tracePage: 'stock_rs_trace.html',
+            slow: true,
+            buildUrl: function (f) {
+                var q = new URLSearchParams({
+                    market_filter: '1', filter_c: '1', filter_a: '1', filter_n: '1',
+                    filter_s: '1', filter_l: '1', a_require_growth: '1'
+                });
+                if (f.tradeDate) q.set('asof', f.tradeDate);
+                return '/api/screening/canslim?' + q.toString();
+            }
         }
+    };
+
+    var OBSERVE_SOURCE = {
+        urt: 'urt', csb: 'csb', smc: 'smc', gms: 'gms', sbbr: 'sbbr', rpe: 'rpe',
+        vsb: 'triple_volume'
     };
 
     var SORT_OPTIONS = [
@@ -312,9 +362,33 @@
                         '<a class="m-chip" style="flex:1" href="/m/stock.html?' + qs + '">个股行情</a>' +
                         '<a class="m-chip" style="flex:1" href="/m/' + cfg.tracePage + '?' + qs + '">策略追溯</a>' +
                         '<button type="button" class="m-chip m-detail-btn" style="flex:1">因子明细</button>' +
+                        '<button type="button" class="m-chip m-observe-btn" style="flex:1">加入观察</button>' +
                     '</div>';
                 card.querySelector('.m-detail-btn').addEventListener('click', function () {
                     openDetailDrawer(item);
+                });
+                card.querySelector('.m-observe-btn').addEventListener('click', async function (ev) {
+                    var btn = ev.currentTarget;
+                    if (!win.MApi.isLoggedIn()) {
+                        win.MApi.redirectToLogin();
+                        return;
+                    }
+                    btn.disabled = true;
+                    try {
+                        await win.MApi.post('/api/stock/trade-observe/add', {
+                            source: OBSERVE_SOURCE[state.strategy] || 'stock_analysis',
+                            code: item.code,
+                            name: item.name,
+                            market: 'CN',
+                            signal_date: item.tradeDate || null,
+                            snapshot: item.raw || {}
+                        });
+                        btn.textContent = '已加入';
+                        win.MUI.toast('已加入交易观察', 'success');
+                    } catch (err) {
+                        btn.disabled = false;
+                        win.MUI.toast(err.message || '加入观察失败', 'error');
+                    }
                 });
                 return card;
             }
@@ -445,7 +519,9 @@
                 ['watchlist', '我的自选股']
             ];
         }
-        if (strategy === 'cupb' || strategy === 'sepa' || strategy === 'vsb') {
+        if (strategy === 'cupb' || strategy === 'sepa' || strategy === 'vsb' ||
+            strategy === 'cyb-midline' || strategy === 'parking-apron' || strategy === 'backtrace-ma250' ||
+            strategy === 'high-tight-flag' || strategy === 'one-yang-three-lines' || strategy === 'canslim') {
             return [['all', '全市场']];
         }
         return [
@@ -616,9 +692,15 @@
             state.filters.scope = 'all';
             state.filters.boardCode = '';
         }
+        var activeBtn = null;
         doc.querySelectorAll('#mScreenTabs [data-strategy]').forEach(function (b) {
-            b.classList.toggle('active', b.dataset.strategy === key);
+            var isAct = b.dataset.strategy === key;
+            b.classList.toggle('active', isAct);
+            if (isAct) activeBtn = b;
         });
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try { activeBtn.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        }
         runScreening();
     }
 

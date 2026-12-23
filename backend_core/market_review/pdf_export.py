@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 
+from backend_core.market_review.picks import drop_zhab_overlapping_picks
 from backend_core.market_review.rules import (
     format_daily_breadth_clause,
     format_pct_ratio,
@@ -460,6 +461,8 @@ def build_daily_review_html(snapshot: Dict[str, Any]) -> str:
         fact_html += "".join(f"<p>- {_esc(x)}</p>" for x in list(facts) + list(watch))
 
     picks = (rules.get("picks") or {}) if isinstance(rules, dict) else {}
+    if isinstance(picks, dict) and picks:
+        picks = drop_zhab_overlapping_picks(picks)
     picks_html = ""
     if isinstance(picks, dict) and picks:
         parts = ["<h2>明日个股</h2>", f"<p class='muted'>{_esc(picks.get('disclaimer') or '')}</p>"]

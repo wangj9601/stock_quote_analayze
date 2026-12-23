@@ -36,6 +36,50 @@ def _norm_code(code: Any) -> str:
     return s
 
 
+def _codes_of(rows: Any) -> Set[str]:
+    out: Set[str] = set()
+    if not isinstance(rows, list):
+        return out
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        code = _norm_code(r.get("code") or r.get("stock_code"))
+        if code:
+            out.add(code)
+    return out
+
+
+def drop_zhab_overlapping_picks(picks: Dict[str, Any]) -> Dict[str, Any]:
+    """ZHAB 专区去掉已进入不追/可跟踪/支线/回避的股票，同一代码只出现一次。"""
+    if not isinstance(picks, dict):
+        return picks
+    out = dict(picks)
+    occupied: Set[str] = set()
+    for key in ("no_chase", "track", "sideline", "avoid"):
+        occupied |= _codes_of(out.get(key))
+    zhab = out.get("zhab") if isinstance(out.get("zhab"), dict) else {}
+
+    def _keep(rows: Any, blocked: Set[str]) -> List[Dict[str, Any]]:
+        kept: List[Dict[str, Any]] = []
+        seen: Set[str] = set()
+        if not isinstance(rows, list):
+            return kept
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            code = _norm_code(r.get("code") or r.get("stock_code"))
+            if not code or code in blocked or code in seen:
+                continue
+            seen.add(code)
+            kept.append(r)
+        return kept
+
+    breakout = _keep(zhab.get("breakout"), occupied)
+    setup = _keep(zhab.get("setup"), occupied | _codes_of(breakout))
+    out["zhab"] = {"setup": setup, "breakout": breakout}
+    return out
+
+
 def _f(v: Any) -> Optional[float]:
     try:
         return float(v) if v is not None else None
@@ -1018,4 +1062,4 @@ def build_review_picks(
         except Exception:
             pass
         picks["zhab"] = {"setup": [], "breakout": []}
-    return picks
+    return drop_zhab_overlapping_picks(picks)

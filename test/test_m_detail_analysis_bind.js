@@ -48,6 +48,12 @@ const stockJs = fs.readFileSync(path.join(root, 'frontend', 'm', 'js', 'stock.js
 
 assert(stockHtml.includes('m-pa-view.js'), '个股页应引入 m-pa-view.js');
 assert(stockJs.includes('/api/analysis/stock-analysis-bundle'), '诊断 Tab 应请求 stock-analysis-bundle');
+assert(/stock-analysis-bundle[\s\S]{0,220}timeoutMs:\s*90000/.test(stockJs), '个股分析 bundle 超时应放宽到 90s，对齐桌面');
+assert(idxJs.includes('timeoutMs: 90000') || /index-analysis-bundle[\s\S]{0,180}timeoutMs:\s*90000/.test(idxJs), '指数分析 bundle 超时应放宽到 90s');
+assert(/industry-index-analysis-bundle[\s\S]{0,220}timeoutMs:\s*90000/.test(boardJs) || boardJs.includes('timeoutMs: 90000'), '板块分析 bundle 超时应放宽到 90s');
+assert(stockJs.includes('/api/stock/news/news_combined'), '资讯 Tab 应请求个股综合资讯');
+assert(stockJs.includes('announcement_limit') && stockJs.includes('research_limit'), '资讯 Tab 应同时请求公告与研报');
+assert(/deepReq|deepSeq|loadSeq/.test(stockJs), '深度 Tab 应丢弃过期请求，避免资讯 404 覆盖策略诊断');
 assert(stockJs.includes('/api/analysis/stock-integrated-trade-plan'), '交易计划失败时应回退综合计划接口');
 assert(stockJs.includes('trade_plan'), '诊断 Tab 应读取 trade_plan');
 assert(stockJs.includes("'rpe'") && stockJs.includes("'sbbr'") && stockJs.includes("'gms'") && stockJs.includes("'urt'"), '四策略顺序应为 RPE/SBBR/GMS/URT');
@@ -71,10 +77,12 @@ assert(/stock-integrated-trade-plan[\s\S]{0,180}skipRedirect/.test(stockJs), '�
 assert(!/\/margin['"][\s\S]{0,80}catch\(function \(\) \{ return null; \}\)/.test(stockJs), '两融失败应进入错误重试，而不是吞成空数据');
 assert(boardJs.includes('无板块分析权限或未登录') || boardJs.includes('无指数分析权限或未登录'), '板块价格行为权限失败应有明确文案');
 
-assert(idxHtml.includes('20261218d') && boardHtml.includes('20261218d') && stockHtml.includes('20261218d'), '三页静态资源版本应保留 20261218d 基线');
-assert(stockHtml.includes('m-pa-view.js?v=20261222a') && stockHtml.includes('js/stock.js?v=20261222d'), '个股页价格行为脚本应保留，业务脚本应升到 20261222d');
-assert(idxHtml.includes('m-pa-view.js?v=20261222a') && boardHtml.includes('m-pa-view.js?v=20261222a'), '指数/板块页价格行为脚本版本应升到 20261222a');
-assert(boardHtml.includes('js/board_detail.js?v=20261222d'), '板块详情脚本版本应升到 20261222d');
+assert(idxHtml.includes('20261223b') && boardHtml.includes('20261223b') && stockHtml.includes('20261223b'), '三页静态资源版本应统一到 20261223b');
+assert(stockHtml.includes('m-pa-view.js?v=20261223b') && stockHtml.includes('js/stock.js?v=20261223c'), '个股页关位脚本保持 20261223b，资讯脚本应升到 20261223c');
+assert(idxHtml.includes('m-pa-view.js?v=20261223b') && boardHtml.includes('m-pa-view.js?v=20261223b'), '指数/板块页关位脚本应升到 20261223b');
+assert(idxHtml.includes('js/index_detail.js?v=20261223b'), '指数详情脚本版本应升到 20261223b');
+assert(boardHtml.includes('js/board_detail.js?v=20261223b'), '板块详情脚本版本应升到 20261223b');
+assert(stockHtml.includes('m-pages.css?v=20261223b') && idxHtml.includes('m-pages.css?v=20261223b') && boardHtml.includes('m-pages.css?v=20261223b'), '详情页样式应升到 20261223b 以展示关位对照表');
 assert(!idxHtml.includes('PaAnalysisView') && !boardHtml.includes('margin_ui.js'), '移动端不得直接引入桌面分析视图或 margin_ui.js');
 
 console.log('test_m_detail_analysis_bind: ok');

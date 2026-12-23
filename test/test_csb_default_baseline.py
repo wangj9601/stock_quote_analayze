@@ -13,6 +13,9 @@ def test_factory_default_is_v3_baseline():
     assert abs(float(d["channel_fail_buffer_pct"]) - 0.015) < 1e-9
     assert int(d["channel_fail_confirm_days"]) == 3
     assert abs(float(d["profit_lock_gain"]) - 0.10) < 1e-9
+    assert abs(float(cfg["wyckoff"]["min_up_down_vol_ratio"]) - 0.9) < 1e-9
+    assert cfg["spring"]["require_multi_day_spring"] is True
+    assert cfg["spring"]["include_multi_day_in_spring_ok"] is True
 
 
 def test_runtime_upgrades_old_factory_values():

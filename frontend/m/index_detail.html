@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <script src="../js/viewport-router.js?v=20261218d"></script>
+    <script src="../js/viewport-router.js?v=20261223e"></script>
     <title>指数详情 - 冰枫堂手机版</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
-    <link rel="stylesheet" href="css/m-tokens.css?v=20261218d">
-    <link rel="stylesheet" href="css/m-shell.css?v=20261218d">
-    <link rel="stylesheet" href="css/m-pages.css?v=20261222a">
+    <link rel="stylesheet" href="css/m-tokens.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-shell.css?v=20261223e">
+    <link rel="stylesheet" href="css/m-pages.css?v=20261223e">
 </head>
 <body>
     <main class="m-main">
@@ -22,6 +22,16 @@
             <button type="button" class="m-chip" id="mIdxRealtimeBtn">实时分析</button>
         </section>
         <section style="margin-bottom:12px;">
+            <div class="m-hscroll" id="mIdxPeriodBar" style="margin-bottom:8px;">
+                <button type="button" class="m-chip active" data-period="daily">日K</button>
+                <button type="button" class="m-chip" data-period="weekly">周K</button>
+                <button type="button" class="m-chip" data-period="monthly">月K</button>
+            </div>
+            <div class="m-hscroll" id="mIdxMainIndBar" style="margin-bottom:8px;">
+                <button type="button" class="m-chip active" data-main-ind="ma">MA</button>
+                <button type="button" class="m-chip" data-main-ind="ema">EMA</button>
+                <button type="button" class="m-chip" data-main-ind="boll">BOLL</button>
+            </div>
             <div id="mIdxChartBox"></div>
         </section>
         <section id="mIdxPaBox"></section>
@@ -31,16 +41,17 @@
         </section>
     </main>
 
-    <script src="../js/config.js?v=20261218d"></script>
-    <script src="../js/permission-registry.js?v=20261218d"></script>
-    <script src="../js/permission.js?v=20261218d"></script>
-    <script src="../js/echarts.min.js?v=20261218d"></script>
-    <script src="js/m-api.js?v=20261218d"></script>
-    <script src="components/m-ui.js?v=20261218d"></script>
-    <script src="components/m-drawer.js?v=20261218d"></script>
-    <script src="components/m-chart.js?v=20261218d"></script>
-    <script src="components/m-shell.js?v=20261222a"></script>
-    <script src="components/m-pa-view.js?v=20261222a"></script>
-    <script src="js/index_detail.js?v=20261218d"></script>
+    <script src="../js/config.js?v=20261223e"></script>
+    <script src="../js/permission-registry.js?v=20261223e"></script>
+    <script src="../js/permission.js?v=20261223e"></script>
+    <script src="../js/echarts.min.js?v=20261223e"></script>
+    <script src="js/m-api.js?v=20261223e"></script>
+    <script src="js/m-kline-ind.js?v=20261223e"></script>
+    <script src="components/m-ui.js?v=20261223e"></script>
+    <script src="components/m-drawer.js?v=20261223e"></script>
+    <script src="components/m-chart.js?v=20261223e"></script>
+    <script src="components/m-shell.js?v=20261223e"></script>
+    <script src="components/m-pa-view.js?v=20261223e"></script>
+    <script src="js/index_detail.js?v=20261223e"></script>
 </body>
 </html>

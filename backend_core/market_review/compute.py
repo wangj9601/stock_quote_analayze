@@ -1891,6 +1891,17 @@ def build_review_snapshot(
     )
     db.commit()
 
+    # 顺带验证上一交易日预案（失败不影响主复盘流程）
+    try:
+        prev_day = str((yesterday or {}).get("trade_date") or "")[:10]
+        if prev_day:
+            from backend_core.market_review.plan_verify import verify_daily_plan
+
+            verify_daily_plan(db, prev_day)
+    except Exception:
+        logger.exception("顺带验证上一交易日预案失败 trade_date=%s", d)
+        db.rollback()
+
     if export_md:
         path = export_markdown_file(snapshot)
         snapshot["export_path"] = str(path)

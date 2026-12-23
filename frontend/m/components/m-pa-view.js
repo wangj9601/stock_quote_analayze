@@ -365,6 +365,167 @@
         return html;
     }
 
+    function priceOrNote(price, note) {
+        var F = fmt();
+        if (price != null && price !== '' && isFinite(Number(price))) return F.price(price);
+        if (note) return String(note);
+        return '--';
+    }
+
+    function kvRow(label, value, extraClass) {
+        return '<div class="m-kv-item"><span class="m-kv-key">' + esc(label) + '</span>' +
+            '<span class="m-kv-val m-num' + (extraClass ? ' ' + extraClass : '') + '">' + esc(value) + '</span></div>';
+    }
+
+    function levelPrice(x) {
+        if (x && typeof x === 'object') return x.price != null ? x.price : x.level;
+        return x;
+    }
+
+    function cmpDiffText(row) {
+        var F = fmt();
+        var r = row || {};
+        if (r.diff == null) return r.note ? String(r.note) : '--';
+        var sign = Number(r.diff) > 0 ? '+' : '';
+        var pct = r.diff_pct != null ? '（' + Number(r.diff_pct).toFixed(2) + '%）' : '';
+        return sign + F.price(r.diff) + pct;
+    }
+
+    function cmpAlignText(row) {
+        var r = row || {};
+        if (r.kde == null || r.vp == null) return r.note ? '语义' : '--';
+        return r.aligned ? '是' : '否';
+    }
+
+    function renderClassicLevels(d) {
+        var F = fmt();
+        var classic = d.classic_levels || {};
+        var fib = classic.fibonacci || null;
+        var pivot = classic.pivot || null;
+        var cam = classic.camarilla || null;
+        var atrPiv = classic.atr_pivot || null;
+        if (!classic || (classic.ok === false && !fib && !pivot && !cam)) {
+            return '<div class="m-pa-sub"><div class="m-pa-sub-title">黄金分割 / Pivot / Camarilla</div>' +
+                '<p class="m-pa-note">' + esc((classic && classic.reason) || '暂无经典价位') + '</p></div>';
+        }
+        var html = '';
+        var fibDir = fib && fib.direction;
+        var fibDirTxt = fibDir === 'up' ? '上升段回撤' : (fibDir === 'down' ? '下降段反弹' : '--');
+        html += '<div class="m-pa-sub"><div class="m-pa-sub-title">黄金分割</div>' +
+            '<div class="m-kv-list">' +
+                kvRow('高点', F.price(fib && fib.swing_high) + (fib && fib.swing_high_date ? '（' + fib.swing_high_date + '）' : '')) +
+                kvRow('低点', F.price(fib && fib.swing_low) + (fib && fib.swing_low_date ? '（' + fib.swing_low_date + '）' : '')) +
+                kvRow('最近支撑', priceOrNote(classic.nearest_fib_support, classic.fib_support_note || (fib && fib.support_note))) +
+                kvRow('最近压力', priceOrNote(classic.nearest_fib_resistance, classic.fib_resistance_note || (fib && fib.resistance_note))) +
+                kvRow('方向', fibDirTxt) +
+            '</div>';
+        var fibRows = [];
+        if (fib && Array.isArray(fib.retracements)) {
+            fib.retracements.forEach(function (x) {
+                fibRows.push({ label: String(x.ratio), price: x.price });
+            });
+        }
+        if (fib && fib.nearest_extension) {
+            fibRows.push({
+                label: '扩展' + (fib.nearest_extension.ratio != null ? fib.nearest_extension.ratio : ''),
+                price: fib.nearest_extension.price
+            });
+        }
+        html += listHtml(fibRows, function (row) {
+            return '<div class="m-pa-row"><span>' + esc(row.label) + '</span><span class="m-num">' + F.price(row.price) + '</span></div>';
+        }, '暂无黄金分割价位') + '</div>';
+
+        html += '<div class="m-pa-sub"><div class="m-pa-sub-title">经典 Pivot</div>' +
+            '<div class="m-kv-list">' +
+                kvRow('最近支撑', priceOrNote(classic.nearest_pivot_support, classic.pivot_support_note)) +
+                kvRow('最近压力', priceOrNote(classic.nearest_pivot_resistance, classic.pivot_resistance_note)) +
+            '</div>';
+        var pivRows = [];
+        if (pivot) {
+            ['R3', 'R2', 'R1', 'P', 'S1', 'S2', 'S3'].forEach(function (k) {
+                if (pivot[k] != null) pivRows.push({ label: k, price: pivot[k] });
+            });
+        }
+        html += listHtml(pivRows, function (row) {
+            return '<div class="m-pa-row"><span>' + esc(row.label) + '</span><span class="m-num">' + F.price(row.price) + '</span></div>';
+        }, '暂无 Pivot') + '</div>';
+
+        html += '<div class="m-pa-sub"><div class="m-pa-sub-title">Camarilla</div>' +
+            '<p class="m-pa-note">波动率修正</p>' +
+            '<div class="m-kv-list">' +
+                kvRow('最近支撑', priceOrNote(
+                    classic.nearest_cam_support != null ? classic.nearest_cam_support : (cam && cam.nearest_support),
+                    classic.cam_support_note || (cam && cam.support_note)
+                )) +
+                kvRow('最近压力', priceOrNote(
+                    classic.nearest_cam_resistance != null ? classic.nearest_cam_resistance : (cam && cam.nearest_resistance),
+                    classic.cam_resistance_note || (cam && cam.resistance_note)
+                )) +
+            '</div>';
+        var camRows = [];
+        if (cam) {
+            ['R4', 'R3', 'R2', 'R1', 'S1', 'S2', 'S3', 'S4'].forEach(function (k) {
+                if (cam[k] != null) camRows.push({ label: k, price: cam[k] });
+            });
+        }
+        html += listHtml(camRows, function (row) {
+            return '<div class="m-pa-row"><span>' + esc(row.label) + '</span><span class="m-num">' + F.price(row.price) + '</span></div>';
+        }, '暂无 Camarilla');
+        if (atrPiv && atrPiv.atr != null) {
+            html += '<p class="m-pa-note">ATR-Pivot：P=' + F.price(atrPiv.P) +
+                ' ±1ATR R1/S1=' + F.price(atrPiv.R1) + '/' + F.price(atrPiv.S1) +
+                ' ±2ATR R2/S2=' + F.price(atrPiv.R2) + '/' + F.price(atrPiv.S2) +
+                '（ATR=' + F.price(atrPiv.atr) + '）</p>';
+        }
+        html += '</div>';
+        return html;
+    }
+
+    function renderVolumeProfile(d) {
+        var F = fmt();
+        var vp = d.volume_profile || {};
+        var vpCmp = d.vp_vs_kde || {};
+        var usedLb = vp.bars_used != null ? vp.bars_used : vp.lookback;
+        var ws = vp.window_start ? String(vp.window_start).slice(0, 10) : '';
+        var we = vp.window_end ? String(vp.window_end).slice(0, 10) : '';
+        var winText = ws && we ? (ws + '～' + we) : (ws ? ('自 ' + ws) : '--');
+        var vaPct = vp.value_area_pct != null ? (Math.round(Number(vp.value_area_pct) * 100) + '%') : '--';
+        var html = '<div class="m-pa-sub"><div class="m-pa-sub-title">Volume Profile（参考）</div>';
+        if (!vp || vp.ok === false || (vp.poc == null && vp.val == null && vp.vah == null)) {
+            html += '<p class="m-pa-note">' + esc((vp && vp.reason) || '暂无 Volume Profile') + '</p></div>';
+        } else {
+            html += '<div class="m-kv-list">' +
+                kvRow('POC', F.price(vp.poc)) +
+                kvRow('VAL', F.price(vp.val)) +
+                kvRow('VAH', F.price(vp.vah)) +
+                kvRow('最近支撑', priceOrNote(vp.nearest_support, vp.support_note)) +
+                kvRow('最近压力', priceOrNote(vp.nearest_resistance, vp.resistance_note)) +
+                kvRow('回看', (usedLb != null ? usedLb : '--') + ' 日 · ' + winText) +
+                kvRow('价值区', vaPct) +
+            '</div></div>';
+        }
+
+        var alignedNote =
+            ((vpCmp.support && vpCmp.support.aligned) || (vpCmp.resistance && vpCmp.resistance.aligned))
+                ? '存在 KDE↔VP 价位共振（相对偏差 ≤1.5%）；短线仍以 KDE 为主，VP 作辅助确认。'
+                : '相对偏差 ≤1.5% 视为价位共振；短线仍以 KDE 为主，VP 作辅助对照。';
+        html += '<div class="m-pa-sub"><div class="m-pa-sub-title">KDE ↔ VP</div>' +
+            '<div class="m-levels-compare-wrap"><table class="m-levels-compare">' +
+                '<thead><tr><th></th><th>KDE</th><th>VP</th><th>差</th><th>共振</th></tr></thead>' +
+                '<tbody>' +
+                    '<tr><td>支撑</td><td class="m-num">' + esc(F.price((vpCmp.support || {}).kde)) +
+                        '</td><td class="m-num">' + esc(F.price((vpCmp.support || {}).vp)) +
+                        '</td><td class="m-num">' + esc(cmpDiffText(vpCmp.support)) +
+                        '</td><td>' + esc(cmpAlignText(vpCmp.support)) + '</td></tr>' +
+                    '<tr><td>压力</td><td class="m-num">' + esc(F.price((vpCmp.resistance || {}).kde)) +
+                        '</td><td class="m-num">' + esc(F.price((vpCmp.resistance || {}).vp)) +
+                        '</td><td class="m-num">' + esc(cmpDiffText(vpCmp.resistance)) +
+                        '</td><td>' + esc(cmpAlignText(vpCmp.resistance)) + '</td></tr>' +
+                '</tbody></table></div>' +
+            '<p class="m-pa-note">' + esc(alignedNote) + '</p></div>';
+        return html;
+    }
+
     function renderLevelsGann(data, expanded, limit) {
         var F = fmt();
         var html = '';
@@ -378,24 +539,33 @@
             var resists = d.resistance_levels || [];
             var visS = foldItems(supports, !!expanded.supports, limit);
             var visR = foldItems(resists, !!expanded.resists, limit);
+            var used = d.kde_lookback_used;
+            var initLb = d.kde_lookback_initial;
             html += '<section class="m-card m-pa-card"><div class="m-card-title">阻力支撑位</div>' +
                 '<div class="m-levels-hero">' +
                     '<div class="m-levels-card is-support"><span>近端支撑</span><strong class="m-num">' + F.price(d.nearest_support) + '</strong></div>' +
                     '<div class="m-levels-card is-price"><span>现价</span><strong class="m-num">' + F.price(d.current_price) + '</strong></div>' +
                     '<div class="m-levels-card is-resist"><span>近端阻力</span><strong class="m-num">' + F.price(d.nearest_resistance) + '</strong></div>' +
                 '</div>' +
-                '<div class="m-pa-sub"><div class="m-pa-sub-title">支撑</div>' +
-                listHtml(visS, function (x) {
-                    var px = (x && typeof x === 'object') ? (x.price != null ? x.price : x.level) : x;
-                    var lab = (x && typeof x === 'object') ? (x.label || x.name || '支撑') : '支撑';
-                    return '<div class="m-pa-row"><span>' + esc(lab) + '</span><span class="m-num">' + F.price(px) + '</span></div>';
-                }, '暂无') + foldButton('supports', supports.length, !!expanded.supports, limit) + '</div>' +
-                '<div class="m-pa-sub"><div class="m-pa-sub-title">阻力</div>' +
-                listHtml(visR, function (x) {
-                    var px = (x && typeof x === 'object') ? (x.price != null ? x.price : x.level) : x;
-                    var lab = (x && typeof x === 'object') ? (x.label || x.name || '阻力') : '阻力';
-                    return '<div class="m-pa-row"><span>' + esc(lab) + '</span><span class="m-num">' + F.price(px) + '</span></div>';
-                }, '暂无') + foldButton('resists', resists.length, !!expanded.resists, limit) + '</div></section>';
+                '<div class="m-pa-sub"><div class="m-pa-sub-title">KDE 结构位</div>' +
+                (used != null || initLb != null
+                    ? '<p class="m-pa-note">回看 ' + esc(initLb != null ? initLb : '--') +
+                        ' 日 · 实际 ' + esc(used != null ? used : '--') + ' 日' +
+                        (d.kde_lookback_expanded ? ' · 已扩窗' : '') + '</p>'
+                    : '') +
+                '<div class="m-pa-sub-title">支撑</div>' +
+                listHtml(visS, function (x, idx) {
+                    var lab = (x && typeof x === 'object') ? (x.label || x.name || ('支撑' + (idx + 1))) : ('支撑' + (idx + 1));
+                    return '<div class="m-pa-row"><span>' + esc(lab) + '</span><span class="m-num">' + F.price(levelPrice(x)) + '</span></div>';
+                }, '暂无') + foldButton('supports', supports.length, !!expanded.supports, limit) +
+                '<div class="m-pa-sub-title" style="margin-top:8px;">压力</div>' +
+                listHtml(visR, function (x, idx) {
+                    var lab = (x && typeof x === 'object') ? (x.label || x.name || ('压力' + (idx + 1))) : ('压力' + (idx + 1));
+                    return '<div class="m-pa-row"><span>' + esc(lab) + '</span><span class="m-num">' + F.price(levelPrice(x)) + '</span></div>';
+                }, '暂无') + foldButton('resists', resists.length, !!expanded.resists, limit) + '</div>' +
+                renderVolumeProfile(d) +
+                renderClassicLevels(d) +
+                '</section>';
         }
 
         var gn = data.gann;
@@ -444,7 +614,12 @@
             if (!closes.length) return;
             var hasOhlc = closes.some(function (r) { return r.open != null && r.high != null && r.low != null && r.open !== r.close; });
             var marks = eventMarks(smc, closes);
+            if (container._mPaChart && typeof container._mPaChart.dispose === 'function') {
+                try { container._mPaChart.dispose(); } catch (_) {}
+                container._mPaChart = null;
+            }
             var ctrl = win.MChart.create(host, { height: 260, allowFullscreen: true });
+            container._mPaChart = ctrl;
             var series = hasOhlc ? {
                 type: 'candlestick',
                 data: closes.map(function (r) { return [r.open, r.close, r.low, r.high]; }),
@@ -522,6 +697,10 @@
         html += renderSwing(data, opt, expanded, limit);
         html += renderPattern(data, expanded, limit);
         html += renderLevelsGann(data, expanded, limit);
+        if (containerEl._mPaChart && typeof containerEl._mPaChart.dispose === 'function') {
+            try { containerEl._mPaChart.dispose(); } catch (_) {}
+            containerEl._mPaChart = null;
+        }
         containerEl.innerHTML = html;
         bindFolds(containerEl, data, opt);
         mountChart(containerEl, data, opt);

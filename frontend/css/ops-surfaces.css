@@ -1644,3 +1644,27 @@ body.ops-map .ssa-flow-quad--weakening { color: #c9a227 !important; }
 body.ops-map .ssa-flow-quad--lagging { color: #0f9d5c !important; }
 body.ops-map .ssa-flow-quad--improving { color: #6f8cff !important; }
 body.ops-map .ssa-flow-quad--neutral { color: var(--ops-ink-muted) !important; }
+
+/* 复盘目录条：压过 .main-content a 的全局墨色，保持芯片可读 */
+body.ops-map .dr-toc {
+    background: var(--ops-ground-elevated) !important;
+    border-color: var(--color-border) !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+}
+body.ops-map .main-content .dr-toc a:not(.btn):not([class*="badge"]),
+body.ops-map .dr-toc a {
+    color: var(--ops-ink-muted) !important;
+    background: rgba(0, 0, 0, 0.28) !important;
+    border-color: rgba(217, 226, 236, 0.28) !important;
+    text-decoration: none !important;
+}
+body.ops-map .main-content .dr-toc a:not(.btn):not([class*="badge"]):hover,
+body.ops-map .main-content .dr-toc a:not(.btn):not([class*="badge"]):focus-visible,
+body.ops-map .dr-toc a:hover,
+body.ops-map .dr-toc a:focus-visible {
+    color: var(--ops-gold) !important;
+    background: var(--ops-overlay-film) !important;
+    border-color: var(--ops-gold) !important;
+    box-shadow: var(--ops-focus) !important;
+}

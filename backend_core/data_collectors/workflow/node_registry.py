@@ -64,6 +64,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_board_observe_candidates_daily,
     exec_board_gates_daily,
     exec_zt_pool_em_daily,
+    exec_review_events_external,
     exec_market_daily_review,
     exec_hk_fund_flow_daily,
     exec_macd_cn,
@@ -676,6 +677,20 @@ NODE_DEFS: List[CollectionNodeDef] = [
         exec_market_daily_review,
         param_schema=_TRADE_DATE_SCHEMA,
         description="计算 Vol/CB/H/Lo/Hi/Sp/硬门槛/主线并写 market_daily_review（可指定交易日；建议在涨停池之后）",
+    ),
+    _n(
+        "review_events_external",
+        "复盘事件日历与外部变量",
+        "cn",
+        exec_review_events_external,
+        param_schema={
+            "type": "object",
+            "properties": {
+                "trade_date": {"type": "string", "title": "交易日", "description": "YYYY-MM-DD，留空默认今日"},
+                "include_futures": {"type": "boolean", "title": "含全球期货", "default": False, "description": "开启后采集 A50/黄金/原油/铜等（约 1-2 分钟）"},
+            },
+        },
+        description="AkShare 限售解禁（未来30天）、新股 IPO 日历、外汇现货及可选全球期货快照",
     ),
     _n(
         "board_fund_flow_daily",

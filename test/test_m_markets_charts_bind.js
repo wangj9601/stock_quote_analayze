@@ -15,7 +15,7 @@ const js = fs.readFileSync(path.join(root, 'frontend', 'm', 'js', 'markets.js'),
 
 assert(html.includes('echarts.min.js'), '行情页应引入 ECharts');
 assert(html.includes('m-chart.js'), '行情页应引入 m-chart.js');
-assert(html.includes('js/markets.js?v=20261222d'), '行情脚本版本应升到 20261222d');
+assert(html.includes('js/markets.js?v=20261223b'), '行情脚本版本应升到 20261223b');
 assert(js.includes("type: 'treemap'"), '热力图应使用 treemap 图形');
 assert(js.includes("type: 'scatter'"), '资金气泡应使用 scatter 图形');
 assert(js.includes('/api/market/heatmap'), '应请求热力图接口');
