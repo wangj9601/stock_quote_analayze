@@ -160,6 +160,8 @@ def detect_cup_with_handle(
     extra: Dict[str, Any] = {
         "confirm_date": hit.get("confirm_date"),
         "handle_end_date": hit.get("handle_end_date"),
+        "dist_to_rim_pct": hit.get("dist_to_rim_pct"),
+        "extended_pivot": hit.get("extended_pivot"),
         "cupb_aligned": True,
         "grade": grade or None,
         "volume_score": hit.get("volume_score"),
@@ -190,6 +192,8 @@ def detect_cup_with_handle(
                 "cup_depth_pct": hit.get("cup_depth_pct"),
                 "handle_retrace_pct_of_cup": hit.get("handle_retrace_pct"),
                 "handle_retrace_of_rim_pct": hit.get("handle_retrace_of_rim_pct"),
+                "dist_to_rim_pct": hit.get("dist_to_rim_pct"),
+                "extended_pivot": hit.get("extended_pivot"),
                 "grade": grade or None,
                 "volume_score": hit.get("volume_score"),
             },

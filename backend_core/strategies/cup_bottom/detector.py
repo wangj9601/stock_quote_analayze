@@ -33,6 +33,16 @@ def _parse_nonneg_int(v: Any, *, default: int) -> int:
         return max(0, int(default))
 
 
+def _parse_nonneg_float(v: Any, *, default: float) -> float:
+    """解析非负浮点；显式 0.0 保留，缺省用 default。"""
+    if v is None or v == "":
+        return max(0.0, float(default))
+    try:
+        return max(0.0, float(v))
+    except (TypeError, ValueError):
+        return max(0.0, float(default))
+
+
 def _bar_date(bar: Dict[str, Any]) -> str:
     raw = bar.get("date") if bar.get("date") is not None else bar.get("trade_date")
     return str(raw or "")[:10]
@@ -79,16 +89,22 @@ def _parse_cfg(pattern_cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "min_cup_bars": max(10, int(cfg.get("min_cup_bars") or 20)),
         "min_handle_bars": max(3, int(cfg.get("min_handle_bars") or 5)),
         "max_handle_bars": max(5, int(cfg.get("max_handle_bars") or 20)),
-        "rim_rel_tol": float(cfg.get("rim_rel_tol") or 0.12),
-        "cup_depth_min": float(cfg.get("cup_depth_min") or 0.12),
-        "cup_depth_max": float(cfg.get("cup_depth_max") or 0.33),
-        "handle_depth_min": float(cfg.get("handle_depth_min") or 0.05),
-        "handle_depth_max": float(cfg.get("handle_depth_max") or 0.35),
-        "handle_floor_frac": float(cfg.get("handle_floor_frac") or 0.50),
-        "handle_retrace_of_rim_min": float(cfg.get("handle_retrace_of_rim_min") or 0.08),
-        "handle_retrace_of_rim_max": float(cfg.get("handle_retrace_of_rim_max") or 0.18),
+        "rim_rel_tol": _parse_nonneg_float(cfg.get("rim_rel_tol"), default=0.12),
+        "cup_depth_min": _parse_nonneg_float(cfg.get("cup_depth_min"), default=0.12),
+        "cup_depth_max": _parse_nonneg_float(cfg.get("cup_depth_max"), default=0.45),
+        "handle_depth_min": _parse_nonneg_float(cfg.get("handle_depth_min"), default=0.05),
+        "handle_depth_max": _parse_nonneg_float(cfg.get("handle_depth_max"), default=0.35),
+        "handle_floor_frac": _parse_nonneg_float(cfg.get("handle_floor_frac"), default=0.50),
+        "handle_retrace_of_rim_min": _parse_nonneg_float(
+            cfg.get("handle_retrace_of_rim_min"), default=0.08
+        ),
+        "handle_retrace_of_rim_max": _parse_nonneg_float(
+            cfg.get("handle_retrace_of_rim_max"), default=0.18
+        ),
         "confirm_close_above": bool(cfg.get("confirm_close_above", True)),
-        "confirm_buffer_pct": float(cfg.get("confirm_buffer_pct") or 0.005),
+        "confirm_buffer_pct": _parse_nonneg_float(cfg.get("confirm_buffer_pct"), default=0.005),
+        # 标准买点偏离度上限（超过该比例视为已远离枢轴，避免追高）
+        "extended_pivot_pct": _parse_nonneg_float(cfg.get("extended_pivot_pct"), default=0.05),
         # 柄结束后未突破杯口的交易日根数上限；默认 60（约 3 个月），0=关闭超时
         "forming_timeout_bars": _parse_nonneg_int(
             cfg.get("forming_timeout_bars"), default=60
@@ -97,22 +113,30 @@ def _parse_cfg(pattern_cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "use_low_for_bottom": bool(cfg.get("use_low_for_bottom", True)),
         "use_high_for_rim": bool(cfg.get("use_high_for_rim", True)),
         "invalidate_on_lower_low": bool(cfg.get("invalidate_on_lower_low", True)),
-        "lower_low_tol_pct": float(cfg.get("lower_low_tol_pct") or 0.005),
-        "prior_trend_min_pct": float(cfg.get("prior_trend_min_pct") or 0.30),
+        "lower_low_tol_pct": _parse_nonneg_float(cfg.get("lower_low_tol_pct"), default=0.005),
+        "prior_trend_min_pct": _parse_nonneg_float(cfg.get("prior_trend_min_pct"), default=0.30),
         "prior_trend_lookback": max(40, int(cfg.get("prior_trend_lookback") or 120)),
         "prior_trend_required": bool(cfg.get("prior_trend_required", True)),
         "cup_bottom_flat_bars": max(1, int(cfg.get("cup_bottom_flat_bars") or 3)),
-        "cup_bottom_flat_pct": float(cfg.get("cup_bottom_flat_pct") or 0.03),
-        "cup_symmetry_max_ratio": float(cfg.get("cup_symmetry_max_ratio") or 0.40),
+        "cup_bottom_flat_pct": _parse_nonneg_float(cfg.get("cup_bottom_flat_pct"), default=0.03),
+        "cup_symmetry_max_ratio": _parse_nonneg_float(
+            cfg.get("cup_symmetry_max_ratio"), default=0.40
+        ),
         "cup_u_shape_required": bool(cfg.get("cup_u_shape_required", True)),
         "reject_upward_handle": bool(cfg.get("reject_upward_handle", True)),
         "extended_cup_bars": max(40, int(cfg.get("extended_cup_bars") or 60)),
         "grade_filter": str(cfg.get("grade_filter") or "all").strip().lower(),
         "volume_enabled": bool(vol.get("enabled", True)),
         "volume_ma_window": max(10, int(vol.get("ma_window") or 50)),
-        "volume_bottom_shrink_ratio": float(vol.get("bottom_shrink_ratio") or 0.70),
-        "volume_handle_shrink_ratio": float(vol.get("handle_shrink_ratio") or 0.65),
-        "volume_breakout_expand_ratio": float(vol.get("breakout_expand_ratio") or 1.40),
+        "volume_bottom_shrink_ratio": _parse_nonneg_float(
+            vol.get("bottom_shrink_ratio"), default=0.70
+        ),
+        "volume_handle_shrink_ratio": _parse_nonneg_float(
+            vol.get("handle_shrink_ratio"), default=0.65
+        ),
+        "volume_breakout_expand_ratio": _parse_nonneg_float(
+            vol.get("breakout_expand_ratio"), default=1.40
+        ),
         "volume_right_expand_min_days": max(1, int(vol.get("right_expand_min_days") or 3)),
         "volume_require_confirm": bool(vol.get("require_volume_confirm", False)),
         "volume_require_all": bool(vol.get("require_all", False)),
@@ -176,6 +200,7 @@ def _check_u_shape(
     flat_bars: int,
     flat_pct: float,
     symmetry_max: float,
+    extended_cup_bars: int = 60,
 ) -> Tuple[bool, bool]:
     """返回 (u_ok, extended_base_hint)。"""
     if depth <= 0 or ri <= bi or bi <= li:
@@ -198,8 +223,17 @@ def _check_u_shape(
     right_slope = depth / max(right_len, 1)
     slope_ratio = left_slope / right_slope if right_slope > 1e-9 else 999.0
     u_slope = 0.25 <= slope_ratio <= 4.0
-    extended = (ri - li) >= 60
+    extended = (ri - li) >= max(40, int(extended_cup_bars))
     return (u_flat and u_sym and u_slope), extended
+
+
+def _is_breakout_up(close_px: float, rim: float, cfg: Dict[str, Any]) -> bool:
+    """单一突破缓冲判定（避免对 rules.breakout_up 重复乘缓冲系数）。"""
+    if not (rim > 0 and close_px == close_px):
+        return False
+    if not cfg["confirm_close_above"]:
+        return close_px > rim
+    return close_px > rim * (1.0 + float(cfg.get("confirm_buffer_pct") or 0.0))
 
 
 def _volume_flags(
@@ -220,24 +254,34 @@ def _volume_flags(
             "handle_shrink": True,
             "breakout_expand": True,
         }
+    # 杯底缩量：取杯底附近 3 日（bi-1..bi+1）均量对比 vol_ma[bi]，降低单日噪声
     bottom_shrink = False
-    vb = volumes[bi] if bi < len(volumes) else float("nan")
+    b0 = max(li + 1, bi - 1)
+    b1 = min(ri, bi + 2, len(volumes))
+    bseg = [volumes[k] for k in range(b0, b1) if volumes[k] == volumes[k] and volumes[k] > 0]
     mab = vol_ma[bi] if bi < len(vol_ma) else float("nan")
-    if vb == vb and mab == mab and mab > 0:
-        bottom_shrink = vb <= mab * cfg["volume_bottom_shrink_ratio"]
+    if bseg and mab == mab and mab > 0:
+        bottom_shrink = (sum(bseg) / len(bseg)) <= mab * cfg["volume_bottom_shrink_ratio"]
+
     right_expand = 0
     for k in range(bi + 1, ri):
         vk, mk = volumes[k], vol_ma[k]
         if vk == vk and mk == mk and mk > 0 and vk > mk:
             right_expand += 1
     right_ok = right_expand >= cfg["volume_right_expand_min_days"]
+
+    # 柄部缩量：基准优先用右沿当日 MA50，避免柄期本身缩量拉低基准
     h0, h1 = ri + 1, min(hei + 1, len(volumes))
-    hseg = [volumes[k] for k in range(h0, h1) if volumes[k] == volumes[k]]
-    hm = vol_ma[hei] if hei < len(vol_ma) else float("nan")
+    hseg = [volumes[k] for k in range(h0, h1) if volumes[k] == volumes[k] and volumes[k] > 0]
+    hm = vol_ma[ri] if ri < len(vol_ma) and vol_ma[ri] == vol_ma[ri] else (
+        vol_ma[hei] if hei < len(vol_ma) else float("nan")
+    )
     handle_shrink = False
     if hseg and hm == hm and hm > 0:
         handle_shrink = (sum(hseg) / len(hseg)) <= hm * cfg["volume_handle_shrink_ratio"]
-    breakout_expand = True
+
+    # 突破放量：仅在已确认且量能有效时判 True，避免 forming 状态白送 1 分
+    breakout_expand = False
     if confirm_i is not None and confirm_i < len(volumes):
         vc, mc = volumes[confirm_i], vol_ma[confirm_i]
         if vc == vc and mc == mc and mc > 0:
@@ -257,11 +301,22 @@ def _grade_from_flags(
     extended: bool,
     invalidated: bool,
     cfg: Dict[str, Any],
+    status: str = "confirmed",
 ) -> str:
     if invalidated or not structure_ok:
         return "X"
     vol_pass = sum(1 for v in vol_flags.values() if v)
     if extended and vol_pass < 4:
+        return "C"
+    # forming 尚未发生突破，前三项量价全部满足即可评 A；confirmed 按 4 项 ≥3 评 A
+    if status == "forming" and cfg.get("volume_enabled", True):
+        pre_breakout_pass = sum(
+            1 for k in ("bottom_shrink", "right_expand", "handle_shrink") if vol_flags.get(k)
+        )
+        if pre_breakout_pass >= 3:
+            return "A"
+        if pre_breakout_pass >= 1:
+            return "B"
         return "C"
     if vol_pass >= 3:
         return "A"
@@ -316,9 +371,10 @@ def _find_candidates(
             continue
         deep_cup = depth_pct > 0.33
 
+        # 使用完整序列 closes 与全局索引 offset + li，避免前置趋势被 lookback_days 截断
         if cfg["prior_trend_required"] and not _check_prior_trend(
-            win_c,
-            li,
+            closes,
+            offset + li,
             left,
             lookback=cfg["prior_trend_lookback"],
             min_pct=cfg["prior_trend_min_pct"],
@@ -417,8 +473,11 @@ def _find_candidates(
 
         if cfg["reject_upward_handle"] and not deep_cup:
             xs = list(range(handle_len))
-            ys = win_c[ri_local + 1 : ri_local + 1 + handle_len]
-            if _lin_slope(xs, ys) > 0.002:
+            ys_raw = win_c[ri_local + 1 : ri_local + 1 + handle_len]
+            # 归一化价格再求斜率，避免高低价股尺度失真（阈值约 0.1%/日）
+            base_px = right_px if right_px > 0 else (ys_raw[0] if ys_raw and ys_raw[0] > 0 else 1.0)
+            ys = [y / base_px - 1.0 for y in ys_raw]
+            if _lin_slope(xs, ys) > 0.001:
                 continue
 
         u_ok, extended = _check_u_shape(
@@ -431,6 +490,7 @@ def _find_candidates(
             flat_bars=cfg["cup_bottom_flat_bars"],
             flat_pct=cfg["cup_bottom_flat_pct"],
             symmetry_max=cfg["cup_symmetry_max_ratio"],
+            extended_cup_bars=cfg["extended_cup_bars"],
         )
         extended = extended or deep_cup or (ri_local - li) >= cfg["extended_cup_bars"]
         if cfg["cup_u_shape_required"] and not u_ok and not extended:
@@ -473,18 +533,31 @@ def _find_first_confirm(
     if rim <= 0 or hei >= len(closes) - 1:
         return None, None
     start = hei + 1
-    if cfg["confirm_close_above"]:
-        threshold = rim * (1.0 + cfg["confirm_buffer_pct"])
-        for k in range(start, len(closes)):
-            c = closes[k]
-            if c == c and breakout_up(c, threshold):
-                return k, _bar_date(seq[k])
-        return None, None
     for k in range(start, len(closes)):
         c = closes[k]
-        if c == c and c > rim:
+        if c == c and _is_breakout_up(c, rim, cfg):
             return k, _bar_date(seq[k])
     return None, None
+
+
+def _find_latest_confirm(
+    closes: Sequence[float],
+    seq: Sequence[Dict[str, Any]],
+    hei: int,
+    rim: float,
+    cfg: Dict[str, Any],
+) -> Tuple[Optional[int], Optional[str]]:
+    """当前这轮连续突破的起点（支持突破后跌回再二次突破时检查最新突破量能）。"""
+    if rim <= 0 or hei >= len(closes) - 1:
+        return None, None
+    start = hei + 1
+    last_i = len(closes) - 1
+    if not _is_breakout_up(closes[last_i], rim, cfg):
+        return None, None
+    k = last_i
+    while k > start and _is_breakout_up(closes[k - 1], rim, cfg):
+        k -= 1
+    return k, _bar_date(seq[k])
 
 
 def _pick_candidate(
@@ -494,7 +567,8 @@ def _pick_candidate(
 ) -> Optional[Dict[str, Any]]:
     if not cands:
         return None
-    # 重锚：优先柄部结束日最晚且柄后未破杯底的候选
+    # 重锚：优先柄部结束日最晚且柄后未破杯底的候选；
+    # 若与最晚候选的柄结束日相差 ≤ 3 根（同一阶段结构），则按质量分择优
     tol = cfg["lower_low_tol_pct"]
     valid: List[Dict[str, Any]] = []
     for c in cands:
@@ -506,8 +580,13 @@ def _pick_candidate(
             continue
         valid.append(c)
     pool = valid or cands
-    pool.sort(key=lambda x: (x["hei"], x["score"]), reverse=True)
-    return pool[0]
+    max_hei = max(x["hei"] for x in pool)
+    near_latest = [x for x in pool if max_hei - x["hei"] <= 3]
+    near_latest.sort(
+        key=lambda x: (0 if x.get("extended") else 1, x["score"], x["hei"]),
+        reverse=True,
+    )
+    return near_latest[0]
 
 
 def detect_cup_bottom(
@@ -519,8 +598,10 @@ def detect_cup_bottom(
     cfg = _parse_cfg(pattern_cfg)
 
     seq = [b for b in (bars or []) if isinstance(b, dict)]
-    if len(seq) > cfg["lookback_days"]:
-        seq = list(seq[-cfg["lookback_days"] :])
+    # 保留 lookback_days + prior_trend_lookback 供前置趋势校验使用，搜索杯身仍只在最近 lookback_days 内进行
+    max_seq_len = cfg["lookback_days"] + cfg["prior_trend_lookback"]
+    if len(seq) > max_seq_len:
+        seq = list(seq[-max_seq_len:])
     if len(seq) < cfg["min_bars"]:
         return None
 
@@ -539,7 +620,11 @@ def detect_cup_bottom(
             closes.append(c)
             highs.append(h if h and h > 0 else c)
             lows.append(l if l and l > 0 else c)
-            volumes.append(next((v for v in (_f(b.get(k)) for k in ("volume", "vol")) if v), float("nan")))
+            vol_v = next(
+                (v for v in (_f(b.get(k)) for k in ("volume", "vol", "turnover_vol", "amount")) if v and v > 0),
+                float("nan"),
+            )
+            volumes.append(vol_v)
         seq = aligned
     if len(closes) < cfg["min_bars"]:
         return None
@@ -565,6 +650,7 @@ def detect_cup_bottom(
     handle_retrace = rim - handle_low
 
     first_confirm_i, first_confirm_date = _find_first_confirm(closes, seq, hei, rim, cfg)
+    latest_confirm_i, latest_confirm_date = _find_latest_confirm(closes, seq, hei, rim, cfg)
     ever_confirmed = first_confirm_date is not None
 
     confirm_i: Optional[int] = None
@@ -577,17 +663,12 @@ def detect_cup_bottom(
         status = "invalidated"
     elif superseded:
         status = "invalidated"
-    elif cfg["confirm_close_above"] and breakout_up(last_c, rim * (1.0 + cfg["confirm_buffer_pct"])):
+    elif _is_breakout_up(last_c, rim, cfg):
         status = "confirmed"
-        confirm_i = first_confirm_i
-        confirm_date = first_confirm_date
-        if not confirm_date:
-            confirm_i = len(closes) - 1
-            confirm_date = _bar_date(seq[-1])
-    elif not cfg["confirm_close_above"] and last_c > rim:
-        status = "confirmed"
-        confirm_i = first_confirm_i if first_confirm_i is not None else len(closes) - 1
-        confirm_date = first_confirm_date or _bar_date(seq[-1])
+        confirm_i = latest_confirm_i if latest_confirm_i is not None else (
+            first_confirm_i if first_confirm_i is not None else len(closes) - 1
+        )
+        confirm_date = latest_confirm_date or first_confirm_date or _bar_date(seq[-1])
     else:
         status = "forming"
 
@@ -618,12 +699,18 @@ def detect_cup_bottom(
         extended=bool(found.get("extended")),
         invalidated=status == "invalidated",
         cfg=cfg,
+        status=status,
     )
     gf = cfg["grade_filter"]
     if gf not in ("all", "", "both") and grade != gf:
         return None
     if cfg["exclude_invalidated"] and status == "invalidated":
         return None
+
+    dist_to_rim_pct = round((last_c / rim - 1.0) * 100.0, 2) if rim > 0 else None
+    extended_pivot: Optional[bool] = None
+    if status == "confirmed" and dist_to_rim_pct is not None:
+        extended_pivot = dist_to_rim_pct > float(cfg.get("extended_pivot_pct") or 0.05) * 100.0
 
     return {
         "ok": True,
@@ -641,6 +728,8 @@ def detect_cup_bottom(
         "handle_low_price": round(handle_low, 4),
         "rim": round(rim, 4),
         "last_close": round(last_c, 4),
+        "dist_to_rim_pct": dist_to_rim_pct,
+        "extended_pivot": extended_pivot,
         "confirm_date": confirm_date,
         "first_confirm_date": first_confirm_date,
         "ever_confirmed": ever_confirmed,
@@ -654,6 +743,6 @@ def detect_cup_bottom(
             "extended_base": bool(found.get("extended")),
             "prior_trend_ok": True,
         },
-        "lookback_used": len(seq),
+        "lookback_used": min(len(seq), cfg["lookback_days"]),
         "score": round(float(found.get("score") or 0), 4),
     }

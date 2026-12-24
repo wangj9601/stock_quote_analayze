@@ -605,6 +605,48 @@ def _calculate_indicators_after_collect(db: Session, stock_code: str, market_typ
     logger.info("自选股 %s %s 指标计算完成 [%s ~ %s]", stock_code, market_type, start_date, end_date)
 
 
+def _fetch_kline_westock_fallback(
+    stock_code: str,
+    market: str,
+    end_date: str,
+    limit: int = 250,
+):
+    """现有数据源全部失败/返回空时，使用 westock-data kline 作为兜底。"""
+    try:
+        from backend_core.data_collectors.westock import get_default_westock_client
+
+        client = get_default_westock_client()
+        if not client.enabled:
+            return None
+        logger.warning(
+            "[westock兜底] 现有源均不可用，尝试使用 westock-data 获取 %s (%s) 日线...",
+            stock_code,
+            market,
+        )
+        df = client.fetch_kline_df(
+            code=stock_code,
+            market=market,
+            period="day",
+            limit=limit,
+            end_date=end_date,
+        )
+        if df is not None and not df.empty:
+            # 将 NaN 转为 None，避免首行涨跌额/涨跌幅/振幅写入 Postgres 为 NaN
+            df = df.where(pd.notna(df), None)
+            logger.info(
+                "[westock兜底] 成功获取 %s (%s) 共 %d 条日线数据",
+                stock_code,
+                market,
+                len(df),
+            )
+            return df
+        logger.warning("[westock兜底] %s (%s) 返回空数据", stock_code, market)
+        return None
+    except Exception as fb_err:
+        logger.warning("[westock兜底] 获取 %s (%s) 失败: %s", stock_code, market, fb_err)
+        return None
+
+
 def collect_one_stock_history_and_indicators(db: Session, stock_code: str):
     """
     对单只自选股采集历史行情并计算 MA、MACD、RSI、KDJ、BOLL、MAVOL、PVFRS 指标。
@@ -622,17 +664,26 @@ def collect_one_stock_history_and_indicators(db: Session, stock_code: str):
         is_hk = is_hk_stock(db, stock_code)
         if is_hk:
             hk_code = stock_code.zfill(5) if stock_code.isdigit() else stock_code
-            df = _call_ak_with_retry(
-                f"港股历史 {stock_code}",
-                ak.stock_hk_hist,
-                symbol=hk_code,
-                period="daily",
-                start_date="19950101",
-                end_date=end_date,
-                adjust="",
-            )
-            if df.empty:
-                return {"success": False, "message": "港股返回空数据"}
+            df = None
+            primary_err = None
+            try:
+                df = _call_ak_with_retry(
+                    f"港股历史 {stock_code}",
+                    ak.stock_hk_hist,
+                    symbol=hk_code,
+                    period="daily",
+                    start_date="19950101",
+                    end_date=end_date,
+                    adjust="",
+                )
+            except Exception as e_hk:
+                primary_err = e_hk
+                logger.warning("港股 %s 主源失败，准备尝试 westock 兜底: %s", stock_code, e_hk)
+            if df is None or df.empty:
+                df = _fetch_kline_westock_fallback(stock_code, "HK", end_date=end_date)
+            if df is None or df.empty:
+                msg = f"港股返回空数据（主源错误: {primary_err}）" if primary_err else "港股返回空数据"
+                return {"success": False, "message": msg}
             db.execute(text("DELETE FROM historical_quotes_hk WHERE code = :code"), {"code": stock_code})
             db.commit()
             affected = insert_historical_quotes_hk(db, stock_code, df)
@@ -659,17 +710,28 @@ def collect_one_stock_history_and_indicators(db: Session, stock_code: str):
                 if not market:
                     market = 'SZ' if (stock_code.startswith('0') or stock_code.startswith('3')) else 'SH'
                 sina_symbol = build_sina_symbol(a_code, market)
-                if not sina_symbol:
-                    return {"success": False, "message": f"无法构建新浪 symbol: {e1}"}
-                df = _call_ak_with_retry(
-                    f"A股历史(新浪) {stock_code}",
-                    ak.stock_zh_a_hist,
-                    symbol=sina_symbol,
-                    period="daily",
-                    start_date="19950101",
-                    end_date=end_date,
-                    adjust="",
+                if sina_symbol:
+                    try:
+                        df = _call_ak_with_retry(
+                            f"A股历史(新浪) {stock_code}",
+                            ak.stock_zh_a_hist,
+                            symbol=sina_symbol,
+                            period="daily",
+                            start_date="19950101",
+                            end_date=end_date,
+                            adjust="",
+                        )
+                    except Exception as e2:
+                        logger.warning("A股 %s 新浪接口也失败: %s", stock_code, e2)
+                if df is None or df.empty:
+                    df = _fetch_kline_westock_fallback(stock_code, market, end_date=end_date)
+                if df is None or df.empty:
+                    return {"success": False, "message": f"东财/新浪/westock均失败: {e1}"}
+            if df is None or df.empty:
+                market = get_market_from_db(db, stock_code) or (
+                    'SZ' if (stock_code.startswith('0') or stock_code.startswith('3')) else 'SH'
                 )
+                df = _fetch_kline_westock_fallback(stock_code, market, end_date=end_date)
             if df is None or df.empty:
                 return {"success": False, "message": "A股返回空数据"}
             db.query(HistoricalQuotes).filter(HistoricalQuotes.code == stock_code).delete()
@@ -705,6 +767,12 @@ def collect_watchlist_history():
     success_count = 0
     fail_count = 0
     try:
+        try:
+            from backend_core.data_collectors.westock import get_default_westock_client
+
+            get_default_westock_client().reset_call_count()
+        except Exception:
+            pass
         codes = get_watchlist_codes(db)
         try:
             db.commit()
@@ -742,17 +810,28 @@ def collect_watchlist_history():
                 if is_hk:
                     logger.info("[collect_watchlist_history] 检测到港股代码: %s", stock_code)
                     hk_code = stock_code.zfill(5) if stock_code.isdigit() else stock_code
-                    df = _call_ak_with_retry(
-                        f"港股历史 {stock_code}",
-                        ak.stock_hk_hist,
-                        symbol=hk_code,
-                        period="daily",
-                        start_date="19950101",
-                        end_date=end_date,
-                        adjust="",
-                    )
+                    df = None
+                    try:
+                        df = _call_ak_with_retry(
+                            f"港股历史 {stock_code}",
+                            ak.stock_hk_hist,
+                            symbol=hk_code,
+                            period="daily",
+                            start_date="19950101",
+                            end_date=end_date,
+                            adjust="",
+                        )
+                    except Exception as e_hk:
+                        logger.warning(
+                            "[collect_watchlist_history] 港股 %s 主源失败，尝试 westock 兜底: %s",
+                            stock_code,
+                            e_hk,
+                        )
 
-                    if df.empty:
+                    if df is None or df.empty:
+                        df = _fetch_kline_westock_fallback(stock_code, "HK", end_date=end_date)
+
+                    if df is None or df.empty:
                         logger.warning("港股 %s 返回空数据，可能该股票已退市或代码无效", stock_code)
                         log_collection(
                             db, stock_code, 0, "fail", "返回空数据，可能该股票已退市或代码无效"
@@ -835,9 +914,18 @@ def collect_watchlist_history():
                             )
                         except Exception as e2:
                             logger.error("[collect_watchlist_history] 调用新浪接口也失败: %s", e2)
-                            raise Exception(
-                                f"stock_zh_a_hist和新浪接口都失败: stock_zh_a_hist错误={e1}, 新浪接口错误={e2}"
-                            )
+                            df = _fetch_kline_westock_fallback(stock_code, market, end_date=end_date)
+                            if df is None or df.empty:
+                                raise Exception(
+                                    f"stock_zh_a_hist、新浪接口与westock均失败: "
+                                    f"stock_zh_a_hist错误={e1}, 新浪接口错误={e2}"
+                                )
+
+                    if df is None or df.empty:
+                        market = get_market_from_db(db, stock_code) or (
+                            "SZ" if (stock_code.startswith("0") or stock_code.startswith("3")) else "SH"
+                        )
+                        df = _fetch_kline_westock_fallback(stock_code, market, end_date=end_date)
 
                     if df is None or df.empty:
                         logger.warning("A股 %s 返回空数据，可能该股票已退市或代码无效", stock_code)

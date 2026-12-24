@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Query, BackgroundTasks, File, Form, UploadFile, Depends
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
@@ -7,6 +8,8 @@ from typing import Any, Dict, List, Optional
 
 from backend_api.database import get_db
 from backend_api.utils.equity_code import is_hk_equity_code, normalize_equity_code
+
+logger = logging.getLogger(__name__)
 
 
 def _ak():
@@ -665,10 +668,17 @@ def _merge_fund_flow_series(
     return list(reversed(series_desc)), source
 
 
-def compute_daily_fund_flow(db: Session, code: str, days: int = 20) -> dict:
+def compute_daily_fund_flow(
+    db: Session,
+    code: str,
+    days: int = 20,
+    *,
+    refresh_fallback: bool = False,
+) -> dict:
     """
     近 N 日流入/流出/净额 + 简单变化分析（同步，供路由与个股 bundle 复用）。
     成功返回 {"success": True, "data": {...}}；失败返回 {"success": False, "message": ...}。
+    港股在库内无数据或显式传 refresh_fallback=True 时，按需通过 WeStockClient 补采一次（不覆盖 file 源）。
     """
     code_n = normalize_equity_code(code) or normalize_ths_code(code)
     if not code_n:
@@ -720,6 +730,38 @@ def compute_daily_fund_flow(db: Session, code: str, days: int = 20) -> dict:
             primary_label="stock_fund_flow_daily_hk",
             secondary_label="historical_quotes_hk",
         )
+        # 单股详情页 / 策略候选股按需补采与兜底：库内无数据或显式要求 refresh_fallback 时调 westock hkfund
+        if not series_asc or refresh_fallback:
+            try:
+                from backend_core.data_collectors.westock.hk_fund_flow import (
+                    ensure_hk_fund_flow_for_code,
+                )
+
+                fb_res = ensure_hk_fund_flow_for_code(db, code_n)
+                if fb_res.get("upserted", 0) > 0:
+                    daily_rows = db.execute(
+                        text(
+                            """
+                            SELECT code, trade_date, name, inflow_amount, outflow_amount,
+                                   net_amount, turnover_amount, change_percent, turnover_rate,
+                                   current_price, source, updated_at
+                            FROM stock_fund_flow_daily_hk
+                            WHERE code = :code
+                            ORDER BY trade_date DESC
+                            LIMIT :days
+                            """
+                        ),
+                        {"code": code_n, "days": fetch_n},
+                    ).mappings().all()
+                    series_asc, source = _merge_fund_flow_series(
+                        [dict(r) for r in daily_rows],
+                        [dict(r) for r in hist_rows],
+                        days=days_n,
+                        primary_label="stock_fund_flow_daily_hk",
+                        secondary_label="historical_quotes_hk",
+                    )
+            except Exception as fb_err:
+                logger.warning("港股 %s westock 按需补采失败: %s", code_n, fb_err)
     else:
         hist_rows = db.execute(
             text(
@@ -783,15 +825,16 @@ def compute_daily_fund_flow(db: Session, code: str, days: int = 20) -> dict:
 async def get_daily_inflow_outflow(
     code: str = Query(..., description="股票代码（A股6位或港股5位）"),
     days: int = Query(20, ge=1, le=120, description="近N个交易日"),
+    refresh_fallback: bool = Query(False, description="港股是否强制触发 WeStockClient 按需补采（不覆盖 file 源）"),
     db: Session = Depends(get_db),
 ):
     """
     近 N 日流入/流出/净额 + 简单变化分析。
     A股：合并 stock_fund_flow_daily 与 historical_quotes（同日优先日表，避免行情表滞后丢最新日）。
-    港股：合并 stock_fund_flow_daily_hk 与 historical_quotes_hk（同上）。
+    港股：合并 stock_fund_flow_daily_hk 与 historical_quotes_hk（同上）；无数据或 refresh_fallback=true 时按需补采。
     """
     try:
-        result = compute_daily_fund_flow(db, code, days=days)
+        result = compute_daily_fund_flow(db, code, days=days, refresh_fallback=refresh_fallback)
         if not result.get("success"):
             return JSONResponse(result, status_code=400)
         return result

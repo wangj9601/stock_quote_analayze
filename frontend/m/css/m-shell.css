@@ -94,6 +94,25 @@ body.m-scroll-locked {
     color: var(--m-text);
 }
 
+@media (max-width: 390px) {
+    .m-topbar {
+        gap: 4px;
+        padding-left: calc(6px + var(--m-safe-left));
+        padding-right: calc(6px + var(--m-safe-right));
+    }
+    .m-topbar-title {
+        font-size: 15px;
+    }
+    .m-topbar-icon-btn {
+        min-width: 36px;
+        min-height: 44px;
+    }
+    .m-topbar-search-pill {
+        padding: 0 9px;
+        font-size: 12px;
+    }
+}
+
 .m-topbar-avatar {
     width: 28px;
     height: 28px;

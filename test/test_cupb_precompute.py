@@ -193,3 +193,74 @@ def test_exec_cupb_cn_runs(monkeypatch):
     ctx = WorkflowContext(run_id="t", workflow_id=1, trigger_source="manual")
     result = exec_cupb_cn(ctx)
     assert result.success is True
+
+
+def test_screen_sorts_confirmed_standard_pivot_and_grade_first(monkeypatch):
+    from backend_core.strategies.cup_bottom.config import get_default_cupb_config
+    from backend_core.strategies.cup_bottom.strategy_engine import CupbStrategyEngine
+
+    hits = {
+        "000001": {"status": "forming", "grade": "A", "score": 0.9, "last_close": 10},
+        "000002": {
+            "status": "confirmed",
+            "extended_pivot": True,
+            "grade": "A",
+            "score": 0.9,
+            "confirm_date": "2026-11-18",
+            "last_close": 12,
+        },
+        "000003": {
+            "status": "confirmed",
+            "extended_pivot": False,
+            "grade": "C",
+            "score": 0.5,
+            "confirm_date": "2026-11-18",
+            "last_close": 10.2,
+        },
+        "000004": {
+            "status": "confirmed",
+            "extended_pivot": False,
+            "grade": "A",
+            "score": 0.85,
+            "confirm_date": "2026-11-18",
+            "last_close": 10.2,
+        },
+    }
+
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.batch_load_ohlc_asc",
+        lambda db, codes, lookback, asof: {
+            c: [{"date": "2026-11-18", "_code": c, "high": 11, "low": 9, "close": 10, "volume": 100}]
+            for c in codes
+        },
+    )
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.load_names",
+        lambda db, codes: {c: c for c in codes},
+    )
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.detect_cup_bottom",
+        lambda bars, pattern_cfg=None: hits.get(bars[0].get("_code")),
+    )
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.resolve_effective_trade_date",
+        lambda db, requested=None: "2026-11-18",
+    )
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.resolve_stock_pool",
+        lambda db, **kwargs: {
+            "codes": ["000001", "000002", "000003", "000004"],
+            "boards_by_code": {},
+            "mode": "stocks",
+            "scope_meta": {},
+        },
+    )
+    monkeypatch.setattr(
+        "backend_core.strategies.cup_bottom.strategy_engine.enrich_items_with_ths_industry",
+        lambda db, items, force=False: None,
+    )
+
+    cfg = get_default_cupb_config()
+    cfg["_config_id"] = 1
+    out = CupbStrategyEngine(config=cfg).screen(object(), force_recompute=True, max_results=0)
+    assert [r["code"] for r in out["items"]] == ["000004", "000003", "000002", "000001"]

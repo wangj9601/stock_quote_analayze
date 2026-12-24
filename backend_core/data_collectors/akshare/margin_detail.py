@@ -191,3 +191,73 @@ def collect_akshare_margin_for_date(
         }
     finally:
         session.close()
+
+
+def collect_westock_margin_for_codes(
+    codes: List[str],
+    trade_date: Optional[str] = None,
+    *,
+    fill_only: bool = True,
+) -> Dict[str, Any]:
+    """
+    当 Tushare/AkShare 两融明细缺失时，按指定股票列表使用 westock-data margintrade 兜底补洞。
+    （受 WeStockClient 熔断上限保护，避免全市场批量起子进程。）
+    """
+    from backend_core.data_collectors.westock import get_default_westock_client
+
+    client = get_default_westock_client()
+    if not client.enabled:
+        return {"success": False, "error": "westock disabled", "upserted": 0, "source": "westock"}
+
+    rows: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    ymd = _norm_date_param(trade_date) if trade_date else None
+    td_arg = _fmt_ymd(ymd) if ymd else None
+
+    for code in codes:
+        c = str(code or "").strip()
+        if not c:
+            continue
+        try:
+            df = client.fetch_margintrade_df(c, date=td_arg)
+            if df is not None and not df.empty:
+                rows.extend(rows_from_margin_df(df, source="westock"))
+            else:
+                errors.append(f"{c}: empty")
+        except Exception as exc:
+            errors.append(f"{c}: {exc}")
+            logger.warning("westock margintrade 兜底 %s 失败: %s", c, exc)
+
+    if not rows:
+        return {
+            "success": False,
+            "error": "; ".join(errors[:5]) or "no data",
+            "upserted": 0,
+            "trade_date": td_arg,
+            "source": "westock",
+        }
+
+    session = SessionLocal()
+    try:
+        n = upsert_margin_rows(session, rows, fill_only=fill_only)
+        session.commit()
+        return {
+            "success": True,
+            "source": "westock",
+            "upserted": n,
+            "codes": len(rows),
+            "trade_date": td_arg or rows[0].get("trade_date"),
+            "errors": errors or None,
+        }
+    except Exception as e:
+        session.rollback()
+        logger.exception("westock margin upsert failed date=%s", td_arg)
+        return {
+            "success": False,
+            "error": str(e),
+            "upserted": 0,
+            "trade_date": td_arg,
+            "source": "westock",
+        }
+    finally:
+        session.close()

@@ -115,13 +115,16 @@ def scheduled_cupb_signals_cn() -> None:
     if not _env_bool("ENABLE_CUPB_PRECOMPUTE", True):
         logger.info("CUPB 信号预计算已禁用（ENABLE_CUPB_PRECOMPUTE=false）")
         return {"skipped": True, "reason": "ENABLE_CUPB_PRECOMPUTE=false"}
+    price_adjust = (os.getenv("CUPB_PRICE_ADJUST") or "none").strip().lower()
+    if price_adjust not in ("none", "qfq"):
+        price_adjust = "none"
     started = datetime.now()
     out = run_cupb_precompute(
         stock_pool_mode="market",
         market_scopes=["CN"],
         status_filter="both",
         force_recompute=True,
-        price_adjust="none",
+        price_adjust=price_adjust,
         universe_limit=0,
         max_results=0,
     )

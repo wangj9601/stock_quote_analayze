@@ -2263,9 +2263,13 @@ const StockPage = {
         try {
             console.log('[viewPDFDetail] 查看PDF详情:', url, title);
 
-            // 使用后端重定向页面来绕过防盗链
+            // 校验协议并打开后端重定向页面来绕过防盗链
+            if (!/^https?:\/\//i.test(String(url || '').trim())) {
+                CommonUtils.showToast('无效的文档链接', 'warning');
+                return;
+            }
             const redirectUrl = `${API_BASE_URL}/api/stock/news/pdf_redirect?url=${encodeURIComponent(url)}&title=${encodeURIComponent(title || 'PDF文档')}`;
-            const newWindow = window.open(redirectUrl, '_blank', 'width=1000,height=800,scrollbars=yes,resizable=yes');
+            const newWindow = window.open(redirectUrl, '_blank', 'noopener,noreferrer,width=1000,height=800,scrollbars=yes,resizable=yes');
 
             if (newWindow) {
                 CommonUtils.showToast(`正在打开: ${title}`, 'success');
@@ -2321,8 +2325,12 @@ const StockPage = {
 
         // 方案1：使用后端重定向页面（最强力的去referrer方法）
         try {
+            if (!/^https?:\/\//i.test(String(url || '').trim())) {
+                CommonUtils.showToast('无效的文档链接', 'warning');
+                return;
+            }
             const redirectUrl = `${API_BASE_URL}/api/stock/news/pdf_redirect?url=${encodeURIComponent(url)}&title=${encodeURIComponent(title || 'PDF文档')}`;
-            const newWindow = window.open(redirectUrl, '_blank', 'width=1000,height=800,scrollbars=yes,resizable=yes');
+            const newWindow = window.open(redirectUrl, '_blank', 'noopener,noreferrer,width=1000,height=800,scrollbars=yes,resizable=yes');
 
             if (newWindow) {
                 CommonUtils.showToast(`正在新窗口打开: ${title}`, 'success');

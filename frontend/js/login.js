@@ -10,9 +10,13 @@ const LoginPage = {
         const target = params.get('redirect');
         if (target && !target.includes('login.html')) {
             try {
-                const decoded = decodeURIComponent(target);
-                if (decoded.startsWith('/') || decoded.endsWith('.html')) {
-                    return decoded;
+                const decoded = decodeURIComponent(target).trim();
+                if (!decoded || /[\r\n\\]/.test(decoded) || /^\/[\\\/]/.test(decoded)) {
+                    return 'index.html';
+                }
+                const resolved = new URL(decoded, window.location.origin);
+                if (resolved.origin === window.location.origin && !resolved.pathname.includes('login.html')) {
+                    return resolved.pathname + resolved.search + resolved.hash;
                 }
             } catch (_) {
                 /* ignore */

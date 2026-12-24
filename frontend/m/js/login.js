@@ -9,9 +9,11 @@
             var params = new URLSearchParams(win.location.search || '');
             var raw = (params.get('redirect') || '').trim();
             if (!raw) return '/m/index.html';
-            // 仅允许站内相对路径，防止开放重定向
-            if (raw.charAt(0) === '/' && raw.indexOf('//') !== 0) {
-                return raw;
+            // 严禁反斜杠、控制字符、协议相对路径及跳回登录页，并通过 URL 同源校验防止开放重定向
+            if (/[\r\n\\]/.test(raw) || /^\/[\\\/]/.test(raw)) return '/m/index.html';
+            var resolved = new URL(raw, win.location.origin);
+            if (resolved.origin === win.location.origin && resolved.pathname.indexOf('login.html') === -1) {
+                return resolved.pathname + resolved.search + resolved.hash;
             }
         } catch (_) {}
         return '/m/index.html';

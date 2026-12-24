@@ -30,6 +30,8 @@ def get_default_cupb_config() -> Dict[str, Any]:
             "handle_retrace_of_rim_max": 0.18,
             "confirm_close_above": True,
             "confirm_buffer_pct": 0.005,
+            # 标准买点偏离度上限（超过该比例视为已远离枢轴，避免追高）
+            "extended_pivot_pct": 0.05,
             # 柄结束后仍未突破杯口的交易日上限（约 3 个月）；0=关闭超时规则
             "forming_timeout_bars": 60,
             "exclude_invalidated": True,
@@ -61,7 +63,7 @@ def get_default_cupb_config() -> Dict[str, Any]:
         "scan": {
             "batch_size": 200,
             "max_results": 0,
-            "history_bars": 180,
+            "history_bars": 280,
             "status_filter": "both",
             "grade_filter": "all",
         },

@@ -145,8 +145,9 @@ class CupbStrategyEngine:
                 codes_to_scan = list(codes)
 
         lookback = max(
-            int(pattern.get("lookback_days") or 160) + 20,
-            int(scan.get("history_bars") or 180),
+            int(pattern.get("lookback_days") or 160)
+            + int(pattern.get("prior_trend_lookback") or 120),
+            int(scan.get("history_bars") or 280),
         )
         # 全市场一次装入会把采集进程撑过 1GB。按批读 K 线，检测完即丢。
         batch_size = _cupb_batch_size(scan)
@@ -204,6 +205,8 @@ class CupbStrategyEngine:
                     "handle_low_price": hit.get("handle_low_price"),
                     "rim": hit.get("rim"),
                     "last_close": hit.get("last_close"),
+                    "dist_to_rim_pct": hit.get("dist_to_rim_pct"),
+                    "extended_pivot": hit.get("extended_pivot"),
                     "confirm_date": hit.get("confirm_date"),
                     "first_confirm_date": hit.get("first_confirm_date"),
                     "ever_confirmed": bool(hit.get("ever_confirmed")),
@@ -212,6 +215,7 @@ class CupbStrategyEngine:
                     "handle_retrace_pct": hit.get("handle_retrace_pct"),
                     "grade": hit.get("grade"),
                     "volume_score": hit.get("volume_score"),
+                    "score": hit.get("score"),
                     "boards": boards,
                     "board_labels": "、".join(
                         str(b.get("board_name") or b.get("board_code") or "")
@@ -237,13 +241,22 @@ class CupbStrategyEngine:
         if items:
             enrich_items_with_ths_industry(db, items, force=(mode == "market"))
 
+        grade_rank = {"A": 0, "B": 1, "C": 2, "X": 3}
+
         items.sort(key=lambda r: str(r.get("code") or ""))
+        items.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
         items.sort(
             key=lambda r: str(r.get("confirm_date") or r.get("right_rim_date") or "")
             or "0000-00-00",
             reverse=True,
         )
-        items.sort(key=lambda r: 0 if r.get("status") == "confirmed" else 1)
+        items.sort(key=lambda r: grade_rank.get(str(r.get("grade") or "").upper(), 4))
+        items.sort(
+            key=lambda r: (
+                0 if r.get("status") == "confirmed" else 1,
+                1 if r.get("extended_pivot") is True else 0,
+            )
+        )
 
         cap = 0
         if max_results is not None:

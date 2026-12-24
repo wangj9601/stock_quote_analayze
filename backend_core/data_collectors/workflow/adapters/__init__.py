@@ -1179,6 +1179,33 @@ def exec_hk_fund_flow_daily(ctx: WorkflowContext) -> NodeResult:
         return NodeResult.fail(str(e), message="港股资金流向文件日采失败")
 
 
+def exec_hk_watchlist_fund_flow_westock(ctx: WorkflowContext) -> NodeResult:
+    """自选股港股资金流每日补充（WeStockClient 小池子，受熔断上限保护）。"""
+    if not _has_explicit_trade_date(ctx) and hk_session_closed_today():
+        return NodeResult.skip("港股休市，跳过自选股港股资金流(westock)补充")
+    try:
+        from backend_core.data_collectors.westock.hk_fund_flow import (
+            collect_westock_watchlist_hk_fund_flow,
+        )
+
+        trade_date = _resolve_node_trade_date(ctx) if _has_explicit_trade_date(ctx) else None
+        limit_val = ctx.node_params.get("limit") if isinstance(ctx.node_params, dict) else None
+        limit_n = int(limit_val) if limit_val else None
+        result = collect_westock_watchlist_hk_fund_flow(trade_date=trade_date, limit=limit_n)
+        if isinstance(result, dict) and not result.get("success"):
+            return NodeResult.fail(
+                result.get("error") or "自选股港股资金流(westock)补充失败",
+                message="自选股港股资金流(westock)补充失败",
+            )
+        return NodeResult.ok(
+            "自选股港股资金流(westock)补充完成",
+            data={"result": _safe(result), "trade_date": trade_date},
+        )
+    except Exception as e:
+        logger.exception("自选股港股资金流(westock)补充异常")
+        return NodeResult.fail(str(e), message="自选股港股资金流(westock)补充失败")
+
+
 def exec_ths_fund_flow_daily(ctx: WorkflowContext) -> NodeResult:
     """同花顺个股资金流日采；可指定交易日补历史。"""
     if not _has_explicit_trade_date(ctx) and cn_session_closed_today():

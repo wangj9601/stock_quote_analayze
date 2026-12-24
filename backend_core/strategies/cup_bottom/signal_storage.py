@@ -19,7 +19,8 @@ def upsert_signal_traces(
 ) -> int:
     from backend_api.models import CupbSignalTrace
 
-    n = 0
+    now = datetime.now()
+    records_by_key: Dict[tuple, Dict[str, Any]] = {}
     for r in rows:
         code = str(r.get("code") or "").strip()
         if not code:
@@ -29,16 +30,12 @@ def upsert_signal_traces(
             d = datetime.strptime(date_s, "%Y-%m-%d").date()
         except ValueError:
             continue
-        existing = (
-            db.query(CupbSignalTrace)
-            .filter(
-                CupbSignalTrace.code == code,
-                CupbSignalTrace.trade_date == d,
-                CupbSignalTrace.config_id == int(config_id),
-            )
-            .first()
-        )
-        payload = dict(
+        detail_src = r.get("detail") or {}
+        key = (code, d, int(config_id))
+        records_by_key[key] = dict(
+            code=code,
+            trade_date=d,
+            config_id=int(config_id),
             name=r.get("name"),
             status=str(r.get("status") or ""),
             left_rim_date=str(r.get("left_rim_date") or "")[:10] or None,
@@ -56,39 +53,77 @@ def upsert_signal_traces(
             handle_retrace_pct=r.get("handle_retrace_pct"),
             board_labels=r.get("board_labels") or None,
             detail={
-                **(r.get("detail") or {}),
+                **detail_src,
                 "boards": r.get("boards") or [],
                 "grade": r.get("grade"),
                 "volume_score": r.get("volume_score"),
-                "volume_flags": (r.get("detail") or {}).get("volume_flags"),
-                "quality_flags": (r.get("detail") or {}).get("quality_flags"),
+                "volume_flags": detail_src.get("volume_flags"),
+                "quality_flags": detail_src.get("quality_flags"),
                 "first_confirm_date": r.get("first_confirm_date"),
                 "ever_confirmed": r.get("ever_confirmed"),
+                "dist_to_rim_pct": r.get("dist_to_rim_pct", detail_src.get("dist_to_rim_pct")),
+                "extended_pivot": r.get("extended_pivot", detail_src.get("extended_pivot")),
+                "score": r.get("score", detail_src.get("score")),
                 "price_adjust": r.get("price_adjust") or "none",
             },
-            updated_at=datetime.now(),
+            created_at=now,
+            updated_at=now,
         )
-        if existing:
-            for k, v in payload.items():
-                setattr(existing, k, v)
-        else:
-            db.add(
-                CupbSignalTrace(
-                    code=code,
-                    trade_date=d,
-                    config_id=int(config_id),
-                    created_at=datetime.now(),
-                    **payload,
-                )
+
+    records = list(records_by_key.values())
+    if not records:
+        return 0
+
+    dialect_name = ""
+    try:
+        bind = db.get_bind()
+        dialect_name = str(getattr(getattr(bind, "dialect", None), "name", "") or "").lower()
+    except Exception:
+        dialect_name = ""
+
+    if dialect_name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        table = CupbSignalTrace.__table__
+        update_cols = [
+            c
+            for c in records[0].keys()
+            if c not in ("code", "trade_date", "config_id", "created_at")
+        ]
+        batch_size = 500
+        for i in range(0, len(records), batch_size):
+            chunk = records[i : i + batch_size]
+            stmt = pg_insert(table).values(chunk)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["code", "trade_date", "config_id"],
+                set_={c: stmt.excluded[c] for c in update_cols},
             )
-        n += 1
+            db.execute(stmt)
+    else:
+        for rec in records:
+            existing = (
+                db.query(CupbSignalTrace)
+                .filter(
+                    CupbSignalTrace.code == rec["code"],
+                    CupbSignalTrace.trade_date == rec["trade_date"],
+                    CupbSignalTrace.config_id == rec["config_id"],
+                )
+                .first()
+            )
+            if existing:
+                for k, v in rec.items():
+                    if k not in ("code", "trade_date", "config_id", "created_at"):
+                        setattr(existing, k, v)
+            else:
+                db.add(CupbSignalTrace(**rec))
+
     try:
         db.commit()
     except Exception as e:
         db.rollback()
         logger.exception("CUPB upsert_signal_traces failed: %s", e)
         raise
-    return n
+    return len(records)
 
 
 def _row_to_item(r, trade_date: str) -> Dict[str, Any]:
@@ -109,6 +144,8 @@ def _row_to_item(r, trade_date: str) -> Dict[str, Any]:
         "handle_low_price": r.handle_low_price,
         "rim": r.rim,
         "last_close": r.last_close,
+        "dist_to_rim_pct": detail.get("dist_to_rim_pct"),
+        "extended_pivot": detail.get("extended_pivot"),
         "confirm_date": r.confirm_date,
         "first_confirm_date": detail.get("first_confirm_date"),
         "ever_confirmed": bool(detail.get("ever_confirmed")),
@@ -118,6 +155,7 @@ def _row_to_item(r, trade_date: str) -> Dict[str, Any]:
         "board_labels": r.board_labels,
         "grade": detail.get("grade"),
         "volume_score": detail.get("volume_score"),
+        "score": detail.get("score"),
         "detail": detail,
         "boards": detail.get("boards") or [],
         "_from_cache": True,

@@ -16,9 +16,10 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 import akshare as ak
 import pandas as pd
@@ -352,41 +353,97 @@ def save_risk_snapshots(rows: Sequence[Dict[str, Any]]) -> int:
         db.close()
 
 
+def _load_existing_codes() -> Set[str]:
+    db = SessionLocal()
+    try:
+        rows = db.execute(text("SELECT DISTINCT code FROM stock_financial_risk_snapshot")).fetchall()
+        return {str(r[0]).strip().zfill(6) for r in rows if r[0]}
+    except Exception as e:
+        logger.warning("查询已存在股票代码失败（跳过 --skip-existing）: %s", e)
+        return set()
+    finally:
+        db.close()
+
+
 def collect_batch(
     codes: Sequence[str],
     *,
-    sleep_sec: float = 0.35,
+    sleep_sec: float = 0.2,
     timeout_sec: float = 20.0,
     max_periods: int = 8,
+    workers: int = 1,
+    skip_existing: bool = False,
 ) -> Dict[str, Any]:
     db_init = SessionLocal()
     try:
         ensure_risk_snapshot_table(db_init)
     finally:
         db_init.close()
-    total = len(codes)
+
+    norm_codes = [str(code).strip().zfill(6) for code in codes if str(code).strip()]
+    skipped = 0
+    if skip_existing:
+        existing = _load_existing_codes()
+        before = len(norm_codes)
+        norm_codes = [c for c in norm_codes if c not in existing]
+        skipped = before - len(norm_codes)
+        logger.info("断点续跑：跳过已入库 %d 只，待采集 %d 只", skipped, len(norm_codes))
+
+    total = len(norm_codes)
+    if total == 0:
+        return {"total": 0, "skipped": skipped, "ok_codes": 0, "saved_rows": 0, "failed_codes": []}
+
     ok_codes = 0
     saved_rows = 0
+    done = 0
     failed_codes: List[str] = []
-    for idx, code in enumerate(codes, 1):
-        c = str(code).strip().zfill(6)
+    lock = threading.Lock()
+    t0 = time.time()
+
+    def _run_one(c: str) -> None:
+        nonlocal ok_codes, saved_rows, done
         try:
             rows = collect_for_code(c, timeout_sec=timeout_sec, max_periods=max_periods)
             n = save_risk_snapshots(rows)
-            if n > 0:
-                ok_codes += 1
-                saved_rows += n
-            else:
-                failed_codes.append(c)
+            with lock:
+                done += 1
+                if n > 0:
+                    ok_codes += 1
+                    saved_rows += n
+                else:
+                    failed_codes.append(c)
+                if done % 20 == 0 or done == total:
+                    elapsed = max(1e-6, time.time() - t0)
+                    rate = done / elapsed * 60.0
+                    logger.info(
+                        "财务排雷快照进度: %d/%d 成功=%d 失败=%d 写入行=%d 速率=%.1f只/分",
+                        done, total, ok_codes, len(failed_codes), saved_rows, rate,
+                    )
         except Exception as e:
-            logger.warning("[%d/%d] %s 入库失败: %s", idx, total, c, e)
-            failed_codes.append(c)
-        if sleep_sec > 0 and idx < total:
+            with lock:
+                done += 1
+                failed_codes.append(c)
+                logger.warning("[%d/%d] %s 入库失败: %s", done, total, c, e)
+        if sleep_sec > 0:
             time.sleep(sleep_sec)
-        if idx % 20 == 0 or idx == total:
-            logger.info("财务排雷快照进度: %d/%d 成功=%d 写入行=%d", idx, total, ok_codes, saved_rows)
+
+    w = max(1, int(workers or 1))
+    if w == 1:
+        for c in norm_codes:
+            _run_one(c)
+    else:
+        logger.info("启用并发采集: workers=%d, sleep=%.2fs", w, sleep_sec)
+        with ThreadPoolExecutor(max_workers=w) as pool:
+            futs = [pool.submit(_run_one, c) for c in norm_codes]
+            for fut in as_completed(futs):
+                try:
+                    fut.result()
+                except Exception as e:
+                    logger.warning("worker 异常: %s", e)
+
     return {
         "total": total,
+        "skipped": skipped,
         "ok_codes": ok_codes,
         "saved_rows": saved_rows,
         "failed_codes": failed_codes,
@@ -411,7 +468,9 @@ def main() -> None:
     parser.add_argument("--codes", type=str, default="", help="逗号分隔股票代码，如 000001,600519")
     parser.add_argument("--all", action="store_true", help="采集全市场 A 股")
     parser.add_argument("--limit", type=int, default=0, help="限制采集数量")
-    parser.add_argument("--sleep", type=float, default=0.35, help="每只股票间隔秒数")
+    parser.add_argument("--sleep", type=float, default=0.2, help="每只股票完成后间隔秒数")
+    parser.add_argument("--workers", type=int, default=4, help="并发线程数（默认 4）")
+    parser.add_argument("--skip-existing", action="store_true", help="跳过库内已存在的股票代码（断点续跑）")
     args = parser.parse_args()
 
     if args.codes:
@@ -422,7 +481,12 @@ def main() -> None:
         parser.error("请指定 --codes 或 --all")
         return
 
-    res = collect_batch(codes, sleep_sec=args.sleep)
+    res = collect_batch(
+        codes,
+        sleep_sec=args.sleep,
+        workers=args.workers,
+        skip_existing=args.skip_existing,
+    )
     logger.info("采集完成: %s", res)
 
 

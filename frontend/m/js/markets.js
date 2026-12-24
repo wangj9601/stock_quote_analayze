@@ -192,6 +192,7 @@
     }
 
     async function loadBoards() {
+        var myReq = ++state.rankReqId;
         var heat = doc.getElementById('mMarketsBoardHeat');
         var listWrap = doc.getElementById('mMarketsListWrap');
         if (heat) heat.innerHTML = '';
@@ -201,6 +202,7 @@
                 ? '/api/market/concept_board/list?board_code_source=tonghuashun'
                 : '/api/market/industry_board/list?board_code_source=tonghuashun';
             var res = await win.MApi.get(url, { skipRedirect: true });
+            if (myReq !== state.rankReqId || state.tab !== 'boards') return;
             var list = win.MParse.pickList(res);
             if (!list.length) {
                 var fbUrl = state.boardKind === 'concept' ? '/api/market/concept_board' : '/api/market/industry_board';
@@ -956,6 +958,7 @@
 
     function switchTab(tab) {
         disposeChart();
+        state.rankReqId = (state.rankReqId || 0) + 1;
         state.tab = tab;
         state.page = 1;
         state.items = [];

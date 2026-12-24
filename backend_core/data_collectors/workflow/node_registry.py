@@ -67,6 +67,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_review_events_external,
     exec_market_daily_review,
     exec_hk_fund_flow_daily,
+    exec_hk_watchlist_fund_flow_westock,
     exec_macd_cn,
     exec_macd_hk,
     exec_sbbr_cn,
@@ -739,6 +740,30 @@ NODE_DEFS: List[CollectionNodeDef] = [
             },
         },
         description="hk_fund_flow_YYYYMMDD → stock_fund_flow_daily_hk（可指定交易日）",
+    ),
+    _n(
+        "hk_watchlist_fund_flow_westock",
+        "自选股港股资金流补充(westock)",
+        "hk",
+        exec_hk_watchlist_fund_flow_westock,
+        param_schema={
+            "type": "object",
+            "properties": {
+                "trade_date": {
+                    "type": "string",
+                    "title": "交易日(可选)",
+                    "format": "date",
+                    "description": "默认最新交易日；休市补采可指定",
+                },
+                "limit": {
+                    "type": "integer",
+                    "title": "最大补充只数(可选)",
+                    "default": 50,
+                    "description": "不超过 WESTOCK_MAX_CALLS_PER_RUN 熔断上限",
+                },
+            },
+        },
+        description="仅补充自选股中的港股资金流到 stock_fund_flow_daily_hk（不覆盖 file 源）",
     ),
     _n("triple_volume_scan", "3倍量爆量扫描", "strategy", exec_triple_volume_scan),
     _n(

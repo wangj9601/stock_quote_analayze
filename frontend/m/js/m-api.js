@@ -40,7 +40,7 @@
 
     function getToken() {
         try {
-            return win.localStorage.getItem('access_token') || '';
+            return win.localStorage.getItem('access_token') || win.localStorage.getItem('token') || '';
         } catch (_) {
             return '';
         }
@@ -61,8 +61,12 @@
         });
     }
 
+    var redirectingToLogin = false;
+
     function redirectToMobileLogin() {
+        if (redirectingToLogin) return;
         if (win.location.pathname.indexOf('/m/login.html') !== -1) return;
+        redirectingToLogin = true;
         var ret = encodeURIComponent(win.location.pathname + win.location.search + win.location.hash);
         win.location.replace('/m/login.html?redirect=' + ret);
     }

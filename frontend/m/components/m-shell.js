@@ -105,6 +105,15 @@
     }
 
     function openAgent() {
+        if (win.MApi && typeof win.MApi.isLoggedIn === 'function' && !win.MApi.isLoggedIn()) {
+            if (win.MUI) win.MUI.toast('请先登录后使用 AI 投研助手', 'warn');
+            win.setTimeout(function () {
+                if (win.MApi && typeof win.MApi.redirectToLogin === 'function') {
+                    win.MApi.redirectToLogin();
+                }
+            }, 300);
+            return;
+        }
         ensureAgent().then(function (agent) {
             if (agent && typeof agent.open === 'function') agent.open();
             else if (win.MUI) win.MUI.toast('AI 助手加载失败', 'error');

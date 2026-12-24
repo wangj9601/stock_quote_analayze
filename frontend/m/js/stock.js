@@ -836,8 +836,9 @@
     }
 
     function newsPdfUrl(item) {
-        var url = item && (item.url || item.pdf_url || item.link);
-        if (!url) return '';
+        var raw = item && (item.url || item.pdf_url || item.link);
+        var url = String(raw || '').trim();
+        if (!url || !/^https?:\/\//i.test(url)) return '';
         var base = (win.Config && typeof win.Config.getApiUrl === 'function') ? win.Config.getApiUrl('') : '';
         return String(base).replace(/\/+$/, '') + '/api/stock/news/pdf_redirect?url=' + encodeURIComponent(url) +
             '&title=' + encodeURIComponent(item.title || 'PDF文档');
@@ -855,7 +856,7 @@
                 '<div style="font-size:12px;color:var(--m-text-muted);margin-bottom:14px;">' +
                     esc([newsTypeLabel(item.type), item.source, item.publish_time || item.date, item.rating].filter(Boolean).join(' · ')) +
                 '</div>' +
-                (pdf ? '<a class="m-btn m-btn-gold m-btn-block" style="margin-bottom:12px;" href="' + esc(pdf) + '" target="_blank" rel="noopener">打开原文</a>' : '') +
+                (pdf ? '<a class="m-btn m-btn-gold m-btn-block" style="margin-bottom:12px;" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">打开原文</a>' : '') +
                 '<div style="font-size:14px;line-height:1.75;color:var(--m-text);white-space:pre-wrap;">' + esc(content) + '</div>'
         });
     }

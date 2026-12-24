@@ -108,6 +108,7 @@
                 }
             } catch (_) {}
             win.setTimeout(resize, 120);
+            win.setTimeout(resize, 360);
         }
 
         if (fsBtn) {

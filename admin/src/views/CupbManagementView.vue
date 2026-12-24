@@ -196,6 +196,31 @@
             <el-table-column prop="board_labels" label="所属板块" min-width="100" show-overflow-tooltip />
             <el-table-column prop="last_close" label="收盘" width="80" align="right" />
             <el-table-column prop="cup_depth_pct" label="杯深%" width="80" align="right" />
+            <el-table-column prop="dist_to_rim_pct" width="128" align="right">
+              <template #header>
+                <span class="col-header">
+                  偏离杯口
+                  <el-tooltip placement="top" effect="light" :show-after="200">
+                    <template #content>
+                      <div class="col-tip">收盘相对杯口偏离百分比<br />买点内：已确认且偏离 ≤ 5%<br />已远离：已确认且偏离 &gt; 5%</div>
+                    </template>
+                    <el-icon class="col-help"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
+              <template #default="{ row }">
+                <div class="pivot-cell">
+                  <span>{{ formatDistToRim(row) }}</span>
+                  <el-tag
+                    v-if="pivotTagInfo(row)"
+                    :type="pivotTagInfo(row)!.type"
+                    size="small"
+                  >
+                    {{ pivotTagInfo(row)!.label }}
+                  </el-tag>
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column prop="confirm_date" label="确认日" width="112" />
             <el-table-column label="操作" width="80" fixed="right" align="center">
               <template #default="{ row }">
@@ -299,6 +324,31 @@
             <el-table-column prop="board_labels" label="所属板块" min-width="100" show-overflow-tooltip />
             <el-table-column prop="last_close" label="收盘" width="80" align="right" />
             <el-table-column prop="cup_depth_pct" label="杯深%" width="80" align="right" />
+            <el-table-column prop="dist_to_rim_pct" width="128" align="right">
+              <template #header>
+                <span class="col-header">
+                  偏离杯口
+                  <el-tooltip placement="top" effect="light" :show-after="200">
+                    <template #content>
+                      <div class="col-tip">收盘相对杯口偏离百分比<br />买点内：已确认且偏离 ≤ 5%<br />已远离：已确认且偏离 &gt; 5%</div>
+                    </template>
+                    <el-icon class="col-help"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
+              <template #default="{ row }">
+                <div class="pivot-cell">
+                  <span>{{ formatDistToRim(row) }}</span>
+                  <el-tag
+                    v-if="pivotTagInfo(row)"
+                    :type="pivotTagInfo(row)!.type"
+                    size="small"
+                  >
+                    {{ pivotTagInfo(row)!.label }}
+                  </el-tag>
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column prop="confirm_date" label="确认日" width="112" />
             <el-table-column label="操作" width="120" fixed="right" align="center">
               <template #default="{ row }">
@@ -405,6 +455,17 @@
           <el-descriptions-item label="杯口">{{ fmtNum(detailRow.rim) }}</el-descriptions-item>
           <el-descriptions-item label="杯深%">{{ fmtNum(detailRow.cup_depth_pct) }}</el-descriptions-item>
           <el-descriptions-item label="柄回撤%">{{ fmtNum(detailRow.handle_retrace_pct) }}</el-descriptions-item>
+          <el-descriptions-item label="偏离杯口%">{{ formatDistToRim(detailRow) }}</el-descriptions-item>
+          <el-descriptions-item label="买点状态">
+            <el-tag
+              v-if="pivotTagInfo(detailRow)"
+              :type="pivotTagInfo(detailRow)!.type"
+              size="small"
+            >
+              {{ pivotTagInfo(detailRow)!.label }}
+            </el-tag>
+            <span v-else>—</span>
+          </el-descriptions-item>
         </el-descriptions>
 
         <h4 class="detail-section-title">关键日期</h4>
@@ -483,6 +544,35 @@ function formatVolumeScore(v: unknown): string {
 function fmtNum(v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
   return String(v)
+}
+
+function getDistToRim(row: any): number | null {
+  const raw = row?.dist_to_rim_pct ?? row?.detail?.dist_to_rim_pct
+  if (raw === null || raw === undefined || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : null
+}
+
+function getExtendedPivot(row: any): boolean | null {
+  const raw = row?.extended_pivot ?? row?.detail?.extended_pivot
+  if (raw === true || raw === 'true') return true
+  if (raw === false || raw === 'false') return false
+  return null
+}
+
+function formatDistToRim(row: any): string {
+  const v = getDistToRim(row)
+  if (v === null) return '—'
+  const sign = v > 0 ? '+' : ''
+  return `${sign}${v.toFixed(2)}%`
+}
+
+function pivotTagInfo(row: any): { label: string; type: 'success' | 'danger' } | null {
+  if (row?.status !== 'confirmed') return null
+  const ext = getExtendedPivot(row)
+  if (ext === true) return { label: '已远离', type: 'danger' }
+  if (ext === false) return { label: '买点内', type: 'success' }
+  return null
 }
 
 function formatBoardLabels(raw: unknown): string {
@@ -634,6 +724,8 @@ function parseStockCodes(text: string): string[] {
     .filter(Boolean)
 }
 
+const GRADE_RANK: Record<string, number> = { A: 0, B: 1, C: 2, X: 3 }
+
 function sortByConfirmDateDesc(rows: any[]): any[] {
   return [...rows].sort((a, b) => {
     const ta = String(a?.date || '')
@@ -642,9 +734,18 @@ function sortByConfirmDateDesc(rows: any[]): any[] {
     const sa = a?.status === 'confirmed' ? 0 : 1
     const sb = b?.status === 'confirmed' ? 0 : 1
     if (sa !== sb) return sa - sb
+    const ea = getExtendedPivot(a) === true ? 1 : 0
+    const eb = getExtendedPivot(b) === true ? 1 : 0
+    if (ea !== eb) return ea - eb
+    const ga = GRADE_RANK[String(a?.grade || '').toUpperCase()] ?? 4
+    const gb = GRADE_RANK[String(b?.grade || '').toUpperCase()] ?? 4
+    if (ga !== gb) return ga - gb
     const da = String(a?.confirm_date || a?.right_rim_date || '')
     const db = String(b?.confirm_date || b?.right_rim_date || '')
     if (da !== db) return db.localeCompare(da)
+    const scA = Number(a?.score ?? a?.detail?.score ?? 0)
+    const scB = Number(b?.score ?? b?.detail?.score ?? 0)
+    if (scA !== scB) return scB - scA
     return String(a?.code || '').localeCompare(String(b?.code || ''))
   })
 }
@@ -829,6 +930,8 @@ const EXPORT_COLS: { key: string; title: string; width: number }[] = [
   { key: 'rim', title: '杯口', width: 10 },
   { key: 'cup_depth_pct', title: '杯深%', width: 10 },
   { key: 'handle_retrace_pct', title: '柄回撤%', width: 12 },
+  { key: 'dist_to_rim_pct', title: '偏离杯口%', width: 12 },
+  { key: 'extended_pivot', title: '买点状态', width: 10 },
   { key: 'left_rim_date', title: '左沿日', width: 12 },
   { key: 'cup_bottom_date', title: '杯底日', width: 12 },
   { key: 'right_rim_date', title: '右沿日', width: 12 },
@@ -837,6 +940,14 @@ const EXPORT_COLS: { key: string; title: string; width: number }[] = [
 ]
 
 function formatExportCell(key: string, row: any): string | number {
+  if (key === 'dist_to_rim_pct') {
+    const v = getDistToRim(row)
+    return v === null ? '' : v
+  }
+  if (key === 'extended_pivot') {
+    const info = pivotTagInfo(row)
+    return info ? info.label : ''
+  }
   const raw = row?.[key]
   if (raw == null || raw === '') return ''
   if (key === 'status') {
@@ -974,5 +1085,12 @@ onMounted(() => {
   font-size: 13px;
   color: #475569;
   line-height: 1.5;
+}
+.pivot-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
 }
 </style>

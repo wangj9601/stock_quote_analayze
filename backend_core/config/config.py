@@ -72,6 +72,16 @@ DATA_COLLECTORS = {
         'ssl_verify': os.getenv('AKSHARE_SSL_VERIFY', 'false').lower() in ('true', '1', 'yes'),
         'use_fallback_sources': os.getenv('AKSHARE_USE_FALLBACK_SOURCES', 'true').lower() in ('true', '1', 'yes'),
         'batch_size': _env_int('AKSHARE_REALTIME_BATCH_SIZE', 500),
+    },
+    'westock': {
+        'enabled': _env_bool('WESTOCK_FALLBACK_ENABLED', True),
+        'cli_cmd': _env('WESTOCK_CLI_CMD', 'westock-data-clawhub'),
+        'use_npx': _env_bool('WESTOCK_USE_NPX', True),
+        'timeout': _env_int('WESTOCK_TIMEOUT', 30),
+        'max_retries': _env_int('WESTOCK_MAX_RETRIES', 2),
+        'retry_delay': _env_int('WESTOCK_RETRY_DELAY', 2),
+        'max_calls_per_run': _env_int('WESTOCK_MAX_CALLS_PER_RUN', 50),
+        'log_dir': str(ROOT_DIR / 'logs'),
     }
 }
 

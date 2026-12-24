@@ -1,10 +1,11 @@
 // API配置 - 使用环境检测
 const API_BASE_URL = Config ? Config.getApiBaseUrl() : '';
 
-// 全局带token的fetch，自动处理登录失效
+let _authRedirectingToLogin = false;
+
 // 全局带token的fetch，自动处理登录失效
 async function authFetch(url, options = {}) {
-    const token = localStorage.getItem('access_token');
+    const token = localStorage.getItem('access_token') || localStorage.getItem('token');
     options.headers = options.headers || {};
     if (token) {
         options.headers['Authorization'] = 'Bearer ' + token;
@@ -31,9 +32,11 @@ async function authFetch(url, options = {}) {
         localStorage.removeItem('userInfo');
         localStorage.removeItem('token');
 
-        // 如果不在登录页面，跳转到登录页（带回跳地址）
-        if (!window.location.pathname.includes('login.html') &&
+        // 如果不在登录页面，跳转到登录页（带回跳地址），防并发 401 重复弹窗跳转
+        if (!_authRedirectingToLogin &&
+            !window.location.pathname.includes('login.html') &&
             !window.location.pathname.includes('test-login.html')) {
+            _authRedirectingToLogin = true;
             if (typeof CommonUtils !== 'undefined' && CommonUtils.auth && CommonUtils.auth.redirectToLogin) {
                 CommonUtils.auth.redirectToLogin('登录已过期，请重新登录');
             } else {

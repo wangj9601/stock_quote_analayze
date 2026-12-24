@@ -429,6 +429,7 @@
                 : '/api/recommend/brief?horizon=' + encodeURIComponent(recState.horizon);
             if (recState.asof) url += '&asof_date=' + encodeURIComponent(recState.asof);
             var recRes = await win.MApi.get(url, { skipRedirect: true });
+            if (currentTab !== 'recommend') return;
             var brief = (recRes && recRes.data && !Array.isArray(recRes.data)) ? recRes.data : recRes;
             var recList = brief && Array.isArray(brief.items)
                 ? brief.items
@@ -467,8 +468,11 @@
         }
     }
 
+    var tabReqSeq = 0;
+
     async function loadTab(tab) {
         currentTab = tab;
+        var mySeq = ++tabReqSeq;
         doc.querySelectorAll('#mTradeTabs [data-tab]').forEach(function (b) {
             b.classList.toggle('active', b.dataset.tab === tab);
         });
@@ -478,12 +482,14 @@
         try {
             if (tab === 'position') {
                 var res = await win.MApi.get('/api/stock/formal-trade/list?page=1&page_size=200', { skipRedirect: true });
+                if (mySeq !== tabReqSeq) return;
                 var list = win.MParse.pickList(res);
                 renderStockCards(box, list, '暂无正式持仓标的');
                 return;
             }
             if (tab === 'plan') {
                 var wRes = await win.MApi.get('/api/stock/trade-desk/workbench', { skipRedirect: true });
+                if (mySeq !== tabReqSeq) return;
                 var items = win.MParse.checklistItems(wRes);
                 box.innerHTML = '<button type="button" class="m-btn m-btn-ghost m-btn-block" id="mPlanRefreshBtn" style="margin-bottom:10px;">刷新交易清单</button><div id="mPlanList"></div>';
                 box.querySelector('#mPlanRefreshBtn').addEventListener('click', async function () {
@@ -518,20 +524,23 @@
                 var oUrl = '/api/stock/trade-observe/list?page=1&page_size=200';
                 if (observeSource) oUrl += '&source=' + encodeURIComponent(observeSource);
                 var oRes = await win.MApi.get(oUrl, { skipRedirect: true });
+                if (mySeq !== tabReqSeq) return;
                 var oList = win.MParse.pickList(oRes);
                 renderStockCards(listBox, oList, observeSource ? '该来源暂无交易观察标的' : '暂无交易观察标的', 'observe');
                 return;
             }
             if (tab === 'records') {
                 var rRes = await win.MApi.get('/api/trading_notes/trade_logs', { skipRedirect: true });
+                if (mySeq !== tabReqSeq) return;
                 var rList = win.MParse.pickList(rRes);
                 renderStockCards(box, rList, '暂无交易记录');
                 return;
             }
             if (tab === 'recommend') {
-                await loadRecommendTab(box);
+                await loadRecommendTab(box, mySeq);
             }
         } catch (err) {
+            if (mySeq !== tabReqSeq) return;
             win.MUI.renderError(box, err.message, function () { loadTab(tab); });
         }
     }

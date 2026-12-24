@@ -355,6 +355,54 @@ class ETFCollector:
                         logger.error(f"ETF {etf_code} 采集最终失败: {e}")
 
             if df is None or df.empty:
+                # 新浪主源失败或返回空时，优先兜底 westock kline，再兜底 westock etf-nav
+                try:
+                    from backend_core.data_collectors.westock import get_default_westock_client
+
+                    ws_client = get_default_westock_client()
+                    if ws_client.enabled:
+                        logger.warning(f"ETF {etf_code} 新浪源不可用，尝试 westock-data 兜底...")
+                        fb_df = ws_client.fetch_kline_df(
+                            code=etf_code,
+                            period="day",
+                            limit=250,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                        if fb_df is not None and not fb_df.empty:
+                            df = fb_df.rename(
+                                columns={
+                                    "日期": "date",
+                                    "开盘": "open",
+                                    "最高": "high",
+                                    "最低": "low",
+                                    "收盘": "close",
+                                    "成交量": "volume",
+                                }
+                            )
+                            logger.info(f"ETF {etf_code} 已通过 westock kline 兜底获取 {len(df)} 条")
+                        else:
+                            nav_df = ws_client.fetch_etf_nav_df(
+                                code=etf_code,
+                                start_date=start_date,
+                                end_date=end_date,
+                            )
+                            if nav_df is not None and not nav_df.empty:
+                                df = pd.DataFrame(
+                                    {
+                                        "date": nav_df["date"],
+                                        "open": nav_df["nav"],
+                                        "high": nav_df["nav"],
+                                        "low": nav_df["nav"],
+                                        "close": nav_df["nav"],
+                                        "volume": None,
+                                    }
+                                )
+                                logger.info(f"ETF {etf_code} 已通过 westock etf-nav 兜底获取 {len(df)} 条")
+                except Exception as fb_err:
+                    logger.warning(f"ETF {etf_code} westock-data 兜底失败: {fb_err}")
+
+            if df is None or df.empty:
                 logger.warning(f"ETF {etf_code} 未获取到有效数据")
                 return False
 

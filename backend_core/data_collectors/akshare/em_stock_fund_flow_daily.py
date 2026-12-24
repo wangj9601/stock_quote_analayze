@@ -182,14 +182,14 @@ def parse_em_row(code: str, row: Dict[str, Any], *, now: Optional[datetime] = No
         ),
         "close_price": safe_float(_col(row, "收盘价", "最新价", "close_price")),
         "change_percent": safe_float(_col(row, "涨跌幅", "change_percent")),
-        "source": "em",
+        "source": str(_col(row, "source") or "em").strip() or "em",
         "created_at": ts,
         "updated_at": ts,
     }
 
 
 def fetch_em_fund_flow_df(code: str) -> Optional[pd.DataFrame]:
-    """拉取单票东财资金流历史；按 market 探测。"""
+    """拉取单票东财资金流历史；按 market 探测；全失败时回退 westock asfund。"""
     code_n = normalize_code(code)
     if not code_n:
         return None
@@ -204,6 +204,19 @@ def fetch_em_fund_flow_df(code: str) -> Optional[pd.DataFrame]:
             logger.debug("em fund flow %s market=%s fail: %s", code_n, market, ex)
     if last_err:
         logger.warning("em fund flow %s all markets failed: %s", code_n, last_err)
+
+    # 东财全失败/为空时，兜底调用 westock-data asfund
+    try:
+        from backend_core.data_collectors.westock import get_default_westock_client
+
+        client = get_default_westock_client()
+        if client.enabled:
+            fb_df = client.fetch_asfund_df(code_n)
+            if fb_df is not None and not fb_df.empty:
+                logger.info("em fund flow %s 已通过 westock-data asfund 兜底获取", code_n)
+                return fb_df
+    except Exception as fb_ex:
+        logger.warning("westock asfund 兜底 %s 失败: %s", code_n, fb_ex)
     return None
 
 

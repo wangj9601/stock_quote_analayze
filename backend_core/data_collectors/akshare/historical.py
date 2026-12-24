@@ -106,14 +106,50 @@ class HistoricalQuoteCollector(AKShareCollector):
         Returns:
             pd.DataFrame: 历史行情数据
         """
-        return self._retry_on_failure(
-            ak.stock_zh_a_hist,
-            symbol=code,
-            period="daily",
-            start_date=date_str,
-            end_date=date_str,
-            adjust="qfq"
-        )
+        try:
+            df = self._retry_on_failure(
+                ak.stock_zh_a_hist,
+                symbol=code,
+                period="daily",
+                start_date=date_str,
+                end_date=date_str,
+                adjust="qfq"
+            )
+            if df is not None and not df.empty:
+                return df
+            primary_err = "返回空数据"
+        except Exception as e:
+            primary_err = str(e)
+
+        # 主源失败或返回空时，兜底调用 westock-data kline
+        try:
+            from backend_core.data_collectors.westock import get_default_westock_client
+
+            client = get_default_westock_client()
+            if client.enabled:
+                self.logger.warning(
+                    "股票 %s 主源 ak.stock_zh_a_hist 不可用(%s)，尝试 westock-data 兜底...",
+                    code,
+                    primary_err,
+                )
+                fb_df = client.fetch_kline_df(
+                    code=code,
+                    market=None,
+                    period="day",
+                    limit=10,
+                    fq="qfq",
+                    start_date=date_str,
+                    end_date=date_str,
+                )
+                if fb_df is not None and not fb_df.empty:
+                    self.logger.info("股票 %s 已通过 westock-data 兜底获取日线成功", code)
+                    return fb_df
+        except Exception as fb_err:
+            self.logger.warning("股票 %s westock-data 兜底也失败: %s", code, fb_err)
+
+        if primary_err == "返回空数据":
+            return pd.DataFrame()
+        raise RuntimeError(f"ak.stock_zh_a_hist 失败且 westock-data 兜底不可用: {primary_err}")
     
     def collect_quotes(self, date_str: str) -> Tuple[int, int]:
         """

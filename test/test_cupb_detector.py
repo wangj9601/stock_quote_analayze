@@ -224,3 +224,71 @@ def test_invalidate_on_lower_low_after_handle():
     hit = detect_cup_bottom(bars, pattern_cfg=cfg)
     if hit is not None:
         assert hit["status"] in ("forming", "invalidated", "confirmed")
+
+
+def test_parse_cfg_defaults_and_zero_preserved():
+    from backend_core.strategies.cup_bottom.detector import _parse_cfg
+
+    parsed_default = _parse_cfg({})
+    assert parsed_default["cup_depth_max"] == 0.45
+
+    parsed_zero = _parse_cfg({"confirm_buffer_pct": 0.0, "lower_low_tol_pct": 0.0})
+    assert parsed_zero["confirm_buffer_pct"] == 0.0
+    assert parsed_zero["lower_low_tol_pct"] == 0.0
+
+
+def test_single_breakout_buffer_not_doubled():
+    """confirm_buffer_pct=0.005 时，rim * 1.007 应直接确认突破（不应被双重 0.5% 缓冲拦下）。"""
+    cfg = _test_cfg()
+    cfg["confirm_buffer_pct"] = 0.005
+    bars = _bars_cup(breakout=False)
+    hit0 = detect_cup_bottom(bars, pattern_cfg=cfg)
+    assert hit0 is not None
+    rim = float(hit0["rim"])
+    bars.append(
+        {
+            "date": "2025-02-10",
+            "high": rim * 1.009,
+            "low": rim * 0.995,
+            "close": rim * 1.007,
+            "volume": 2.0e6,
+        }
+    )
+    hit = detect_cup_bottom(bars, pattern_cfg=cfg)
+    assert hit is not None
+    assert hit["status"] == "confirmed"
+    assert hit["dist_to_rim_pct"] is not None
+    assert hit["extended_pivot"] is False
+
+
+def test_forming_breakout_expand_false_when_volume_enabled():
+    """未突破（forming）时 breakout_expand 不得默认 True 白送 1 分。"""
+    cfg = _test_cfg()
+    cfg["volume"] = {"enabled": True, "ma_window": 50}
+    hit = detect_cup_bottom(_bars_cup(breakout=False), pattern_cfg=cfg)
+    assert hit is not None
+    assert hit["status"] == "forming"
+    assert hit["volume_flags"]["breakout_expand"] is False
+    assert hit["extended_pivot"] is None
+
+
+def test_extended_pivot_flagged_above_5pct():
+    cfg = _test_cfg()
+    bars = _bars_cup(breakout=False)
+    hit0 = detect_cup_bottom(bars, pattern_cfg=cfg)
+    assert hit0 is not None
+    rim = float(hit0["rim"])
+    bars.append(
+        {
+            "date": "2025-02-10",
+            "high": rim * 1.12,
+            "low": rim * 1.01,
+            "close": rim * 1.10,
+            "volume": 3.0e6,
+        }
+    )
+    hit = detect_cup_bottom(bars, pattern_cfg=cfg)
+    assert hit is not None
+    assert hit["status"] == "confirmed"
+    assert hit["dist_to_rim_pct"] >= 5.0
+    assert hit["extended_pivot"] is True
