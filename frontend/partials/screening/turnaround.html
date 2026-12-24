@@ -1,0 +1,77 @@
+<div id="turnaround-content" class="strategy-content">
+    <div class="gms-integrated-head">
+        <p class="gms-integrated-hint">
+            困境反转独立策略：基本面硬排雷 + 财报造血/拐点（营收、毛利率环比、经营现金流、资产负债率、扣除后营收等）+ 威科夫放量滞跌/箱体吸筹 + SMC（Spring 扫荡收回 / 看涨 CHoCH / 回踩 OB 确认）。默认读取预计算表 <code>turnaround_signal_trace</code>。
+        </p>
+    </div>
+
+    <div class="params-section">
+        <div class="param-group">
+            <label for="turnaroundDate">基准日</label>
+            <input type="date" id="turnaroundDate" class="param-input" title="留空取最新预计算交易日">
+        </div>
+        <div class="param-group">
+            <label for="turnaroundStage">信号阶段</label>
+            <select id="turnaroundStage" class="param-input">
+                <option value="">全部阶段</option>
+                <option value="TURNAROUND_OB_RETEST">回踩OB确认买点</option>
+                <option value="TURNAROUND_CHOCH_CONFIRM">右侧CHoCH确认</option>
+                <option value="TURNAROUND_SPRING">震仓收回观察</option>
+                <option value="TURNAROUND_WATCH">底部吸筹观察</option>
+            </select>
+        </div>
+        <div class="param-group">
+            <label for="turnaroundMinScore">最低总分</label>
+            <input type="number" id="turnaroundMinScore" class="param-input" min="0" max="100" step="1" value="45" style="width:90px;">
+        </div>
+        <div class="param-group">
+            <label for="turnaroundCodes">指定代码</label>
+            <input type="text" id="turnaroundCodes" class="param-input" placeholder="可选，如 600755,600989">
+        </div>
+        <div class="param-group param-group-check">
+            <label title="默认只读 turnaround_signal_trace 预计算结果，速度最快"><input type="checkbox" id="turnaroundTraceOnly" checked> 优先读预计算</label>
+        </div>
+        <div class="param-actions">
+            <button type="button" id="turnaroundRefreshBtn" class="refresh-btn">刷新筛选</button>
+            <button type="button" id="turnaroundPrecomputeBtn" class="refresh-btn" title="在后台重新运行并写入 turnaround_signal_trace">更新预计算</button>
+        </div>
+    </div>
+
+    <div id="turnaroundCnBoardWrap" class="csb-cn-board-wrap">
+        <span class="csb-cn-board-label">A股板型（可多选）</span>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="turnaroundBoardSegment" value="MAIN" checked>主板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="turnaroundBoardSegment" value="SZ_SME">中小板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="turnaroundBoardSegment" value="CYB">创业板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="turnaroundBoardSegment" value="KCB">科创板</label>
+        <label class="csb-cn-board-opt"><input type="checkbox" name="turnaroundBoardSegment" value="BJ">北证</label>
+    </div>
+
+    <div id="turnaroundMetaBar" class="gms-meta-text" style="margin:8px 0; line-height:1.6;"></div>
+    <div id="turnaroundError" class="error-message" style="display:none;"></div>
+    <div id="turnaroundLoading" class="loading" style="display:none;">正在加载困境反转筛选结果...</div>
+
+    <div class="table-container">
+        <table class="stock-table" id="turnaroundTable">
+            <thead>
+                <tr>
+                    <th>代码</th>
+                    <th>名称</th>
+                    <th>行业</th>
+                    <th>信号阶段</th>
+                    <th>总分</th>
+                    <th>分项（基/吸/SMC）</th>
+                    <th>现价</th>
+                    <th>回撤 / 箱体振幅</th>
+                    <th>参考止损（风险）</th>
+                    <th>盈亏比</th>
+                    <th>核心依据</th>
+                </tr>
+            </thead>
+            <tbody id="turnaroundTableBody">
+                <tr>
+                    <td colspan="11" class="empty-state">点击「刷新筛选」查看困境反转候选股</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>

@@ -3609,3 +3609,47 @@ class SMCBacktestTrade(Base):
     detail = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.now, nullable=False)
 
+
+class StockFinancialRiskSnapshot(Base):
+    """A 股财务排雷风险快照（利润表/资产负债表/现金流/质押/审计意见），供垃圾股过滤层复用。"""
+
+    __tablename__ = "stock_financial_risk_snapshot"
+
+    code = Column(StockCodeTextPK(), primary_key=True, index=True)
+    report_date = Column(String(8), primary_key=True)  # YYYYMMDD 报告期
+    ann_date = Column(String(8), nullable=True)
+    report_type = Column(String(16), nullable=True)  # annual / quarterly
+    ts_code = Column(String(16), nullable=True)
+    source = Column(String(32), nullable=True)
+
+    # 利润表 / 退市红线（单位：元）
+    total_revenue = Column(Float, nullable=True)
+    revenue = Column(Float, nullable=True)
+    deducted_revenue = Column(Float, nullable=True)
+    total_profit = Column(Float, nullable=True)
+    net_profit = Column(Float, nullable=True)
+    deducted_net_profit = Column(Float, nullable=True)
+
+    # 资产负债表排雷（金额单位：元；比例单位：%）
+    total_assets = Column(Float, nullable=True)
+    total_liabilities = Column(Float, nullable=True)
+    net_assets = Column(Float, nullable=True)  # 归母股东权益合计
+    debt_to_asset_ratio = Column(Float, nullable=True)
+    monetary_funds = Column(Float, nullable=True)
+    short_term_debt = Column(Float, nullable=True)
+    accounts_receivable = Column(Float, nullable=True)
+    inventory = Column(Float, nullable=True)
+    goodwill = Column(Float, nullable=True)
+    goodwill_to_net_assets_ratio = Column(Float, nullable=True)
+
+    # 现金流量表（单位：元）
+    operating_cash_flow = Column(Float, nullable=True)
+
+    # 治理 / 审计 / 质押
+    pledge_ratio = Column(Float, nullable=True)  # %
+    audit_opinion = Column(String(64), nullable=True)
+    is_non_standard_audit = Column(Boolean, nullable=True, default=False)
+
+    update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+

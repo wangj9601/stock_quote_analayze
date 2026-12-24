@@ -99,6 +99,7 @@ const ScreeningPage = {
         smc: ['js/smc_score_detail.js?v=20261216-pattern-zh', 'js/smc_screening.js?v=20261217-cfgname', 'js/board_roles_panel.js'],
         sepa: ['js/sepa_screening.js?v=20261031-sepa'],
         cupb: ['js/cupb_screening.js?v=20261115-cupb-nolimit'],
+        turnaround: ['js/turnaround_screening.js?v=20261223-init'],
     },
 
     // 初始化
@@ -131,7 +132,7 @@ const ScreeningPage = {
             return 'volume-shrink-breakout';
         }
         const allowed = new Set([
-            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb',
+            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb', 'turnaround',
             'volume-shrink-breakout', 'one-yang-three-lines',
             'cyb-midline', 'high-tight-flag'
         ]);
@@ -231,6 +232,9 @@ const ScreeningPage = {
         }
         if (strategy === 'cupb' && window.CupbScreening && typeof window.CupbScreening.init === 'function') {
             window.CupbScreening.init();
+        }
+        if (strategy === 'turnaround' && window.TurnaroundScreening && typeof window.TurnaroundScreening.init === 'function') {
+            window.TurnaroundScreening.init();
         }
         if (strategy === 'one-yang-three-lines' && !this._oneYangWidgetsReady) {
             this._oneYangWidgetsReady = true;
@@ -398,7 +402,7 @@ const ScreeningPage = {
             return;
         }
         const allowed = new Set([
-            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb',
+            'gms', 'rpe', 'urt', 'sbbr', 'csb', 'smc', 'canslim', 'sepa', 'cupb', 'turnaround',
             'volume-shrink-breakout', 'one-yang-three-lines',
             'cyb-midline', 'high-tight-flag'
         ]);

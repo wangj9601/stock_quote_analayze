@@ -12,7 +12,7 @@ import logging
 import asyncio
 import math
 import os
-from typing import Optional, Dict, Any, List, Union
+from typing import Optional, Dict, Any, List, Tuple, Union
 
 # PVFRS 选股为 CPU 密集型，允许较长超时（秒）；Nginx 的 proxy_read_timeout 需 >= 此值
 PVFRS_SCREENING_TIMEOUT = 300
@@ -5355,3 +5355,123 @@ async def get_csb_strategy(
             **extra_meta,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# 统一垃圾股排雷过滤工具（供本模块内全部选股策略复用）
+# ---------------------------------------------------------------------------
+
+def build_trash_filter_config(overrides: Optional[Dict[str, Any]] = None):
+    """构建垃圾股排雷配置，支持按策略覆盖默认阈值。"""
+    from backend_core.analysis.trash_stock_filter import TrashStockFilterConfig
+
+    cfg = TrashStockFilterConfig()
+    if isinstance(overrides, dict):
+        for k, v in overrides.items():
+            if hasattr(cfg, k) and v is not None:
+                setattr(cfg, k, v)
+    return cfg
+
+
+def apply_trash_filter_to_screening_items(
+    db: Session,
+    items: List[Dict[str, Any]],
+    *,
+    trash_mode: str = "hard",
+    exclude_trash: Optional[Union[str, int, bool]] = None,
+    code_key: str = "code",
+    name_key: str = "name",
+    price_key: Optional[str] = None,
+    asof_date: Optional[str] = None,
+    config_overrides: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """
+    统一供全部选股策略复用的垃圾股排雷过滤入口：
+    - 默认 `trash_mode="hard"`：硬过滤直接剔除高危标的，同时给保留标的打上风险提示标签。
+    - `trash_mode="shadow"`：保留全部股票，仅附加风险等级/分数/标签/是否命中硬过滤。
+    - `exclude_trash=0/false`：完全跳过排雷过滤。
+    """
+    from backend_core.analysis.trash_stock_filter import apply_trash_stock_filter
+
+    if exclude_trash is not None and not _qflag(exclude_trash, default=True):
+        eff_mode = "off"
+    else:
+        eff_mode = str(trash_mode or "hard").strip().lower()
+        if eff_mode not in ("hard", "shadow", "off"):
+            eff_mode = "hard"
+
+    cfg = build_trash_filter_config(config_overrides)
+    try:
+        return apply_trash_stock_filter(
+            db,
+            items,
+            code_key=code_key,
+            name_key=name_key,
+            price_key=price_key,
+            asof_date=asof_date,
+            mode=eff_mode,
+            config=cfg,
+        )
+    except Exception as e:
+        logger.warning("apply_trash_filter_to_screening_items failed (fail-open): %s", e)
+        return list(items), {
+            "mode": eff_mode,
+            "input_count": len(items),
+            "output_count": len(items),
+            "blocked_count": 0,
+            "warned_count": 0,
+            "error": str(e),
+        }
+
+
+@router.get("/trash-filter/config")
+async def get_trash_filter_config():
+    """查询垃圾股排雷默认阈值与规则说明。"""
+    from dataclasses import asdict
+
+    cfg = build_trash_filter_config()
+    return JSONResponse(
+        {
+            "success": True,
+            "default_mode": "hard",
+            "supported_modes": ["hard", "shadow", "off"],
+            "config": asdict(cfg),
+        }
+    )
+
+
+@router.post("/trash-filter/evaluate")
+async def evaluate_trash_filter_endpoint(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+):
+    """对任意股票列表执行统一垃圾股排雷打标 / 硬过滤。"""
+    raw_items = payload.get("items")
+    codes = payload.get("codes")
+    if not raw_items and isinstance(codes, list):
+        raw_items = [{"code": str(c).strip()} for c in codes if str(c).strip()]
+    if not isinstance(raw_items, list):
+        raise HTTPException(status_code=400, detail="items 或 codes 必须为列表")
+
+    trash_mode = str(payload.get("trash_mode") or payload.get("mode") or "hard").strip().lower()
+    asof_date = payload.get("asof_date")
+    config_overrides = payload.get("config") if isinstance(payload.get("config"), dict) else None
+
+    filtered, stats = apply_trash_filter_to_screening_items(
+        db,
+        raw_items,
+        trash_mode=trash_mode,
+        code_key=str(payload.get("code_key") or "code"),
+        name_key=str(payload.get("name_key") or "name"),
+        price_key=payload.get("price_key"),
+        asof_date=asof_date,
+        config_overrides=config_overrides,
+    )
+    return JSONResponse(
+        {
+            "success": True,
+            "data": filtered,
+            "stats": stats,
+        }
+    )
+

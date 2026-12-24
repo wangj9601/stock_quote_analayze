@@ -162,6 +162,13 @@ except ImportError as e:
     smc_strategy_frontend_router = None
 
 try:
+    from .stock.turnaround_frontend_routes import router as turnaround_frontend_router
+    print("turnaround_frontend_router 导入成功")
+except ImportError as e:
+    print(f"turnaround_frontend_router 导入失败: {e}")
+    turnaround_frontend_router = None
+
+try:
     from .stock.urt_public_frontend_routes import router as urt_public_frontend_router
     print("urt_public_frontend_router 导入成功")
 except ImportError as e:
@@ -630,6 +637,10 @@ app.add_middleware(
 
 # 添加请求日志中间件 — 在 CORS 之后
 app.add_middleware(RequestLoggingMiddleware)
+
+# 全策略统一垃圾股排雷中间件（支持 exclude_trash / trash_mode 查询参数）
+from backend_api.trash_filter_middleware import TrashStockFilterMiddleware
+app.add_middleware(TrashStockFilterMiddleware)
 
 # 在任何 include_router 之前注册：避免与其它路由冲突；路径唯一，便于排查（需管理员鉴权）
 @app.get("/api/_debug/orm-stock-code-pg-check")
@@ -1390,6 +1401,10 @@ if csb_frontend_router is not None:
 if smc_strategy_frontend_router is not None:
     app.include_router(smc_strategy_frontend_router)
     print("SMC Strategy frontend 路由注册成功 (/api/stock/smc-strategy/*)")
+
+if turnaround_frontend_router is not None:
+    app.include_router(turnaround_frontend_router)
+    print("Turnaround Strategy frontend 路由注册成功 (/api/stock/turnaround/*)")
 
 if urt_public_frontend_router is not None:
     app.include_router(urt_public_frontend_router)
