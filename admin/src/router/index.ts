@@ -124,6 +124,11 @@ const routes = [
         component: () => import('@/views/CupbManagementView.vue')
       },
       {
+        path: 'turnaround-veto',
+        name: 'TurnaroundVeto',
+        component: () => import('@/views/TurnaroundVetoView.vue')
+      },
+      {
         path: 'rpe-management',
         name: 'RPEManagement',
         component: () => import('@/views/RPEManagementView.vue')
@@ -147,6 +152,11 @@ const routes = [
         path: 'smc-events',
         name: 'SmcEvents',
         component: () => import('@/views/SmcEventsView.vue')
+      },
+      {
+        path: 'smc-monthly-observe',
+        name: 'SmcMonthlyObserve',
+        component: () => import('@/views/SmcMonthlyObserveView.vue')
       },
       {
         path: 'smc-liquidity',

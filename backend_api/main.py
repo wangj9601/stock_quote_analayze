@@ -1253,6 +1253,17 @@ except Exception as e:
 if cupb_admin_router is not None:
     app.include_router(cupb_admin_router)
     print("CUPB admin 路由注册成功 (/api/admin/cupb)")
+
+try:
+    from backend_api.admin.turnaround_admin_routes import router as turnaround_admin_router
+    print("turnaround_admin_router 导入成功")
+except Exception as e:
+    print(f"turnaround_admin_router 导入失败: {e}")
+    turnaround_admin_router = None
+
+if turnaround_admin_router is not None:
+    app.include_router(turnaround_admin_router)
+    print("Turnaround admin 路由注册成功 (/api/admin/turnaround)")
 else:
     print("CUPB admin 路由未注册")
 
@@ -1349,6 +1360,21 @@ if smc_thirdparty_admin_router is not None:
     print("SMC 第三方组件 admin 路由注册成功 (/api/admin/smc-thirdparty)")
 else:
     print("SMC 第三方组件 admin 路由未注册")
+
+try:
+    from backend_api.admin.smc_monthly_observe_routes import (
+        router as smc_monthly_observe_router,
+    )
+    print("smc_monthly_observe_router 导入成功")
+except Exception as e:
+    print(f"smc_monthly_observe_router 导入失败: {e}")
+    smc_monthly_observe_router = None
+
+if smc_monthly_observe_router is not None:
+    app.include_router(smc_monthly_observe_router)
+    print("SMC 月线OB/FVG观察 admin 路由注册成功 (/api/admin/smc-monthly-observe)")
+else:
+    print("SMC 月线OB/FVG观察 admin 路由未注册")
 
 # 环境数据同步（生产网关 + 管理端包装）
 try:

@@ -21,6 +21,7 @@ from .signal_storage import (
     ensure_turnaround_tables,
     finish_precompute_run,
     upsert_turnaround_traces,
+    upsert_turnaround_vetoes,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,13 @@ def run_turnaround_precompute(
             results=results,
             replace_date=True,
         )
+        vetoes = list(report.get("veto_items") or [])
+        saved_vetoes = upsert_turnaround_vetoes(
+            db,
+            trade_date=ref_date,
+            vetoes=vetoes,
+            replace_date=True,
+        )
         dur = time.time() - t0
         finish_precompute_run(
             db,
@@ -83,13 +91,14 @@ def run_turnaround_precompute(
             saved_count=saved,
             duration_sec=dur,
         )
-        logger.info("困境反转预计算完成: date=%s saved=%d dur=%.1fs", ref_date, saved, dur)
+        logger.info("困境反转预计算完成: date=%s saved=%d vetoes=%d dur=%.1fs", ref_date, saved, saved_vetoes, dur)
         return {
             "ok": True,
             "run_id": run_id,
             "trade_date": ref_date,
             "boards": board_list,
             "saved": saved,
+            "saved_vetoes": saved_vetoes,
             "duration_sec": round(dur, 2),
             "funnel_stats": funnel,
         }

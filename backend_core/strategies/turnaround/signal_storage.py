@@ -73,6 +73,23 @@ CREATE TABLE IF NOT EXISTS turnaround_precompute_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_turnaround_runs_date
     ON turnaround_precompute_runs (trade_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS turnaround_veto_trace (
+    trade_date VARCHAR(10) NOT NULL,
+    code VARCHAR(16) NOT NULL,
+    name VARCHAR(64),
+    industry VARCHAR(64),
+    board_segment VARCHAR(16),
+    primary_category VARCHAR(32),
+    primary_reason TEXT,
+    categories JSONB,
+    veto_reasons JSONB,
+    fundamental_summary JSONB,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (trade_date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_turnaround_veto_date_cat
+    ON turnaround_veto_trace (trade_date DESC, primary_category);
 """
 
 
@@ -402,6 +419,253 @@ def latest_precompute_run(db: Session) -> Optional[Dict[str, Any]]:
         "funnel": row["funnel_json"] if isinstance(row["funnel_json"], dict) else None,
         "started_at": row["started_at"].isoformat(timespec="seconds") if row["started_at"] else None,
         "finished_at": row["finished_at"].isoformat(timespec="seconds") if row["finished_at"] else None,
+    }
+
+
+def classify_veto_reason(reason: str) -> str:
+    """将单条基本面否决原因归类为统一标签，便于管理端筛选统计。"""
+    s = str(reason or "")
+    if "ST" in s or "退市风险股" in s:
+        return "ST/退市"
+    if "高风险公告" in s:
+        return "高风险公告"
+    if "审计机构变更" in s:
+        return "审计机构变更"
+    if "非标审计" in s:
+        return "非标审计"
+    if "退市红线" in s:
+        return "营收退市红线"
+    if "质押率" in s:
+        return "大股东高质押"
+    if "商誉" in s:
+        return "高商誉"
+    if "存贷双高" in s:
+        return "存贷双高"
+    if "现金流" in s:
+        return "连续负现金流"
+    if "负债率" in s:
+        return "高负债"
+    if "毛利率为负" in s:
+        return "负毛利"
+    if "营收深度崩塌" in s:
+        return "营收深度崩塌"
+    return "其他"
+
+
+def upsert_turnaround_vetoes(
+    db: Session,
+    *,
+    trade_date: str,
+    vetoes: Sequence[Dict[str, Any]],
+    replace_date: bool = True,
+) -> int:
+    """批量写入指定交易日被基本面一票否决（垃圾股排雷）的股票明细。"""
+    ensure_turnaround_tables(db)
+    td = str(trade_date)[:10]
+    if replace_date:
+        db.execute(text("DELETE FROM turnaround_veto_trace WHERE trade_date = :td"), {"td": td})
+
+    sql = text(
+        """
+        INSERT INTO turnaround_veto_trace (
+            trade_date, code, name, industry, board_segment,
+            primary_category, primary_reason, categories, veto_reasons,
+            fundamental_summary, updated_at
+        ) VALUES (
+            :trade_date, :code, :name, :industry, :board_segment,
+            :primary_category, :primary_reason,
+            CAST(:categories AS JSONB), CAST(:veto_reasons AS JSONB),
+            CAST(:fundamental_summary AS JSONB), CURRENT_TIMESTAMP
+        )
+        ON CONFLICT (trade_date, code) DO UPDATE SET
+            name = EXCLUDED.name,
+            industry = EXCLUDED.industry,
+            board_segment = EXCLUDED.board_segment,
+            primary_category = EXCLUDED.primary_category,
+            primary_reason = EXCLUDED.primary_reason,
+            categories = EXCLUDED.categories,
+            veto_reasons = EXCLUDED.veto_reasons,
+            fundamental_summary = EXCLUDED.fundamental_summary,
+            updated_at = CURRENT_TIMESTAMP
+        """
+    )
+
+    count = 0
+    for item in vetoes:
+        code = str(item.get("code") or "").strip()
+        if not code:
+            continue
+        reasons = [str(x) for x in (item.get("reject_reasons") or []) if x]
+        cats = list(dict.fromkeys(classify_veto_reason(r) for r in reasons)) or ["其他"]
+        fund = item.get("fundamental") or {}
+        summary = {
+            "fina_summary": fund.get("fina_summary"),
+            "notice_summary": fund.get("notice_summary"),
+            "risk_notes": fund.get("risk_notes") or [],
+            "missing_fields": fund.get("missing_fields") or [],
+        }
+        db.execute(
+            sql,
+            {
+                "trade_date": td,
+                "code": code,
+                "name": str(item.get("name") or "")[:64],
+                "industry": str(item.get("industry") or "")[:64],
+                "board_segment": _board_segment(code),
+                "primary_category": cats[0],
+                "primary_reason": reasons[0] if reasons else "",
+                "categories": json.dumps(cats, ensure_ascii=False),
+                "veto_reasons": json.dumps(reasons, ensure_ascii=False),
+                "fundamental_summary": json.dumps(summary, ensure_ascii=False, default=str),
+            },
+        )
+        count += 1
+    db.commit()
+    return count
+
+
+def get_veto_summary(db: Session, *, trade_date: Optional[str] = None) -> Dict[str, Any]:
+    """统计指定交易日的垃圾股排雷总数与各否决分类分布。"""
+    ensure_turnaround_tables(db)
+    dates_rows = db.execute(
+        text("SELECT DISTINCT trade_date FROM turnaround_veto_trace ORDER BY trade_date DESC LIMIT 20")
+    ).fetchall()
+    available_dates = [str(r[0]) for r in dates_rows if r[0]]
+    td = str(trade_date)[:10] if trade_date else (available_dates[0] if available_dates else None)
+    if not td:
+        return {
+            "trade_date": None,
+            "available_dates": [],
+            "total": 0,
+            "categories": [],
+        }
+
+    total = int(
+        db.execute(
+            text("SELECT COUNT(*) FROM turnaround_veto_trace WHERE trade_date = :td"),
+            {"td": td},
+        ).scalar()
+        or 0
+    )
+    cat_rows = db.execute(
+        text(
+            """
+            SELECT primary_category AS category, COUNT(*) AS cnt
+            FROM turnaround_veto_trace
+            WHERE trade_date = :td
+            GROUP BY primary_category
+            ORDER BY cnt DESC
+            """
+        ),
+        {"td": td},
+    ).mappings().all()
+    # 同时统计包含在多标签 categories 中的命中次数（便于过滤精确对齐）
+    all_rows = db.execute(
+        text("SELECT categories FROM turnaround_veto_trace WHERE trade_date = :td"),
+        {"td": td},
+    ).fetchall()
+    multi_counts: Dict[str, int] = {}
+    for (cats,) in all_rows:
+        if isinstance(cats, list):
+            for c in cats:
+                cs = str(c)
+                multi_counts[cs] = multi_counts.get(cs, 0) + 1
+    categories = [
+        {"category": str(k), "count": int(v)}
+        for k, v in sorted(multi_counts.items(), key=lambda kv: kv[1], reverse=True)
+    ] if multi_counts else [
+        {"category": str(r["category"]), "count": int(r["cnt"])} for r in cat_rows
+    ]
+    return {
+        "trade_date": td,
+        "available_dates": available_dates,
+        "total": total,
+        "categories": categories,
+    }
+
+
+def query_turnaround_vetoes(
+    db: Session,
+    *,
+    trade_date: Optional[str] = None,
+    keyword: Optional[str] = None,
+    category: Optional[str] = None,
+    board_segments: Optional[Sequence[str]] = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> Dict[str, Any]:
+    """分页查询管理端垃圾股排雷明细。"""
+    ensure_turnaround_tables(db)
+    td = str(trade_date)[:10] if trade_date else None
+    if not td:
+        td = db.execute(text("SELECT MAX(trade_date) FROM turnaround_veto_trace")).scalar()
+    if not td:
+        return {"trade_date": None, "total": 0, "page": 1, "page_size": page_size, "items": []}
+
+    where = ["trade_date = :td"]
+    params: Dict[str, Any] = {"td": td}
+    expanding: List[Any] = []
+
+    kw = str(keyword or "").strip()
+    if kw:
+        where.append("(code ILIKE :kw OR name ILIKE :kw OR primary_reason ILIKE :kw OR industry ILIKE :kw)")
+        params["kw"] = f"%{kw}%"
+
+    cat = str(category or "").strip()
+    if cat:
+        where.append("categories ? :cat")
+        params["cat"] = cat
+
+    segs = [str(s).strip().upper() for s in (board_segments or []) if str(s).strip() and str(s).strip().upper() != "ALL"]
+    if segs:
+        where.append("board_segment IN :segs")
+        params["segs"] = segs
+        expanding.append(bindparam("segs", expanding=True))
+
+    where_sql = " AND ".join(where)
+    count_stmt = text(f"SELECT COUNT(*) FROM turnaround_veto_trace WHERE {where_sql}")
+    if expanding:
+        count_stmt = count_stmt.bindparams(*expanding)
+    total = int(db.execute(count_stmt, params).scalar() or 0)
+
+    ps = max(1, min(int(page_size), 200))
+    pg = max(1, int(page))
+    offset = (pg - 1) * ps
+    params["lim"] = ps
+    params["off"] = offset
+
+    data_stmt = text(
+        f"SELECT * FROM turnaround_veto_trace "
+        f"WHERE {where_sql} "
+        f"ORDER BY primary_category ASC, code ASC "
+        f"LIMIT :lim OFFSET :off"
+    )
+    if expanding:
+        data_stmt = data_stmt.bindparams(*expanding)
+    rows = db.execute(data_stmt, params).mappings().all()
+
+    items = [
+        {
+            "trade_date": r["trade_date"],
+            "code": r["code"],
+            "name": r["name"] or "",
+            "industry": r["industry"] or "",
+            "board_segment": r["board_segment"] or "",
+            "primary_category": r["primary_category"] or "",
+            "primary_reason": r["primary_reason"] or "",
+            "categories": r["categories"] if isinstance(r["categories"], list) else [],
+            "veto_reasons": r["veto_reasons"] if isinstance(r["veto_reasons"], list) else [],
+            "fundamental_summary": r["fundamental_summary"] if isinstance(r["fundamental_summary"], dict) else {},
+            "updated_at": r["updated_at"].isoformat(timespec="seconds") if r["updated_at"] else None,
+        }
+        for r in rows
+    ]
+    return {
+        "trade_date": td,
+        "total": total,
+        "page": pg,
+        "page_size": ps,
+        "items": items,
     }
 
 

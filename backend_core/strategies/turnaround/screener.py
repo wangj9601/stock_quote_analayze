@@ -151,6 +151,7 @@ class TurnaroundScreener:
             "stage_counts": {},
         }
         hits: List[Dict[str, Any]] = []
+        veto_items: List[Dict[str, Any]] = []
 
         # 按 long_lookback_bars 估算自然日缓冲（1 交易日约 1.5 自然日 + 余量）
         long_lb = int(self.cfg.get("long_lookback_bars", 250))
@@ -194,6 +195,15 @@ class TurnaroundScreener:
                     bl = res.get("blocked_layer")
                     if bl == "fundamental_veto":
                         funnel["fundamental_veto"] += 1
+                        veto_items.append(
+                            {
+                                "code": res["code"],
+                                "name": res.get("name", ""),
+                                "industry": res.get("industry", ""),
+                                "reject_reasons": res.get("reject_reasons") or [],
+                                "fundamental": res.get("fundamental") or {},
+                            }
+                        )
                     elif bl == "wyckoff_smc_reject" or bl == "wyckoff_smc_structure":
                         funnel["wyckoff_smc_reject"] += 1
                     else:
@@ -222,6 +232,7 @@ class TurnaroundScreener:
             },
             "funnel_stats": funnel,
             "results": hits[:max_results],
+            "veto_items": veto_items,
         }
 
 

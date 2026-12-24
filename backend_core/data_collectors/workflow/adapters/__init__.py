@@ -1853,3 +1853,64 @@ def exec_smc_liquidity_pools_cn(ctx: WorkflowContext) -> NodeResult:
     except Exception as e:
         logger.exception("%s 异常", display_name)
         return NodeResult.fail(str(e), message=f"{display_name}失败")
+
+
+def exec_smc_monthly_zone_observe_cn(ctx: WorkflowContext) -> NodeResult:
+    """SMC 月线看涨 OB/FVG 观察(A股)：每日收盘后扫描全 A 股接近或进入已收盘月线看涨 OB/FVG 的股票。"""
+    display_name = "SMC月线OB/FVG观察(A股)"
+    trade_date: Optional[str] = None
+    stock_codes: Optional[list] = None
+    max_near_pct: float = 15.0
+    force = False
+
+    for src in (ctx.node_params, ctx.params):
+        if not src or not isinstance(src, dict):
+            continue
+        if not trade_date and src.get("trade_date"):
+            trade_date = str(src.get("trade_date")).strip()[:10]
+        if stock_codes is None and src.get("stock_codes"):
+            stock_codes = _parse_optional_codes(src.get("stock_codes"))
+        if src.get("max_near_pct") is not None:
+            try:
+                max_near_pct = max(1.0, min(30.0, float(src.get("max_near_pct"))))
+            except (TypeError, ValueError):
+                pass
+        if str(src.get("force") or "").strip().lower() in ("1", "true", "yes", "y", "on") or src.get("force") is True:
+            force = True
+
+    explicit_date = bool(trade_date)
+    if not explicit_date and not force and cn_session_closed_today():
+        return NodeResult.skip(f"A股休市，跳过{display_name}")
+    if not explicit_date and not force and not _env_bool("ENABLE_SMC_MONTHLY_ZONE_OBSERVE", True):
+        return NodeResult.skip("SMC月线OB/FVG观察已禁用（ENABLE_SMC_MONTHLY_ZONE_OBSERVE=false）")
+
+    from backend_core.analysis.smc_events.monthly_zone_observer import (
+        scan_monthly_bullish_zones,
+    )
+    from backend_core.database.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        result = scan_monthly_bullish_zones(
+            db,
+            trade_date=trade_date,
+            stock_codes=stock_codes,
+            max_near_pct=max_near_pct,
+            persist=True,
+        )
+        msg = (
+            f"{display_name}完成：{result['trade_date']}（已收盘月 {result['closed_month_end']}），"
+            f"共 {result['total_stocks']} 只，命中 {result['hits']} 只"
+            f"（已进入 {result['inside']} / 接近 {result['near']} / 共振 {result['resonance']}），"
+            f"耗时 {result['elapsed_sec']}s"
+        )
+        return NodeResult.ok(msg, data=result)
+    except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        logger.exception("%s 异常", display_name)
+        return NodeResult.fail(str(e), message=f"{display_name}失败")
+    finally:
+        db.close()

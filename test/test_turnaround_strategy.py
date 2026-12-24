@@ -272,3 +272,21 @@ def test_non_standard_audit_and_gross_margin_parser():
     assert rows[0]["debt_to_asset_ratio"] == 40.0
     assert rows[0]["operating_cash_flow"] == 220.0
 
+
+def test_classify_veto_reason_categories():
+    from backend_core.strategies.turnaround.signal_storage import classify_veto_reason
+
+    assert classify_veto_reason("ST/退市风险股（*ST某股）") == "ST/退市"
+    assert classify_veto_reason("高风险公告[立案]: 立案告知书") == "高风险公告"
+    assert classify_veto_reason("审计机构变更公告[变更会计师事务所]: xxx") == "审计机构变更"
+    assert classify_veto_reason("非标审计意见（保留意见）") == "非标审计"
+    assert classify_veto_reason("营收逼近退市红线（2.10亿 < 4.0亿）") == "营收退市红线"
+    assert classify_veto_reason("大股东质押率过高（75.0% > 60%）") == "大股东高质押"
+    assert classify_veto_reason("商誉占比过高（45.0% > 30%）") == "高商誉"
+    assert classify_veto_reason("疑似存贷双高（货币资金/总资产=0.30, 有息负债/总资产=0.32）") == "存贷双高"
+    assert classify_veto_reason("经营性现金流连续3年为负") == "连续负现金流"
+    assert classify_veto_reason("资产负债率过高（82.0% > 65%）") == "高负债"
+    assert classify_veto_reason("毛利率为负（-3.5%）") == "负毛利"
+    assert classify_veto_reason("单季营收深度崩塌（-48.0% < -35%）") == "营收深度崩塌"
+
+

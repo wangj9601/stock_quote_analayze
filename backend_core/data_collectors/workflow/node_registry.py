@@ -52,6 +52,7 @@ from backend_core.data_collectors.workflow.adapters import (
     exec_smc_events_monthly_cn_board,
     exec_smc_events_monthly_cn_idx,
     exec_smc_liquidity_pools_cn,
+    exec_smc_monthly_zone_observe_cn,
     exec_fina_indicator_cn,
     exec_index_daily_cn,
     exec_rs_rating_cn,
@@ -603,6 +604,21 @@ NODE_DEFS: List[CollectionNodeDef] = [
         description=(
             "全市场 A 股日线扫荡池 Point-in-Time 快照写入 smc_liquidity_pool_snapshots"
             "（含 pools + answers）；一期仅 CN/daily；建议挂在 smc_events_cn 之后"
+        ),
+    ),
+    _n(
+        "smc_monthly_zone_observe_cn",
+        "SMC月线OB/FVG观察(A股)",
+        "strategy",
+        exec_smc_monthly_zone_observe_cn,
+        param_schema={
+            "trade_date": {"type": "string", "label": "基准交易日", "placeholder": "YYYY-MM-DD（留空取最新）"},
+            "max_near_pct": {"type": "number", "label": "入库接近上限(%)", "default": 15.0},
+            "force": {"type": "boolean", "label": "忽略休市强制执行", "default": False},
+        },
+        description=(
+            "全 A 股扫描股价接近或进入已收盘月线看涨 OB/FVG 价区的股票，"
+            "写入 smc_monthly_zone_observations；建议挂在 A 股日 K 与 SMC 月线事件之后"
         ),
     ),
     _n(
