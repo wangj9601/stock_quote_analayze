@@ -5,6 +5,7 @@ GMS 数据加载器
 
 import logging
 import os
+from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import bindparam, cast, String, text
@@ -12,6 +13,11 @@ from sqlalchemy import bindparam, cast, String, text
 logger = logging.getLogger(__name__)
 
 _GMS_BARS_BATCH_SIZE = max(50, int(os.getenv("GMS_BARS_BATCH_SIZE") or "500"))
+
+
+def _gms_fast_loader_enabled() -> bool:
+    raw = (os.getenv("GMS_FAST_LOADER") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
 
 
 class GMSDataLoader:
@@ -22,6 +28,170 @@ class GMSDataLoader:
         self.timeframe = (timeframe or "daily").strip().lower()
         if self.timeframe not in ("daily", "weekly"):
             self.timeframe = "daily"
+
+    def _indicator_table_name(self) -> str:
+        return (
+            "mean_frequency_resonance_indicators_weekly"
+            if self.timeframe == "weekly"
+            else "mean_frequency_resonance_indicators"
+        )
+
+    @staticmethod
+    def _row_tuple_to_indicator_dict(r: Any, fallback_date: str, fallback_mt: str, include_extra: bool = True) -> Dict[str, Any]:
+        delta = r[3] or 0.0
+        ma20_d = r[4] or 0.0
+        mavol20_m = r[10] or 0.0
+        eff_m20_m = r[11] or 0.0
+        ratio_d = r[12]
+        current_volume = eff_m20_m + mavol20_m if mavol20_m else 0.0
+        volume_ratio = (current_volume / mavol20_m) if (mavol20_m and mavol20_m > 0) else None
+        d = {
+            "code": r[0],
+            "date": str(r[1])[:10] if r[1] else fallback_date,
+            "market_type": r[2] or fallback_mt,
+            "macro_displacement_delta": delta,
+            "ma20_d": ma20_d,
+            "ratio_d20": r[5],
+            "ratio_d1": r[6],
+            "instant_deviation": r[7] or 0.0,
+            "rising_days_z": r[8] or 0,
+            "falling_days_f": r[9] or 0,
+            "mavol20_m": mavol20_m,
+            "efficiency_m20_minus_m": eff_m20_m,
+            "ratio_d": ratio_d,
+            "current_volume": current_volume,
+            "volume_ratio": volume_ratio,
+        }
+        if include_extra:
+            d["d1"] = r[13]
+            d["d1_date"] = r[14]
+            d["d20"] = r[15]
+            d["d20_date"] = r[16]
+            d["ma60_d"] = r[17]
+        return d
+
+    def _query_indicators_window_sql(
+        self,
+        codes: List[str],
+        date_str: str,
+        market_type: str,
+        *,
+        limit_per_code: int,
+        min_date: Optional[str],
+        exact_date: bool = False,
+    ) -> List[Any]:
+        if not codes:
+            return []
+        table = self._indicator_table_name()
+        cols = (
+            "code, date, market_type, macro_displacement_delta, ma20_d, "
+            "ratio_d20, ratio_d1, instant_deviation, rising_days_z, falling_days_f, "
+            "mavol20_m, efficiency_m20_minus_m, bias, d1, d1_date, d20, d20_date, ma60_d"
+        )
+        params: Dict[str, Any] = {"codes": list(codes), "d": date_str, "mt": market_type}
+        if exact_date:
+            sql = text(
+                f"""
+                SELECT {cols}
+                FROM {table}
+                WHERE code IN :codes
+                  AND date = :d
+                  AND market_type = :mt
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            return self.db.execute(sql, params).fetchall()
+
+        min_clause = ""
+        if min_date:
+            min_clause = "AND date >= :min_d"
+            params["min_d"] = min_date
+        params["lim"] = int(limit_per_code)
+        sql = text(
+            f"""
+            SELECT {cols}
+            FROM (
+                SELECT {cols},
+                       ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
+                FROM {table}
+                WHERE code IN :codes
+                  AND date <= :d
+                  {min_clause}
+                  AND market_type = :mt
+            ) t
+            WHERE rn <= :lim
+            ORDER BY code ASC, date DESC
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        return self.db.execute(sql, params).fetchall()
+
+    def _load_indicators_fast_sql(
+        self,
+        codes: List[str],
+        date_str: str,
+        market_type: str,
+        *,
+        use_latest_per_stock: bool,
+    ) -> List[Dict[str, Any]]:
+        if not use_latest_per_stock:
+            rows = self._query_indicators_window_sql(
+                codes, date_str, market_type, limit_per_code=1, min_date=None, exact_date=True
+            )
+            return [self._row_tuple_to_indicator_dict(r, date_str, market_type, True) for r in rows]
+
+        lookback = 180 if self.timeframe == "weekly" else 45
+        try:
+            min_date = (datetime.strptime(date_str, "%Y-%m-%d") - timedelta(days=lookback)).strftime("%Y-%m-%d")
+        except ValueError:
+            min_date = None
+        rows = self._query_indicators_window_sql(
+            codes, date_str, market_type, limit_per_code=1, min_date=min_date, exact_date=False
+        )
+        found_codes = {str(r[0]) for r in rows}
+        # 对极少数长期停牌未落在 45 天窗口内的股票，回退无下界补查，保证 0 遗漏
+        if min_date is not None:
+            missing = [c for c in codes if str(c) not in found_codes]
+            if missing:
+                rows.extend(
+                    self._query_indicators_window_sql(
+                        missing, date_str, market_type, limit_per_code=1, min_date=None, exact_date=False
+                    )
+                )
+        return [self._row_tuple_to_indicator_dict(r, date_str, market_type, True) for r in rows]
+
+    def _load_indicators_multi_day_fast_sql(
+        self,
+        codes: List[str],
+        end_dt: str,
+        market_type: str,
+        *,
+        days: int,
+    ) -> List[Dict[str, Any]]:
+        lookback = max(180 if self.timeframe == "weekly" else 45, int(days) * (14 if self.timeframe == "weekly" else 5))
+        try:
+            min_date = (datetime.strptime(end_dt, "%Y-%m-%d") - timedelta(days=lookback)).strftime("%Y-%m-%d")
+        except ValueError:
+            min_date = None
+        rows = self._query_indicators_window_sql(
+            codes, end_dt, market_type, limit_per_code=days, min_date=min_date, exact_date=False
+        )
+        count_by_code: Dict[str, int] = {}
+        for r in rows:
+            c = str(r[0])
+            count_by_code[c] = count_by_code.get(c, 0) + 1
+        # 仅对窗口内不足 days 行的极少数股票回退补查，保证与全历史查询 100% 等价
+        if min_date is not None:
+            incomplete = [c for c in codes if count_by_code.get(str(c), 0) < days]
+            if incomplete:
+                incomplete_set = {str(c) for c in incomplete}
+                rows = [r for r in rows if str(r[0]) not in incomplete_set]
+                rows.extend(
+                    self._query_indicators_window_sql(
+                        incomplete, end_dt, market_type, limit_per_code=days, min_date=None, exact_date=False
+                    )
+                )
+        result = [self._row_tuple_to_indicator_dict(r, "", market_type, False) for r in rows]
+        result.sort(key=lambda x: (x["code"], x["date"]))
+        return result
 
     def _indicator_model(self):
         if self.timeframe == "weekly":
@@ -63,76 +233,84 @@ class GMSDataLoader:
             MeanFrequencyResonanceIndicators = self._indicator_model()
 
             date_str = str(date).strip()[:10]
-            if use_latest_per_stock:
-                # 每只股票取 date <= date_str 的最近一条记录（无当天数据则用最近可用日）
-                query = (
-                    self.db.query(MeanFrequencyResonanceIndicators)
-                    .filter(
+            if _gms_fast_loader_enabled():
+                result = self._load_indicators_fast_sql(
+                    codes,
+                    date_str,
+                    market_type,
+                    use_latest_per_stock=use_latest_per_stock,
+                )
+            else:
+                if use_latest_per_stock:
+                    # 每只股票取 date <= date_str 的最近一条记录（无当天数据则用最近可用日）
+                    query = (
+                        self.db.query(MeanFrequencyResonanceIndicators)
+                        .filter(
+                            MeanFrequencyResonanceIndicators.code.in_(codes),
+                            MeanFrequencyResonanceIndicators.date <= date_str,
+                            MeanFrequencyResonanceIndicators.market_type == market_type,
+                        )
+                        .order_by(
+                            MeanFrequencyResonanceIndicators.code,
+                            desc(MeanFrequencyResonanceIndicators.date),
+                        )
+                    )
+                    rows = query.all()
+                    # 按 code 去重，保留每个 code 的第一条（即最近日期）
+                    seen = set()
+                    unique_rows = []
+                    for item in rows:
+                        if item.code not in seen:
+                            seen.add(item.code)
+                            unique_rows.append(item)
+                    rows = unique_rows
+                else:
+                    query = self.db.query(MeanFrequencyResonanceIndicators).filter(
                         MeanFrequencyResonanceIndicators.code.in_(codes),
-                        MeanFrequencyResonanceIndicators.date <= date_str,
+                        MeanFrequencyResonanceIndicators.date == date_str,
                         MeanFrequencyResonanceIndicators.market_type == market_type,
                     )
-                    .order_by(
-                        MeanFrequencyResonanceIndicators.code,
-                        desc(MeanFrequencyResonanceIndicators.date),
-                    )
-                )
-                rows = query.all()
-                # 按 code 去重，保留每个 code 的第一条（即最近日期）
-                seen = set()
-                unique_rows = []
+                    rows = query.all()
+
+                result = []
                 for item in rows:
-                    if item.code not in seen:
-                        seen.add(item.code)
-                        unique_rows.append(item)
-                rows = unique_rows
-            else:
-                query = self.db.query(MeanFrequencyResonanceIndicators).filter(
-                    MeanFrequencyResonanceIndicators.code.in_(codes),
-                    MeanFrequencyResonanceIndicators.date == date_str,
-                    MeanFrequencyResonanceIndicators.market_type == market_type,
-                )
-                rows = query.all()
+                    delta = item.macro_displacement_delta or 0.0
+                    ma20_d = item.ma20_d or 0.0
+                    mavol20_m = item.mavol20_m or 0.0
+                    eff_m20_m = item.efficiency_m20_minus_m or 0.0
 
-            result = []
-            for item in rows:
-                delta = item.macro_displacement_delta or 0.0
-                ma20_d = item.ma20_d or 0.0
-                mavol20_m = item.mavol20_m or 0.0
-                eff_m20_m = item.efficiency_m20_minus_m or 0.0
+                    # Δ/d 从表的 bias 字段取值
+                    ratio_d = getattr(item, "bias", None)
 
-                # Δ/d 从表的 bias 字段取值
-                ratio_d = getattr(item, "bias", None)
+                    # 计算 m₂₀ 和量比: m20 = efficiency_m20_minus_m + mavol20_m
+                    current_volume = eff_m20_m + mavol20_m if mavol20_m else 0.0
+                    volume_ratio = None
+                    if mavol20_m and mavol20_m > 0:
+                        volume_ratio = current_volume / mavol20_m
 
-                # 计算 m₂₀ 和量比: m20 = efficiency_m20_minus_m + mavol20_m
-                current_volume = eff_m20_m + mavol20_m if mavol20_m else 0.0
-                volume_ratio = None
-                if mavol20_m and mavol20_m > 0:
-                    volume_ratio = current_volume / mavol20_m
-
-                row_dict = {
-                    "code": item.code,
-                    "date": str(item.date)[:10] if item.date else str(date)[:10],
-                    "market_type": item.market_type or market_type,
-                    "macro_displacement_delta": delta,
-                    "ma20_d": ma20_d,
-                    "ratio_d20": getattr(item, "ratio_d20", None),
-                    "ratio_d1": getattr(item, "ratio_d1", None),
-                    "instant_deviation": item.instant_deviation or 0.0,
-                    "rising_days_z": item.rising_days_z or 0,
-                    "falling_days_f": item.falling_days_f or 0,
-                    "mavol20_m": mavol20_m,
-                    "efficiency_m20_minus_m": eff_m20_m,
-                    "ratio_d": ratio_d,
-                    "current_volume": current_volume,
-                    "volume_ratio": volume_ratio,
-                    "d1": getattr(item, "d1", None),
-                    "d1_date": getattr(item, "d1_date", None),
-                    "d20": getattr(item, "d20", None),
-                    "d20_date": getattr(item, "d20_date", None),
-                    "ma60_d": getattr(item, "ma60_d", None),
-                }
-                result.append(row_dict)
+                    row_dict = {
+                        "code": item.code,
+                        "date": str(item.date)[:10] if item.date else str(date)[:10],
+                        "market_type": item.market_type or market_type,
+                        "macro_displacement_delta": delta,
+                        "ma20_d": ma20_d,
+                        "ratio_d20": getattr(item, "ratio_d20", None),
+                        "ratio_d1": getattr(item, "ratio_d1", None),
+                        "instant_deviation": item.instant_deviation or 0.0,
+                        "rising_days_z": item.rising_days_z or 0,
+                        "falling_days_f": item.falling_days_f or 0,
+                        "mavol20_m": mavol20_m,
+                        "efficiency_m20_minus_m": eff_m20_m,
+                        "ratio_d": ratio_d,
+                        "current_volume": current_volume,
+                        "volume_ratio": volume_ratio,
+                        "d1": getattr(item, "d1", None),
+                        "d1_date": getattr(item, "d1_date", None),
+                        "d20": getattr(item, "d20", None),
+                        "d20_date": getattr(item, "d20_date", None),
+                        "ma60_d": getattr(item, "ma60_d", None),
+                    }
+                    result.append(row_dict)
 
             if self.timeframe != "weekly":
                 self._enrich_ma60_missing(result, market_type)
@@ -179,6 +357,13 @@ class GMSDataLoader:
             MeanFrequencyResonanceIndicators = self._indicator_model()
 
             end_dt = str(end_date).strip()[:10]
+            if _gms_fast_loader_enabled():
+                result = self._load_indicators_multi_day_fast_sql(
+                    codes, end_dt, market_type, days=days
+                )
+                logger.info(f"GMS 多日加载 {len(result)} 条, end_date={end_dt}, market={market_type}, days={days}")
+                return result
+
             # 直接查 date <= end_date，按 code, date desc，在 Python 中取每只股票前 days 条
             query = (
                 self.db.query(MeanFrequencyResonanceIndicators)

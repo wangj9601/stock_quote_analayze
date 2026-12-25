@@ -1,3 +1,4 @@
+import os
 import tushare as ts
 import pandas as pd
 from typing import Optional, Dict, Any
@@ -1176,70 +1177,71 @@ class HistoricalQuoteCollector(TushareCollector):
                 return False
 
             self.logger.info(f"从实时行情表同步历史数据，日期: {trade_date}，约 {count} 条")
-            rows = session.execute(text("""
-                SELECT code, name, current_price, change_percent, volume, amount, high, low, open, pre_close, turnover_rate
-                FROM stock_realtime_quote
-                WHERE trade_date = :trade_date
-            """), {'trade_date': trade_date}).fetchall()
-
-            success_count = 0
-            fail_count = 0
-            fail_detail = []
-            for row in rows:
-                code = row[0]
-                name = row[1] or ''
-                current_price = self._safe_value(row[2])
-                change_percent = self._safe_value(row[3])
-                # 历史行情表成交量按「手」存；实时表 volume 已为手，直接写入
-                volume = self._safe_value(row[4])
-                amount = self._safe_value(row[5])
-                high = self._safe_value(row[6])
-                low = self._safe_value(row[7])
-                open_ = self._safe_value(row[8])
-                pre_close = self._safe_value(row[9])
-                turnover_rate = self._safe_value(row[10])
-
-                if current_price is None:
-                    fail_count += 1
-                    fail_detail.append(f"{code}: 无收盘价")
-                    continue
-
-                amplitude = None
-                if pre_close and pre_close > 0 and high is not None and low is not None:
-                    amplitude = (high - low) / pre_close * 100
-                change = (current_price - pre_close) if (current_price is not None and pre_close is not None) else None
-
-                ts_code = self._code_to_ts_code(code)
-                data = {
-                    'code': code,
-                    'ts_code': ts_code,
-                    'name': name,
-                    'market': '',
-                    'date': trade_date,
-                    'open': open_,
-                    'high': high,
-                    'low': low,
-                    'close': current_price,
-                    'pre_close': pre_close,
-                    'volume': volume,
-                    'amount': amount,
-                    'amplitude': amplitude,
-                    'turnover_rate': turnover_rate,
-                    'change_percent': change_percent,
-                    'change': change,
-                    'collected_source': 'akshare_realtime',
-                    'collected_date': datetime.datetime.now().isoformat(),
-                }
-                try:
-                    session.execute(text('''
+            use_bulk_sql = (os.getenv("CN_HIST_BULK_SQL") or "1").strip().lower() not in (
+                "0",
+                "false",
+                "no",
+                "off",
+            )
+            if use_bulk_sql:
+                now_iso = datetime.datetime.now().isoformat()
+                session.execute(
+                    text(
+                        """
                         INSERT INTO stock_basic_info (code, name)
-                        VALUES (:code, :name)
+                        SELECT DISTINCT code, COALESCE(name, '')
+                        FROM stock_realtime_quote
+                        WHERE trade_date = :trade_date
+                          AND current_price IS NOT NULL
                         ON CONFLICT (code) DO NOTHING
-                    '''), {'code': code, 'name': name})
-                    session.execute(text('''
-                        INSERT INTO historical_quotes
-                        (code, ts_code, name, market, collected_source, collected_date, date, open, high, low, close, volume, amount, change_percent, pre_close, change, amplitude, turnover_rate)
-                        VALUES (:code, :ts_code, :name, :market, :collected_source, :collected_date, :date, :open, :high, :low, :close, :volume, :amount, :change_percent, :pre_close, :change, :amplitude, :turnover_rate)
+                        """
+                    ),
+                    {"trade_date": trade_date},
+                )
+                res_up = session.execute(
+                    text(
+                        """
+                        INSERT INTO historical_quotes (
+                            code, ts_code, name, market, collected_source, collected_date, date,
+                            open, high, low, close, volume, amount, change_percent,
+                            pre_close, change, amplitude, turnover_rate
+                        )
+                        SELECT
+                            code,
+                            CASE
+                                WHEN LEFT(code, 1) = '6' THEN code || '.SH'
+                                WHEN LEFT(code, 1) IN ('0', '3') THEN code || '.SZ'
+                                WHEN LEFT(code, 1) IN ('4', '8') THEN code || '.BJ'
+                                ELSE code || '.SZ'
+                            END AS ts_code,
+                            COALESCE(name, '') AS name,
+                            '' AS market,
+                            'akshare_realtime' AS collected_source,
+                            CAST(:collected_date AS TIMESTAMP) AS collected_date,
+                            :trade_date AS date,
+                            open,
+                            high,
+                            low,
+                            current_price AS close,
+                            volume,
+                            amount,
+                            change_percent,
+                            pre_close,
+                            CASE
+                                WHEN current_price IS NOT NULL AND pre_close IS NOT NULL
+                                THEN current_price - pre_close
+                                ELSE NULL
+                            END AS change,
+                            CASE
+                                WHEN pre_close IS NOT NULL AND pre_close > 0
+                                     AND high IS NOT NULL AND low IS NOT NULL
+                                THEN (high - low) / pre_close * 100.0
+                                ELSE NULL
+                            END AS amplitude,
+                            turnover_rate
+                        FROM stock_realtime_quote
+                        WHERE trade_date = :trade_date
+                          AND current_price IS NOT NULL
                         ON CONFLICT (code, date) DO UPDATE SET
                             ts_code = EXCLUDED.ts_code,
                             name = EXCLUDED.name,
@@ -1257,12 +1259,101 @@ class HistoricalQuoteCollector(TushareCollector):
                             amplitude = EXCLUDED.amplitude,
                             turnover_rate = EXCLUDED.turnover_rate,
                             change = EXCLUDED.change
-                    '''), data)
-                    success_count += 1
-                except Exception as e:
-                    fail_count += 1
-                    fail_detail.append(f"{code}: {e}")
-                    self.logger.debug(f"同步实时到历史失败 {code}: {e}")
+                        """
+                    ),
+                    {"trade_date": trade_date, "collected_date": now_iso},
+                )
+                success_count = int(res_up.rowcount or 0)
+                fail_count = max(0, int(count) - success_count)
+                fail_detail = []
+            else:
+                rows = session.execute(text("""
+                    SELECT code, name, current_price, change_percent, volume, amount, high, low, open, pre_close, turnover_rate
+                    FROM stock_realtime_quote
+                    WHERE trade_date = :trade_date
+                """), {'trade_date': trade_date}).fetchall()
+
+                success_count = 0
+                fail_count = 0
+                fail_detail = []
+                for row in rows:
+                    code = row[0]
+                    name = row[1] or ''
+                    current_price = self._safe_value(row[2])
+                    change_percent = self._safe_value(row[3])
+                    # 历史行情表成交量按「手」存；实时表 volume 已为手，直接写入
+                    volume = self._safe_value(row[4])
+                    amount = self._safe_value(row[5])
+                    high = self._safe_value(row[6])
+                    low = self._safe_value(row[7])
+                    open_ = self._safe_value(row[8])
+                    pre_close = self._safe_value(row[9])
+                    turnover_rate = self._safe_value(row[10])
+
+                    if current_price is None:
+                        fail_count += 1
+                        fail_detail.append(f"{code}: 无收盘价")
+                        continue
+
+                    amplitude = None
+                    if pre_close and pre_close > 0 and high is not None and low is not None:
+                        amplitude = (high - low) / pre_close * 100
+                    change = (current_price - pre_close) if (current_price is not None and pre_close is not None) else None
+
+                    ts_code = self._code_to_ts_code(code)
+                    data = {
+                        'code': code,
+                        'ts_code': ts_code,
+                        'name': name,
+                        'market': '',
+                        'date': trade_date,
+                        'open': open_,
+                        'high': high,
+                        'low': low,
+                        'close': current_price,
+                        'pre_close': pre_close,
+                        'volume': volume,
+                        'amount': amount,
+                        'amplitude': amplitude,
+                        'turnover_rate': turnover_rate,
+                        'change_percent': change_percent,
+                        'change': change,
+                        'collected_source': 'akshare_realtime',
+                        'collected_date': datetime.datetime.now().isoformat(),
+                    }
+                    try:
+                        session.execute(text('''
+                            INSERT INTO stock_basic_info (code, name)
+                            VALUES (:code, :name)
+                            ON CONFLICT (code) DO NOTHING
+                        '''), {'code': code, 'name': name})
+                        session.execute(text('''
+                            INSERT INTO historical_quotes
+                            (code, ts_code, name, market, collected_source, collected_date, date, open, high, low, close, volume, amount, change_percent, pre_close, change, amplitude, turnover_rate)
+                            VALUES (:code, :ts_code, :name, :market, :collected_source, :collected_date, :date, :open, :high, :low, :close, :volume, :amount, :change_percent, :pre_close, :change, :amplitude, :turnover_rate)
+                            ON CONFLICT (code, date) DO UPDATE SET
+                                ts_code = EXCLUDED.ts_code,
+                                name = EXCLUDED.name,
+                                market = EXCLUDED.market,
+                                collected_source = EXCLUDED.collected_source,
+                                collected_date = EXCLUDED.collected_date,
+                                open = EXCLUDED.open,
+                                high = EXCLUDED.high,
+                                low = EXCLUDED.low,
+                                close = EXCLUDED.close,
+                                volume = EXCLUDED.volume,
+                                amount = EXCLUDED.amount,
+                                change_percent = EXCLUDED.change_percent,
+                                pre_close = EXCLUDED.pre_close,
+                                amplitude = EXCLUDED.amplitude,
+                                turnover_rate = EXCLUDED.turnover_rate,
+                                change = EXCLUDED.change
+                        '''), data)
+                        success_count += 1
+                    except Exception as e:
+                        fail_count += 1
+                        fail_detail.append(f"{code}: {e}")
+                        self.logger.debug(f"同步实时到历史失败 {code}: {e}")
 
             session.execute(text('''
                 INSERT INTO historical_collect_operation_logs
@@ -1345,6 +1436,91 @@ class HistoricalQuoteCollector(TushareCollector):
         date_str 格式 YYYYMMDD。
         """
         target_date = datetime.datetime.strptime(date_str, "%Y%m%d").strftime("%Y-%m-%d")
+        use_bulk_sql = (os.getenv("CN_HIST_BULK_SQL") or "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        if use_bulk_sql:
+            try:
+                min_date = (
+                    datetime.datetime.strptime(target_date, "%Y-%m-%d") - timedelta(days=150)
+                ).strftime("%Y-%m-%d")
+                res_chg = session.execute(
+                    text(
+                        """
+                        WITH lagged AS (
+                            SELECT
+                                code,
+                                date,
+                                close,
+                                LAG(close, 5) OVER (PARTITION BY code ORDER BY date ASC) AS c5,
+                                LAG(close, 10) OVER (PARTITION BY code ORDER BY date ASC) AS c10,
+                                LAG(close, 30) OVER (PARTITION BY code ORDER BY date ASC) AS c30,
+                                LAG(close, 60) OVER (PARTITION BY code ORDER BY date ASC) AS c60
+                            FROM historical_quotes
+                            WHERE date >= :min_date AND date <= :target_date
+                        )
+                        UPDATE historical_quotes h
+                        SET
+                            five_day_change_percent = CASE
+                                WHEN l.close > 0 AND l.c5 > 0 THEN ROUND((((l.close - l.c5) / l.c5) * 100.0)::numeric, 2)::real
+                                ELSE h.five_day_change_percent
+                            END,
+                            ten_day_change_percent = CASE
+                                WHEN l.close > 0 AND l.c10 > 0 THEN ROUND((((l.close - l.c10) / l.c10) * 100.0)::numeric, 2)::real
+                                ELSE h.ten_day_change_percent
+                            END,
+                            thirty_day_change_percent = CASE
+                                WHEN l.close > 0 AND l.c30 > 0 THEN ROUND((((l.close - l.c30) / l.c30) * 100.0)::numeric, 2)::real
+                                ELSE h.thirty_day_change_percent
+                            END,
+                            sixty_day_change_percent = CASE
+                                WHEN l.close > 0 AND l.c60 > 0 THEN ROUND((((l.close - l.c60) / l.c60) * 100.0)::numeric, 2)::real
+                                ELSE h.sixty_day_change_percent
+                            END
+                        FROM lagged l
+                        WHERE h.code = l.code
+                          AND h.date = l.date
+                          AND l.date = :target_date
+                        """
+                    ),
+                    {"min_date": min_date, "target_date": target_date},
+                )
+                updated_rows = int(res_chg.rowcount or 0)
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO historical_collect_operation_logs
+                        (operation_type, operation_desc, affected_rows, status, error_message, collect_source)
+                        VALUES (:operation_type, :operation_desc, :affected_rows, :status, :error_message, :collect_source)
+                        """
+                    ),
+                    {
+                        "operation_type": "extended_change_calculation",
+                        "operation_desc": f"批量窗口SQL计算5/10/30/60日涨跌幅 日期: {target_date}\n更新行数: {updated_rows}",
+                        "affected_rows": updated_rows,
+                        "status": "success",
+                        "error_message": None,
+                        "collect_source": "tushare",
+                    },
+                )
+                session.commit()
+                self.logger.info(
+                    "批量窗口SQL计算 5/10/30/60 日涨跌幅完成: date=%s updated=%s",
+                    target_date,
+                    updated_rows,
+                )
+                return
+            except Exception as bulk_err:
+                self.logger.warning(
+                    "批量窗口SQL计算涨跌幅失败，自动回退逐股模式: %s", bulk_err
+                )
+                try:
+                    session.rollback()
+                except Exception:
+                    pass
         try:
             self.logger.info("开始自动计算扩展涨跌幅（5日、10日、60日）...")
             calculator = ExtendedChangeCalculator(session)

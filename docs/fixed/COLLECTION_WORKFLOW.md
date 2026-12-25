@@ -72,8 +72,8 @@ ENABLE_LEGACY_COLLECTION_CRON=false
 
 推荐顺序（节选）：
 
-1. … `cn_historical`（日 K；内部算 MA/RSI 等）→ 周期 K / 指数 / `cn_industry_board`
-2. `index_daily_cn` → `cn_board_historical`
+1. … `cn_historical`（日 K；内部算涨跌幅/MA/MAVOL/PVFRS）→ `cn_board_historical`（先归档同花顺行业/概念板块历史日 K）→ `cn_industry_board`（行业板块实时 + 行业/概念全成分斜率刷新；**须位于 `gms_signals_cn` 与 `rpe_signals_cn` 之前**，避免 GMS/RPE 读到上一交易日旧斜率或重复重算斜率；已有库可用 `scripts/deploy/linux/phase1_reorder_wf1.sql` 对齐）
+2. `index_daily_cn` / 周期 K / 指数归档
 3. `ths_fund_flow_daily` → **`em_stock_fund_flow_daily`**（东财个股分档兜底/活跃池增量；可指定 `trade_date`）→ **`tushare_moneyflow_daily`**（**日终主力主源**：Tushare 全市场单日，失败可 continue；同日 UPSERT 覆盖东财）→ **`board_fund_flow_daily`**（板块资金流向；可指定 `trade_date` 补历史）
 4. **`zt_pool_em_daily`**（东财涨停股池；可指定交易日）→ **`market_daily_review`**（每日复盘指标落库；含主线、行业确认、**板块启动观察**与**个股启动观察**。板块启动另依赖 `board_fund_flow_daily`、板块日 K/RRG 与多窗斜率；个股启动另依赖 SMC 事件与可选 GMS trace；缺数据则对应节标未覆盖，不阻断快照）
 

@@ -28,12 +28,33 @@ def sma(values: Sequence[float], period: int) -> Optional[float]:
 
 
 def sma_series(closes: Sequence[float], period: int) -> List[Optional[float]]:
-    out: List[Optional[float]] = []
-    for i in range(len(closes)):
-        if i + 1 < period:
-            out.append(None)
+    n = len(closes)
+    if period <= 0:
+        return [None] * n
+    if n < period:
+        return [None] * n
+    # O(N) 滑动窗口（与逐点 sma(closes[:i+1], period) 严格等价：窗口内任一元素 None 或 <=0 则为 None）
+    out: List[Optional[float]] = [None] * n
+    window_sum = 0.0
+    bad_count = 0
+    vals: List[float] = [0.0] * n
+    is_bad: List[bool] = [False] * n
+    for i, x in enumerate(closes):
+        if x is None or x <= 0:
+            is_bad[i] = True
+            bad_count += 1
         else:
-            out.append(sma(closes[: i + 1], period))
+            fx = float(x)
+            vals[i] = fx
+            window_sum += fx
+        if i >= period:
+            old_idx = i - period
+            if is_bad[old_idx]:
+                bad_count -= 1
+            else:
+                window_sum -= vals[old_idx]
+        if i + 1 >= period and bad_count == 0:
+            out[i] = window_sum / period
     return out
 
 

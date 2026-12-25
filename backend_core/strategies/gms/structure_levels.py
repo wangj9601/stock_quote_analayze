@@ -3,7 +3,75 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
 from typing import Any, Dict, List, Optional
+
+_KDE_CACHE_CONN: Optional[sqlite3.Connection] = None
+_KDE_CACHE_DATE: Optional[str] = None
+
+
+def _kde_shared_cache_enabled() -> bool:
+    return (os.getenv("KDE_SHARED_CACHE") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _get_kde_cache_conn(trade_date: str) -> Optional[sqlite3.Connection]:
+    """按交易日打开轻量 SQLite 跨进程共享缓存（全市场仅 ~2MB 磁盘，不占常驻 RAM）。"""
+    global _KDE_CACHE_CONN, _KDE_CACHE_DATE
+    d = str(trade_date or "").strip()[:10]
+    if len(d) != 10:
+        return None
+    if _KDE_CACHE_CONN is not None and _KDE_CACHE_DATE == d:
+        return _KDE_CACHE_CONN
+    try:
+        if _KDE_CACHE_CONN is not None:
+            try:
+                _KDE_CACHE_CONN.close()
+            except Exception:
+                pass
+        cache_dir = os.path.join(tempfile.gettempdir(), "stockquote_kde_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        db_path = os.path.join(cache_dir, f"kde_struct_{d}.sqlite")
+        conn = sqlite3.connect(db_path, timeout=5.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS kde_struct_cache (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
+        )
+        conn.commit()
+        _KDE_CACHE_CONN = conn
+        _KDE_CACHE_DATE = d
+        return conn
+    except Exception:
+        return None
+
+
+def _build_struct_cache_key(
+    asc_bars: List[Dict[str, Any]],
+    closes: List[float],
+    volumes: List[float],
+    px: float,
+    params_tuple: tuple,
+) -> tuple[str, str]:
+    last_d = str(asc_bars[-1].get("date") or asc_bars[-1].get("trade_date") or "")[:10]
+    first_d = str(asc_bars[0].get("date") or asc_bars[0].get("trade_date") or "")[:10]
+    n = len(closes)
+    mid = n // 2
+    sig = (
+        f"{first_d}|{last_d}|{n}|{px:.6f}|"
+        f"{closes[0]:.6f}|{closes[mid]:.6f}|{closes[-1]:.6f}|{sum(closes):.4f}|"
+        f"{volumes[0]:.2f}|{volumes[mid]:.2f}|{volumes[-1]:.2f}|{sum(volumes):.2f}|"
+        f"{params_tuple}"
+    )
+    return last_d, hashlib.md5(sig.encode("utf-8")).hexdigest()
 
 
 def empty_structure() -> Dict[str, Any]:
@@ -378,6 +446,34 @@ def compute_structure_levels(
     grid = int(kde_cfg.get("kde_grid_points") or 200)
     use_multi = bool(KDE_MULTI_WINDOW_ENABLED)
 
+    floor_pct = resolve_structure_rr_min_downside_pct(cfg)
+    cache_enabled = _kde_shared_cache_enabled()
+    cache_date, cache_key = "", ""
+    if cache_enabled:
+        params_tuple = (
+            forced_lb,
+            use_structural,
+            step,
+            max_lb,
+            round(base, 6),
+            grid,
+            use_multi,
+            round(float(floor_pct), 6),
+        )
+        cache_date, cache_key = _build_struct_cache_key(
+            asc, closes, volumes, px, params_tuple
+        )
+        conn = _get_kde_cache_conn(cache_date)
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT v FROM kde_struct_cache WHERE k = ?", (cache_key,)
+                ).fetchone()
+                if row and row[0]:
+                    return json.loads(row[0])
+            except Exception:
+                pass
+
     # asc bars as dicts for zigzag
     bar_dicts = list(asc)
     bundle = compute_kde_bundle(
@@ -402,10 +498,9 @@ def compute_structure_levels(
     nr = near.get("nearest_resistance")
     ns_v = round(float(ns), 2) if ns is not None else None
     nr_v = round(float(nr), 2) if nr is not None else None
-    floor_pct = resolve_structure_rr_min_downside_pct(cfg)
     rr_info = compute_structure_rr(px, ns_v, nr_v, min_downside_pct=floor_pct)
     anchor = bundle.get("anchor") or {}
-    return {
+    out = {
         "support_levels": supports,
         "resistance_levels": resists,
         "nearest_support": ns_v,
@@ -430,6 +525,18 @@ def compute_structure_levels(
         "rr_downside_raw": rr_info.get("downside_raw"),
         "rr_downside": rr_info.get("downside"),
     }
+    if cache_enabled and cache_date and cache_key:
+        conn = _get_kde_cache_conn(cache_date)
+        if conn is not None:
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO kde_struct_cache (k, v) VALUES (?, ?)",
+                    (cache_key, json.dumps(out, ensure_ascii=False)),
+                )
+                conn.commit()
+            except Exception:
+                pass
+    return out
 
 
 def flatten_structure_to_result(result: Dict[str, Any], structure: Dict[str, Any]) -> None:

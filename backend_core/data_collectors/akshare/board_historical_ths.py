@@ -97,10 +97,37 @@ def _ths_js_content() -> str:
         return f.read()
 
 
+_THS_MINI_RACER: Optional[Any] = None
+_THS_HTTP_SESSION: Optional[requests.Session] = None
+
+
+def _ths_reuse_enabled() -> bool:
+    return (os.environ.get("THS_REUSE_SESSION") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
 def _ths_cookie_v() -> str:
+    global _THS_MINI_RACER
+    if _ths_reuse_enabled():
+        if _THS_MINI_RACER is None:
+            racer = py_mini_racer.MiniRacer()
+            racer.eval(_ths_js_content())
+            _THS_MINI_RACER = racer
+        return str(_THS_MINI_RACER.call("v"))
     js_code = py_mini_racer.MiniRacer()
     js_code.eval(_ths_js_content())
     return str(js_code.call("v"))
+
+
+def _ths_get_session() -> requests.Session:
+    global _THS_HTTP_SESSION
+    if _THS_HTTP_SESSION is None:
+        _THS_HTTP_SESSION = requests.Session()
+    return _THS_HTTP_SESSION
 
 
 def _parse_ths_line_payload(text: str) -> pd.DataFrame:
@@ -175,7 +202,10 @@ def fetch_ths_board_index_by_code(
     for year in range(begin_year, end_year + 1):
         url = f"https://d.10jqka.com.cn/v4/line/bk_{code}/01/{year}.js"
         try:
-            resp = requests.get(url, headers=headers, timeout=15)
+            if _ths_reuse_enabled():
+                resp = _ths_get_session().get(url, headers=headers, timeout=15)
+            else:
+                resp = requests.get(url, headers=headers, timeout=15)
         except requests.RequestException as exc:
             logger.warning("THS 板块指数按代码请求失败 code=%s year=%s: %s", code, year, exc)
             continue

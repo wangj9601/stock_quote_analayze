@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import os
+from typing import Any, Dict, List, Optional, Tuple
 
 from .indicators import build_indicators, hard_filter_pass
 from .scoring import compute_score_breakdown
@@ -27,6 +28,45 @@ def history_calendar_days_for_fetch(cfg: Dict[str, Any]) -> int:
 
 def _atr_from_bars_desc(bars_desc: List[Dict[str, Any]], period: int = 14) -> Optional[float]:
     """Wilder ATR；bars_desc 为日期 DESC。"""
+    fast_atr = (os.getenv("URT_FAST_ATR") or "1").strip().lower() not in ("0", "false", "no", "off")
+    if fast_atr:
+        # 直接按数值算 Wilder ATR，避免对无用日期字段执行百万次 strptime
+        p = max(1, int(period))
+        valid: List[Tuple[float, float, float]] = []
+        for b in reversed(bars_desc or []):
+            if not isinstance(b, dict):
+                continue
+            try:
+                h = float(b.get("high"))
+                lo = float(b.get("low"))
+                c = float(b.get("close"))
+            except (TypeError, ValueError):
+                continue
+            if min(h, lo, c) <= 0:
+                continue
+            if h < lo:
+                h, lo = lo, h
+            valid.append((h, lo, c))
+        n = len(valid)
+        if n < 3:
+            return None
+        tr_sum = 0.0
+        atr: Optional[float] = None
+        for i in range(1, n):
+            h, lo = valid[i][0], valid[i][1]
+            prev_c = valid[i - 1][2]
+            tr = max(h - lo, abs(h - prev_c), abs(lo - prev_c))
+            if i < p:
+                tr_sum += tr
+                atr = tr_sum / i
+            elif i == p:
+                tr_sum += tr
+                atr = tr_sum / p
+            else:
+                assert atr is not None
+                atr = (atr * (p - 1) + tr) / p
+        return atr
+
     from datetime import date, datetime
 
     try:

@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from backend_core.database.db import SessionLocal
 from backend_core.utils.macd_calculator import MACDCalculator
@@ -124,66 +125,160 @@ def run_macd_daily(
                 "details": [],
             }
 
-        for code in codes:
-            try:
-                rows = _closes_for_code(session, market_type, code, target)
-                if len(rows) < 26:
-                    skipped += 1
-                    continue
-                dates = [_fmt_date(r[0]) for r in rows]
-                closes = [float(r[1]) for r in rows]
-                macd_results = calculator.calculate_macd_batch(closes)
-                if not macd_results:
-                    failed += 1
-                    failed_details.append(f"{code}: 计算为空")
-                    continue
-
-                saved = False
-                for i, macd_data in enumerate(macd_results):
-                    if not macd_data or macd_data.get("dif") is None:
-                        continue
-                    date_str = dates[i]
-                    if date_str != target:
-                        continue
-                    session.execute(
-                        text(
-                            """
-                            INSERT INTO macd_indicators
-                            (code, date, market_type, dif, dea, macd, ema12, ema26, created_at)
-                            VALUES
-                            (:code, :date, :market_type, :dif, :dea, :macd, :ema12, :ema26, :created_at)
-                            ON CONFLICT (code, date, market_type) DO UPDATE SET
-                                dif = EXCLUDED.dif,
-                                dea = EXCLUDED.dea,
-                                macd = EXCLUDED.macd,
-                                ema12 = EXCLUDED.ema12,
-                                ema26 = EXCLUDED.ema26,
-                                created_at = EXCLUDED.created_at
-                            """
-                        ),
-                        {
-                            "code": code,
-                            "date": date_str,
-                            "market_type": market_type,
-                            "dif": macd_data.get("dif"),
-                            "dea": macd_data.get("dea"),
-                            "macd": macd_data.get("macd"),
-                            "ema12": macd_data.get("ema12"),
-                            "ema26": macd_data.get("ema26"),
-                            "created_at": datetime.now(),
-                        },
-                    )
-                    saved = True
-                if saved:
+        use_bulk = (os.getenv("MACD_BULK_CALC") or "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        if use_bulk:
+            table = "historical_quotes" if market_type == "CN" else "historical_quotes_hk"
+            start = (
+                datetime.strptime(target, "%Y-%m-%d") - timedelta(days=_LOOKBACK_DAYS)
+            ).strftime("%Y-%m-%d")
+            batch_sql = text(
+                f"""
+                SELECT code, date, close
+                FROM {table}
+                WHERE code IN :codes
+                  AND date >= :start
+                  AND date <= :end
+                  AND close IS NOT NULL
+                ORDER BY code ASC, date ASC
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            upsert_sql = text(
+                """
+                INSERT INTO macd_indicators
+                (code, date, market_type, dif, dea, macd, ema12, ema26, created_at)
+                VALUES
+                (:code, :date, :market_type, :dif, :dea, :macd, :ema12, :ema26, :created_at)
+                ON CONFLICT (code, date, market_type) DO UPDATE SET
+                    dif = EXCLUDED.dif,
+                    dea = EXCLUDED.dea,
+                    macd = EXCLUDED.macd,
+                    ema12 = EXCLUDED.ema12,
+                    ema26 = EXCLUDED.ema26,
+                    created_at = EXCLUDED.created_at
+                """
+            )
+            now_dt = datetime.now()
+            chunk_size = 500
+            for idx in range(0, len(codes), chunk_size):
+                chunk = codes[idx : idx + chunk_size]
+                rows_all = session.execute(
+                    batch_sql, {"codes": chunk, "start": start, "end": target}
+                ).fetchall()
+                by_code: Dict[str, List[tuple]] = {}
+                for r in rows_all:
+                    by_code.setdefault(str(r[0]), []).append((r[1], r[2]))
+                to_upsert: List[Dict[str, Any]] = []
+                for code in chunk:
+                    try:
+                        c_rows = by_code.get(str(code)) or []
+                        if len(c_rows) < 26:
+                            skipped += 1
+                            continue
+                        dates = [_fmt_date(r[0]) for r in c_rows]
+                        closes = [float(r[1]) for r in c_rows]
+                        macd_results = calculator.calculate_macd_batch(closes)
+                        if not macd_results:
+                            failed += 1
+                            failed_details.append(f"{code}: 计算为空")
+                            continue
+                        saved = False
+                        for i, macd_data in enumerate(macd_results):
+                            if not macd_data or macd_data.get("dif") is None:
+                                continue
+                            date_str = dates[i]
+                            if date_str != target:
+                                continue
+                            to_upsert.append(
+                                {
+                                    "code": code,
+                                    "date": date_str,
+                                    "market_type": market_type,
+                                    "dif": macd_data.get("dif"),
+                                    "dea": macd_data.get("dea"),
+                                    "macd": macd_data.get("macd"),
+                                    "ema12": macd_data.get("ema12"),
+                                    "ema26": macd_data.get("ema26"),
+                                    "created_at": now_dt,
+                                }
+                            )
+                            saved = True
+                        if saved:
+                            success += 1
+                        else:
+                            skipped += 1
+                    except Exception as e:
+                        failed += 1
+                        failed_details.append(f"{code}: {e}")
+                        logger.warning("MACD日算失败 code=%s: %s", code, e)
+                if to_upsert:
+                    session.execute(upsert_sql, to_upsert)
                     session.commit()
-                    success += 1
-                else:
-                    skipped += 1
-            except Exception as e:
-                session.rollback()
-                failed += 1
-                failed_details.append(f"{code}: {e}")
-                logger.warning("MACD日算失败 code=%s: %s", code, e)
+        else:
+            for code in codes:
+                try:
+                    rows = _closes_for_code(session, market_type, code, target)
+                    if len(rows) < 26:
+                        skipped += 1
+                        continue
+                    dates = [_fmt_date(r[0]) for r in rows]
+                    closes = [float(r[1]) for r in rows]
+                    macd_results = calculator.calculate_macd_batch(closes)
+                    if not macd_results:
+                        failed += 1
+                        failed_details.append(f"{code}: 计算为空")
+                        continue
+
+                    saved = False
+                    for i, macd_data in enumerate(macd_results):
+                        if not macd_data or macd_data.get("dif") is None:
+                            continue
+                        date_str = dates[i]
+                        if date_str != target:
+                            continue
+                        session.execute(
+                            text(
+                                """
+                                INSERT INTO macd_indicators
+                                (code, date, market_type, dif, dea, macd, ema12, ema26, created_at)
+                                VALUES
+                                (:code, :date, :market_type, :dif, :dea, :macd, :ema12, :ema26, :created_at)
+                                ON CONFLICT (code, date, market_type) DO UPDATE SET
+                                    dif = EXCLUDED.dif,
+                                    dea = EXCLUDED.dea,
+                                    macd = EXCLUDED.macd,
+                                    ema12 = EXCLUDED.ema12,
+                                    ema26 = EXCLUDED.ema26,
+                                    created_at = EXCLUDED.created_at
+                                """
+                            ),
+                            {
+                                "code": code,
+                                "date": date_str,
+                                "market_type": market_type,
+                                "dif": macd_data.get("dif"),
+                                "dea": macd_data.get("dea"),
+                                "macd": macd_data.get("macd"),
+                                "ema12": macd_data.get("ema12"),
+                                "ema26": macd_data.get("ema26"),
+                                "created_at": datetime.now(),
+                            },
+                        )
+                        saved = True
+                    if saved:
+                        session.commit()
+                        success += 1
+                    else:
+                        skipped += 1
+                except Exception as e:
+                    session.rollback()
+                    failed += 1
+                    failed_details.append(f"{code}: {e}")
+                    logger.warning("MACD日算失败 code=%s: %s", code, e)
 
         result = {
             "success": failed == 0,

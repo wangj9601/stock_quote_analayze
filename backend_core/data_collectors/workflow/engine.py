@@ -391,6 +391,55 @@ def _process_node_worker(
                 pass
 
 
+_PERIOD_END_NODE_META: Dict[str, Tuple[str, str, str]] = {
+    "cn_monthly": ("CN", "monthly", "A股月K"),
+    "cn_quarterly": ("CN", "quarterly", "A股季K"),
+    "cn_semiannual": ("CN", "semiannual", "A股半年K"),
+    "cn_annual": ("CN", "annual", "A股年K"),
+    "hk_monthly": ("HK", "monthly", "港股月K"),
+    "hk_quarterly": ("HK", "quarterly", "港股季K"),
+    "hk_semiannual": ("HK", "semiannual", "港股半年K"),
+    "hk_annual": ("HK", "annual", "港股年K"),
+}
+
+
+def _try_parent_fast_skip(node_key: str, ctx: WorkflowContext) -> Optional[NodeResult]:
+    """父进程前置非期末短路：避免为必跳过的周期 K 节点冷启动 spawn 子进程。"""
+    if (os.getenv("WF_PARENT_SKIP") or "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    meta = _PERIOD_END_NODE_META.get(node_key)
+    if not meta:
+        return None
+    # 若显式传了强制或补算日期参数，仍交给子节点执行器处理
+    merged = {**(ctx.params or {}), **(ctx.node_params or {})}
+    if (
+        merged.get("trade_date")
+        or merged.get("start_date")
+        or merged.get("end_date")
+        or _param_truthy(merged.get("force"))
+        or _param_truthy(merged.get("force_recompute"))
+    ):
+        return None
+    market, period, label = meta
+    try:
+        from backend_core.data_collectors.workflow.adapters import _is_period_end
+
+        if not _is_period_end(market, period):
+            period_zh = {
+                "monthly": "月末",
+                "quarterly": "季末",
+                "semiannual": "半年末",
+                "annual": "年末",
+            }.get(period, period)
+            return NodeResult.skip(
+                f"非{period_zh}交易日，父进程前置跳过{label}",
+                data={"result": {"skipped": True, "reason": f"非{period_zh}交易日", "fast_skip": True}},
+            )
+    except Exception as e:
+        logger.debug("父进程前置周期判定失败，回退子节点执行 node=%s: %s", node_key, e)
+    return None
+
+
 def run_executor_interruptible(
     node_key: str,
     ctx: WorkflowContext,
@@ -404,6 +453,10 @@ def run_executor_interruptible(
     node_def = get_node(node_key)
     if not node_def:
         return NodeResult.fail(f"未注册节点: {node_key}")
+
+    fast_skip = _try_parent_fast_skip(node_key, ctx)
+    if fast_skip is not None:
+        return fast_skip
 
     if _FORCE_SYNC_EXEC:
         try:

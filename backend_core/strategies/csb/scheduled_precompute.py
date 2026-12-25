@@ -264,27 +264,40 @@ def run_csb_precompute_for_config(
         date_s = trade_date or resolve_csb_trade_date(db)
         date_s = loader.resolve_effective_trade_date(date_s)
         stocks = loader.list_a_share_candidates(limit=limit)
-        # 买入层：严参 + 入库地板分
+        # 买入层 + 观察层：CSB_FAST_PRECOMPUTE=1 时单遍扫描（零口径漂移，减少一遍全市场 DB 拉取）
         entry_engine = CSBStrategyEngine(loader, scan_cfg)
-        hits = entry_engine.screen(
-            stocks, as_of_end_date=date_s, require_entry=True, max_results=0
-        )
-        # 观察层：略宽 SETUP，TopN，排除已有买点代码
         setup_rows: List[Dict[str, Any]] = []
-        if setup_cap > 0:
-            watch_cfg = cfg_with_watch_setup(cfg)
-            watch_engine = CSBStrategyEngine(loader, watch_cfg)
-            watch_hits = watch_engine.screen(
+        if _env_bool("CSB_FAST_PRECOMPUTE", True) and hasattr(entry_engine, "screen_entry_and_watch"):
+            watch_cfg = cfg_with_watch_setup(cfg) if setup_cap > 0 else None
+            hits, watch_hits = entry_engine.screen_entry_and_watch(
                 stocks,
                 as_of_end_date=date_s,
-                require_entry=False,
-                require_setup=True,
-                max_results=0,
+                entry_config=scan_cfg,
+                watch_config=watch_cfg,
             )
-            exclude = {str(r.get("code") or "") for r in hits}
-            setup_rows = select_csb_watch_setup_rows(
-                watch_hits, cap=setup_cap, exclude_codes=exclude
+            if setup_cap > 0:
+                exclude = {str(r.get("code") or "") for r in hits}
+                setup_rows = select_csb_watch_setup_rows(
+                    watch_hits, cap=setup_cap, exclude_codes=exclude
+                )
+        else:
+            hits = entry_engine.screen(
+                stocks, as_of_end_date=date_s, require_entry=True, max_results=0
             )
+            if setup_cap > 0:
+                watch_cfg = cfg_with_watch_setup(cfg)
+                watch_engine = CSBStrategyEngine(loader, watch_cfg)
+                watch_hits = watch_engine.screen(
+                    stocks,
+                    as_of_end_date=date_s,
+                    require_entry=False,
+                    require_setup=True,
+                    max_results=0,
+                )
+                exclude = {str(r.get("code") or "") for r in hits}
+                setup_rows = select_csb_watch_setup_rows(
+                    watch_hits, cap=setup_cap, exclude_codes=exclude
+                )
         rows_to_write = list(hits) + list(setup_rows)
         written = upsert_trace_rows(db, config_id=config_id, rows=rows_to_write)
         mark_date_scanned(

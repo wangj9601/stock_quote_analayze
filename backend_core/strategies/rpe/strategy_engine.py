@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 from backend_core.strategies.precompute_progress import maybe_log_precompute_progress
@@ -81,6 +82,7 @@ class RPEStrategyEngine:
         self.config = config or self.config_manager.get_config()
         # 同一只股票的 KDE 只依赖自身量价，概念板之间复用
         self._kde_level_cache: Dict[tuple, Dict[str, Any]] = {}
+        self._kde_by_code_date: Dict[tuple, Dict[str, Any]] = {}
 
     def evaluate_in_sector(
         self,
@@ -764,6 +766,29 @@ class RPEStrategyEngine:
         min_bw = float(cfg.get("kde_min_bw", 0.01))
         max_bw = float(cfg.get("kde_max_bw", 0.08))
         decay = float(cfg.get("kde_expand_factor_decay", 0.85))
+        fast_rpe = (os.getenv("RPE_FAST_PRECOMPUTE") or "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        cd_key = (
+            code,
+            last,
+            round(float(price), 4),
+            int(lookback),
+            int(kde_max),
+            step,
+            round(base_factor, 6),
+            grid_points,
+            round(min_bw, 6),
+            round(max_bw, 6),
+            round(decay, 6),
+        )
+        if fast_rpe:
+            cached_cd = self._kde_by_code_date.get(cd_key)
+            if cached_cd is not None:
+                return cached_cd
         key = (
             code,
             first,
@@ -781,6 +806,8 @@ class RPEStrategyEngine:
         )
         cached = self._kde_level_cache.get(key)
         if cached is not None:
+            if fast_rpe:
+                self._kde_by_code_date[cd_key] = cached
             return cached
         kde = extract_kde_levels_expand_support(
             [b["close"] for b in bars_full],
@@ -796,6 +823,8 @@ class RPEStrategyEngine:
             expand_factor_decay=decay,
         )
         self._kde_level_cache[key] = kde
+        if fast_rpe and (len(bars_full) >= kde_max or kde.get("ok")):
+            self._kde_by_code_date[cd_key] = kde
         return kde
 
     def screen_board(
@@ -939,14 +968,44 @@ class RPEStrategyEngine:
             if zinfo and zinfo.get("z_score") is not None:
                 z_by_code[code] = zinfo
 
-        # 候选路径：Z 触阈值的股票再补足 KDE 回看（跨板缓存命中时几乎无额外 IO）
+        # 候选路径：Z 触阈值的股票再补足 KDE 回看（已命中跨板 KDE 缓存的股票直接跳过 DB 扩展查库）
         if candidates_only and kde_max > lookback:
+            fast_rpe = (os.getenv("RPE_FAST_PRECOMPUTE") or "1").strip().lower() not in (
+                "0",
+                "false",
+                "no",
+                "off",
+            )
+            step = int(cfg.get("kde_lookback_step", 250))
+            base_factor = float(cfg.get("kde_base_factor", 1.0))
+            grid_points = int(cfg.get("kde_grid_points", 200))
+            min_bw = float(cfg.get("kde_min_bw", 0.01))
+            max_bw = float(cfg.get("kde_max_bw", 0.08))
+            decay = float(cfg.get("kde_expand_factor_decay", 0.85))
             need_extend: List[str] = []
             for code, zinfo in z_by_code.items():
                 z_val = float(zinfo["z_score"])
                 if z_val <= z_catch or z_val >= z_lead:
                     bars = panel.get(code) or []
                     if len(bars) < kde_max:
+                        if fast_rpe and bars:
+                            last_d = bars[-1].get("date") or ""
+                            px = float(bars[-1].get("close") or 0)
+                            cd_key = (
+                                code,
+                                last_d,
+                                round(px, 4),
+                                int(lookback),
+                                int(kde_max),
+                                step,
+                                round(base_factor, 6),
+                                grid_points,
+                                round(min_bw, 6),
+                                round(max_bw, 6),
+                                round(decay, 6),
+                            )
+                            if cd_key in self._kde_by_code_date:
+                                continue
                         need_extend.append(code)
             if need_extend:
                 extended = self.loader.load_bars_batch(

@@ -45,6 +45,7 @@
 - `windows-cvm-one-click-deploy.md` / `centos-migration-runbook.md` — 部署与迁机  
 - `nginx.conf` — 生产 Nginx 模板（与仓库根 `nginx.conf` 同步）；`nginx.legacy.conf` 为根目录旧版归档  
 - `Nginx配置与修复指南.md`、`新版服务启动脚本.txt`、`triple_volume_observe_ops.md` 等  
+- `日终性能优化方案审核意见_20261225.md` — 生产机规格、PG 参数档、收盘流程节点顺序与 KDE 零漂移口径的审核结论  
 
 ## 其它常用入口
 

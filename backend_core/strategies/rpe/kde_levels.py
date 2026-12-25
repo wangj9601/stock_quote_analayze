@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
@@ -215,19 +216,41 @@ def extract_kde_levels(
                 "time_decay": use_decay,
             }
         warr = warr / wsum
-        try:
-            kde = gaussian_kde(arr, bw_method=bw, weights=warr)
-        except TypeError:
-            expanded = []
-            for p, w in zip(prices, warr):
-                n = max(1, int(round(w * 200)))
-                expanded.extend([p] * n)
-            kde = gaussian_kde(np.asarray(expanded, dtype=float), bw_method=bw)
-
         lo = min(prices) * 0.98
         hi = max(prices) * 1.02
         xs = np.linspace(lo, hi, int(max(50, grid_points)))
-        ys = kde(xs)
+
+        use_fast_numpy = (os.getenv("KDE_FAST_NUMPY") or "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        ys = None
+        if use_fast_numpy:
+            # 数学完全等价复刻 scipy.stats.gaussian_kde(arr, bw_method=bw, weights=warr) 一维主路径
+            neff = 1.0 / float(np.dot(warr, warr))
+            if neff > 1.0:
+                w_mean = float(np.dot(warr, arr))
+                diff_m = arr - w_mean
+                data_var = float(np.dot(warr, diff_m * diff_m)) * (neff / (neff - 1.0))
+                if data_var > 0.0:
+                    h = float(bw) * math.sqrt(data_var)
+                    if h > 0.0:
+                        inv_h = 1.0 / h
+                        z = (xs[:, None] - arr[None, :]) * inv_h
+                        ys = (np.exp(-0.5 * (z * z)) @ warr) * (inv_h / math.sqrt(2.0 * math.pi))
+
+        if ys is None:
+            try:
+                kde = gaussian_kde(arr, bw_method=bw, weights=warr)
+            except TypeError:
+                expanded = []
+                for p, w in zip(prices, warr):
+                    n = max(1, int(round(w * 200)))
+                    expanded.extend([p] * n)
+                kde = gaussian_kde(np.asarray(expanded, dtype=float), bw_method=bw)
+            ys = kde(xs)
         peaks = _safe_peaks(ys.tolist(), xs.tolist())
     except Exception as e:
         logger.warning("scipy KDE unavailable, fallback to histogram: %s", e)

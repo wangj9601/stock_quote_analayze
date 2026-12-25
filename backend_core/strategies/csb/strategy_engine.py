@@ -42,6 +42,41 @@ def _eval_range_enabled() -> bool:
     return raw not in ("0", "false", "no", "off")
 
 
+def _fast_precompute_enabled() -> bool:
+    raw = (os.getenv("CSB_FAST_PRECOMPUTE") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _evaluate_one_with_series(
+    bars: List[Dict[str, Any]],
+    *,
+    code: str,
+    name: str,
+    trade_date: str,
+    cfg: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """单日评估复用预计算通道序列（与 evaluate_one 口径 100% 一致，避免回溯重复算 MA）。"""
+    if not bars:
+        return None
+    if not _eval_range_enabled():
+        return evaluate_one(bars, code=code, name=name, trade_date=trade_date, config=cfg)
+    series = build_channel_series(bars, cfg)
+    end_idx = len(bars) - 1
+
+    def _channel_at(idx: int) -> Dict[str, Any]:
+        return channel_state_at(series, idx, cfg)
+
+    return evaluate_one(
+        bars,
+        code=code,
+        name=name,
+        trade_date=trade_date,
+        config=cfg,
+        channel=_channel_at(end_idx),
+        channel_provider=_channel_at,
+    )
+
+
 def evaluate_range(
     bars: List[Dict[str, Any]],
     dates: List[str],
@@ -549,8 +584,8 @@ class CSBStrategyEngine:
                 code, name, hist = item
                 try:
                     sub = CSBDataLoader.truncate_bars_asof(hist, trade_date)
-                    row = evaluate_one(
-                        sub, code=code, name=name, trade_date=trade_date, config=cfg
+                    row = _evaluate_one_with_series(
+                        sub, code=code, name=name, trade_date=trade_date, cfg=cfg
                     )
                     return _filter_screen_row(
                         row,
@@ -590,6 +625,115 @@ class CSBStrategyEngine:
         if max_n > 0:
             return results[:max_n]
         return results
+
+    def screen_entry_and_watch(
+        self,
+        stocks: List[Tuple[str, str]],
+        *,
+        as_of_end_date: Optional[str] = None,
+        entry_config: Dict[str, Any],
+        watch_config: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """单遍全市场扫描，同时产出买入层与观察层候选（减少一次全市场 DB 拉取与通道计算）。"""
+        trade_date = self.loader.resolve_effective_trade_date(as_of_end_date)
+        entry_min_score = float(entry_config.get("min_score") or 0)
+        watch_min_score = float((watch_config or {}).get("min_score") or 0)
+        cal_days = max(
+            history_calendar_days_for_fetch(entry_config),
+            history_calendar_days_for_fetch(watch_config) if watch_config else 0,
+        )
+        start_s, end_s = CSBDataLoader.default_date_window(cal_days, trade_date)
+        n_chunk = CSBDataLoader.resolve_hist_batch_chunk_size(
+            start_date=start_s, end_date=end_s
+        )
+        workers = _screen_workers()
+        total = len(stocks)
+        entry_results: List[Dict[str, Any]] = []
+        watch_results: List[Dict[str, Any]] = []
+        progress_state: Dict[str, Any] = {"last": 0}
+
+        logger.info(
+            "CSB 单遍双层扫描 stocks=%s window=%s~%s batch_codes=%s workers=%s watch=%s",
+            total,
+            start_s,
+            end_s,
+            n_chunk,
+            workers,
+            bool(watch_config),
+        )
+
+        for i in range(0, total, n_chunk):
+            chunk = stocks[i : i + n_chunk]
+            hist_map = self._load_hist_map(chunk, start_s, end_s, chunk_size=n_chunk)
+            jobs: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+            for code, name in chunk:
+                code_n = _norm_code(code)
+                if hist_map is not None:
+                    hist = list(hist_map.get(code_n) or hist_map.get(code) or [])
+                else:
+                    hist = self.loader.load_bars_range(
+                        code_n, start_date=start_s, end_date=end_s
+                    )
+                jobs.append((code_n, str(name or ""), hist))
+
+            def _run_dual(
+                item: Tuple[str, str, List[Dict[str, Any]]],
+            ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+                code, name, hist = item
+                try:
+                    sub = CSBDataLoader.truncate_bars_asof(hist, trade_date)
+                    if not sub:
+                        return None, None
+                    e_raw = _evaluate_one_with_series(
+                        sub, code=code, name=name, trade_date=trade_date, cfg=entry_config
+                    )
+                    e_row = _filter_screen_row(
+                        e_raw,
+                        require_entry=True,
+                        require_setup=False,
+                        min_score=entry_min_score,
+                    )
+                    w_row = None
+                    if watch_config is not None:
+                        w_raw = _evaluate_one_with_series(
+                            sub, code=code, name=name, trade_date=trade_date, cfg=watch_config
+                        )
+                        w_row = _filter_screen_row(
+                            w_raw,
+                            require_entry=False,
+                            require_setup=True,
+                            min_score=watch_min_score,
+                        )
+                    return e_row, w_row
+                except Exception as e:
+                    logger.debug("CSB dual evaluate %s failed: %s", code, e)
+                    return None, None
+
+            if workers <= 1 or len(jobs) <= 1:
+                pairs = [_run_dual(j) for j in jobs]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    pairs = list(pool.map(_run_dual, jobs))
+            for e_row, w_row in pairs:
+                if e_row:
+                    entry_results.append(e_row)
+                if w_row:
+                    watch_results.append(w_row)
+            done = min(total, i + len(chunk))
+            maybe_log_precompute_progress(
+                logger, "CSB", done, total, state=progress_state
+            )
+
+        sort_key = lambda r: (
+            1 if r.get("signal_type") == CSB_BREAKOUT else 0,
+            1 if r.get("signal_type") == CSB_LPS else 0,
+            1 if r.get("signal_type") == CSB_PROBE else 0,
+            1 if r.get("setup_ok") else 0,
+            float(r.get("score") or 0),
+        )
+        entry_results.sort(key=sort_key, reverse=True)
+        watch_results.sort(key=sort_key, reverse=True)
+        return entry_results, watch_results
 
     def screen_universe_for_dates(
         self,

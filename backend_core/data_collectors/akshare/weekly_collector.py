@@ -252,14 +252,139 @@ class WeeklyDataGenerator:
             
             today = datetime.now()
             
-            # 计算本周一的日期
+            # 计算本周一与本周五（W-FRI 标签）
             days_since_monday = today.weekday()  # 0=周一, 6=周日
             monday = today - timedelta(days=days_since_monday)
+            friday = monday + timedelta(days=4)
+            monday_str = monday.strftime('%Y-%m-%d')
+            friday_str = friday.strftime('%Y-%m-%d')
+            end_date = today.strftime('%Y-%m-%d')
+
+            use_bulk_sql = (os.getenv("WEEKLY_BULK_SQL") or "1").strip().lower() not in (
+                "0",
+                "false",
+                "no",
+                "off",
+            )
+            if use_bulk_sql:
+                try:
+                    prev_min_str = (monday - timedelta(days=30)).strftime('%Y-%m-%d')
+                    now_ts = datetime.now().isoformat()
+                    res = self.session.execute(
+                        text(
+                            """
+                            WITH enabled_stocks AS (
+                                SELECT code, COALESCE(name, '') AS name
+                                FROM stock_basic_info
+                                WHERE COALESCE(collect_enabled, TRUE) = TRUE
+                            ),
+                            this_week_raw AS (
+                                SELECT
+                                    h.code,
+                                    h.date,
+                                    h.open,
+                                    h.high,
+                                    h.low,
+                                    h.close,
+                                    h.volume,
+                                    h.amount,
+                                    COALESCE(NULLIF(h.name, ''), e.name) AS name,
+                                    ROW_NUMBER() OVER (PARTITION BY h.code ORDER BY h.date ASC) AS rn_asc,
+                                    ROW_NUMBER() OVER (PARTITION BY h.code ORDER BY h.date DESC) AS rn_desc
+                                FROM historical_quotes h
+                                INNER JOIN enabled_stocks e ON e.code = h.code
+                                WHERE h.date >= :monday AND h.date <= :end_date
+                            ),
+                            this_week_agg AS (
+                                SELECT
+                                    code,
+                                    MAX(CASE WHEN rn_asc = 1 THEN name END) AS name,
+                                    MAX(CASE WHEN rn_asc = 1 THEN open END) AS open,
+                                    MAX(high) AS high,
+                                    MIN(low) AS low,
+                                    MAX(CASE WHEN rn_desc = 1 THEN close END) AS close,
+                                    SUM(COALESCE(volume, 0)) AS volume,
+                                    SUM(COALESCE(amount, 0)) AS amount
+                                FROM this_week_raw
+                                GROUP BY code
+                                HAVING MAX(CASE WHEN rn_asc = 1 THEN open END) IS NOT NULL
+                                   AND MAX(CASE WHEN rn_desc = 1 THEN close END) IS NOT NULL
+                            ),
+                            prev_week_close AS (
+                                SELECT DISTINCT ON (code) code, close AS prev_close
+                                FROM historical_quotes
+                                WHERE date >= :prev_min AND date < :monday AND close IS NOT NULL
+                                ORDER BY code, date DESC
+                            )
+                            INSERT INTO weekly_quotes (
+                                code, ts_code, name, market, date, open, high, low, close,
+                                volume, amount, change_percent, change, amplitude, turnover_rate,
+                                collected_source, collected_date
+                            )
+                            SELECT
+                                w.code,
+                                w.code || '.' || CASE WHEN LEFT(w.code, 1) IN ('0', '3') THEN 'SZ' ELSE 'SH' END,
+                                COALESCE(w.name, ''),
+                                CASE WHEN LEFT(w.code, 1) IN ('0', '3') THEN 'SZ' ELSE 'SH' END,
+                                :friday,
+                                w.open,
+                                w.high,
+                                w.low,
+                                w.close,
+                                w.volume,
+                                w.amount,
+                                CASE WHEN p.prev_close IS NOT NULL AND p.prev_close > 0
+                                     THEN (w.close - p.prev_close) / p.prev_close * 100.0 ELSE NULL END,
+                                CASE WHEN p.prev_close IS NOT NULL
+                                     THEN w.close - p.prev_close ELSE NULL END,
+                                CASE WHEN p.prev_close IS NOT NULL AND p.prev_close > 0
+                                     THEN (w.high - w.low) / p.prev_close * 100.0 ELSE NULL END,
+                                NULL,
+                                'generated_from_daily',
+                                CAST(:now_ts AS TIMESTAMP)
+                            FROM this_week_agg w
+                            LEFT JOIN prev_week_close p ON p.code = w.code
+                            ON CONFLICT (code, date) DO UPDATE SET
+                                open = EXCLUDED.open,
+                                high = EXCLUDED.high,
+                                low = EXCLUDED.low,
+                                close = EXCLUDED.close,
+                                volume = EXCLUDED.volume,
+                                amount = EXCLUDED.amount,
+                                change_percent = EXCLUDED.change_percent,
+                                change = EXCLUDED.change,
+                                amplitude = EXCLUDED.amplitude,
+                                collected_date = EXCLUDED.collected_date
+                            """
+                        ),
+                        {
+                            "monday": monday_str,
+                            "end_date": end_date,
+                            "friday": friday_str,
+                            "prev_min": prev_min_str,
+                            "now_ts": now_ts,
+                        },
+                    )
+                    written = int(res.rowcount or 0)
+                    self.generated_count = written
+                    self.failed_count = 0
+                    self._log_operation_result(monday_str, end_date, written, written)
+                    result = {
+                        'total': written,
+                        'success': written,
+                        'failed': 0,
+                        'generated_rows': written,
+                        'mode': 'bulk_sql',
+                    }
+                    logger.info(f"当前周线数据批量SQL生成完成: {result}")
+                    return result
+                except Exception as bulk_err:
+                    logger.warning(f"当前周线批量SQL失败，回退逐股模式: {bulk_err}")
+                    self.session.rollback()
             
             # 为了计算涨跌幅，需要获取上周的数据
             # 向前扩展40天确保能获取到上周收盘价
             start_date = (monday - timedelta(days=40)).strftime('%Y-%m-%d')
-            end_date = today.strftime('%Y-%m-%d')
             
             logger.info(f"开始生成当前周线数据: 本周一 {monday.strftime('%Y-%m-%d')} 到今天 {end_date}")
             
