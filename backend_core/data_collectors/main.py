@@ -1192,6 +1192,7 @@ if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
         hour=_cron_int('SCHED_CN_BOARD_HISTORICAL_HOUR', 16),
         minute=_cron_int('SCHED_CN_BOARD_HISTORICAL_MINUTE', 10),
         id='cn_board_historical')
+    # 晚间 20:30 板块历史补拉已迁移至采集流程「同花顺板块历史晚间补拉」（cn_board_historical 节点）统一调度
     if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
         _register_industry_board_constituents_job()
     else:

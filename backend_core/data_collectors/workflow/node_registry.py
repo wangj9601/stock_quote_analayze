@@ -358,7 +358,13 @@ NODE_DEFS: List[CollectionNodeDef] = [
     _n("cn_index_realtime", "A股指数实时", "cn", exec_cn_index_realtime),
     _n("cn_index_historical", "A股指数历史归档", "cn", exec_cn_index_historical),
     _n("cn_industry_board", "行业板块实时", "cn", exec_cn_industry_board),
-    _n("cn_board_historical", "同花顺板块历史归档", "cn", exec_cn_board_historical),
+    _n(
+        "cn_board_historical",
+        "同花顺板块历史归档",
+        "cn",
+        exec_cn_board_historical,
+        description="拉取同花顺行业/概念板块历史日K（自动跳过当日已完整入库板块，适用于收盘归档与20:30晚间补拉）",
+    ),
     _n("cn_industry_constituents", "行业板块成分股", "maintain", exec_cn_industry_constituents),
     _n("cn_turnover", "历史换手率", "cn", exec_cn_turnover),
     # 港股

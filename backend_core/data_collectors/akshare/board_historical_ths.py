@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import akshare as ak
 import pandas as pd
@@ -141,6 +142,10 @@ def _parse_ths_line_payload(text: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+class _ThsForbiddenError(RuntimeError):
+    """同花顺 d.10jqka.com.cn 返回 HTTP 403（IP 频率限制）。"""
+
+
 def fetch_ths_board_index_by_code(
     board_code: str,
     start_date: str,
@@ -174,6 +179,9 @@ def fetch_ths_board_index_by_code(
         except requests.RequestException as exc:
             logger.warning("THS 板块指数按代码请求失败 code=%s year=%s: %s", code, year, exc)
             continue
+        if resp.status_code == 403:
+            logger.warning("THS 板块指数触发 403 限流 code=%s year=%s", code, year)
+            raise _ThsForbiddenError(f"HTTP 403 forbidden for code={code} year={year}")
         if resp.status_code != 200 or not resp.text:
             continue
         year_df = _parse_ths_line_payload(resp.text)
@@ -236,7 +244,11 @@ def fetch_ths_board_index(
     """拉取同花顺板块指数日线：优先 board_code，失败再按名称。"""
     code = str(board_code or "").strip()
     if code:
-        df = fetch_ths_board_index_by_code(code, start_date, end_date)
+        try:
+            df = fetch_ths_board_index_by_code(code, start_date, end_date)
+        except _ThsForbiddenError:
+            # IP 已被同花顺 403 限流时不再重复调 akshare 同域名接口，避免加重封禁
+            raise
         if not df.empty:
             return df
         logger.info(
@@ -272,10 +284,15 @@ class BoardHistoricalThsCollector:
     def __init__(
         self,
         *,
-        request_interval: float = 0.35,
+        request_interval: Optional[float] = None,
         board_code_source: str = DEFAULT_BOARD_CODE_SOURCE,
     ) -> None:
-        self.request_interval = request_interval
+        if request_interval is None:
+            try:
+                request_interval = float(os.environ.get("THS_BOARD_HIST_INTERVAL", "1.0"))
+            except (TypeError, ValueError):
+                request_interval = 1.0
+        self.request_interval = max(0.0, request_interval)
         self.board_code_source = board_code_source
         self.logger = logger
 
@@ -441,6 +458,31 @@ class BoardHistoricalThsCollector:
             )
             return {"board_code": board_code, "ok": False, "rows": 0, "error": str(exc)}
 
+    def _existing_complete_codes(self, board_kind: str, trade_date_dash: str) -> Set[str]:
+        """查询指定交易日已写入完整 OHLC 的板块代码，daily 补拉时跳过以减少请求量。"""
+        table = TABLE_BY_KIND.get(board_kind)
+        if not table:
+            return set()
+        session = SessionLocal()
+        try:
+            rows = session.execute(
+                text(
+                    f"""
+                    SELECT board_code
+                    FROM {table}
+                    WHERE trade_date = CAST(:d AS DATE)
+                      AND open IS NOT NULL
+                      AND high IS NOT NULL
+                      AND low IS NOT NULL
+                      AND close IS NOT NULL
+                    """
+                ),
+                {"d": trade_date_dash},
+            ).fetchall()
+            return {str(r.board_code) for r in rows}
+        finally:
+            session.close()
+
     def collect(
         self,
         *,
@@ -449,16 +491,18 @@ class BoardHistoricalThsCollector:
         trade_date: Optional[str] = None,
         board_kinds: Optional[Sequence[str]] = None,
         board_codes: Optional[Sequence[str]] = None,
+        skip_existing_on_daily: bool = True,
     ) -> Dict[str, Any]:
         """
         mode=backfill: 按 years_back 回补历史
-        mode=daily: 仅拉取 trade_date 附近最近 3 个交易日窗口
+        mode=daily: 仅拉取 trade_date 附近最近 5 天窗口；默认跳过 trade_date 已完整入库的板块
         """
         self.ensure_tables()
         end_dt = datetime.now()
         if trade_date:
             end_dt = datetime.strptime(trade_date, "%Y-%m-%d")
         end_date = end_dt.strftime("%Y%m%d")
+        end_date_dash = end_dt.strftime("%Y-%m-%d")
 
         if mode == "daily":
             start_dt = end_dt - timedelta(days=5)
@@ -472,11 +516,25 @@ class BoardHistoricalThsCollector:
         total_rows = 0
         ok_count = 0
         fail_count = 0
+        skipped_count = 0
 
         for kind in kinds:
             boards = self.load_boards(kind, board_codes)
-            self.logger.info("THS 板块历史 kind=%s boards=%d mode=%s", kind, len(boards), mode)
+            existing_codes: Set[str] = set()
+            if mode == "daily" and skip_existing_on_daily and not board_codes:
+                existing_codes = self._existing_complete_codes(kind, end_date_dash)
+            self.logger.info(
+                "THS 板块历史 kind=%s boards=%d existing=%d mode=%s interval=%.2fs",
+                kind,
+                len(boards),
+                len(existing_codes),
+                mode,
+                self.request_interval,
+            )
             for board_code, board_name in boards:
+                if board_code in existing_codes:
+                    skipped_count += 1
+                    continue
                 result = self.collect_board(
                     kind,
                     board_code,
@@ -494,12 +552,13 @@ class BoardHistoricalThsCollector:
                     time.sleep(self.request_interval)
 
         return {
-            "success": ok_count > 0,
+            "success": ok_count > 0 or skipped_count > 0,
             "mode": mode,
             "start_date": start_date,
             "end_date": end_date,
             "boards_ok": ok_count,
             "boards_failed": fail_count,
+            "boards_skipped": skipped_count,
             "rows": total_rows,
             "details": details,
         }

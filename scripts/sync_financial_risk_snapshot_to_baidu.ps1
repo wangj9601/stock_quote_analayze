@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 # 一键将阿里云 stock_financial_risk_snapshot 表数据同步到百度云 PostgreSQL（幂等 upsert，不触发外部 API）
 # 用法（仓库根目录）：
 #   powershell -ExecutionPolicy Bypass -File .\scripts\sync_financial_risk_snapshot_to_baidu.ps1
@@ -21,7 +21,8 @@ $localGz = "$localCsv.gz"
 
 Write-Host "==> 1/3 从阿里云导出 stock_financial_risk_snapshot..." -ForegroundColor Cyan
 $exportPy = @'
-import gzip, csv
+import sys, gzip, csv
+sys.path.insert(0, "/opt/stock_quote/current")
 from sqlalchemy import text
 from backend_core.database.db import SessionLocal
 
@@ -47,8 +48,11 @@ print(f"EXPORTED_ROWS={len(rows)}")
 $tmpExp = Join-Path $env:TEMP "_export_fin_risk.py"
 $exportPy | Set-Content -Path $tmpExp -Encoding UTF8
 scp -i $aliyunKey -o StrictHostKeyChecking=no $tmpExp "${AliyunUser}@${AliyunHost}:/tmp/_export_fin_risk.py" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "上传导出脚本到阿里云失败" }
 ssh -i $aliyunKey -o BatchMode=yes -o StrictHostKeyChecking=no "${AliyunUser}@${AliyunHost}" "bash /opt/stock_quote/run_prod.sh /tmp/_export_fin_risk.py && rm -f /tmp/_export_fin_risk.py"
+if ($LASTEXITCODE -ne 0) { throw "阿里云导出失败" }
 scp -i $aliyunKey -o StrictHostKeyChecking=no "${AliyunUser}@${AliyunHost}:/tmp/stock_financial_risk_snapshot_export.csv.gz" $localGz | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "下载导出文件失败" }
 ssh -i $aliyunKey -o BatchMode=yes -o StrictHostKeyChecking=no "${AliyunUser}@${AliyunHost}" "rm -f /tmp/stock_financial_risk_snapshot_export.csv.gz"
 
 Write-Host "==> 2/3 上传到百度云并幂等导入..." -ForegroundColor Cyan
@@ -114,8 +118,11 @@ print(f"IMPORTED_ROWS={total}, BAIDU_DB_CODES={codes}, BAIDU_DB_ROWS={cnt}")
 $tmpImp = Join-Path $env:TEMP "_import_fin_risk.py"
 $importPy | Set-Content -Path $tmpImp -Encoding UTF8
 scp -i $baiduKey -o StrictHostKeyChecking=no $localGz "${BaiduUser}@${BaiduHost}:C:/work/stock_quote_analayze/tmp/stock_financial_risk_snapshot_export.csv.gz" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "上传导出文件到百度云失败" }
 scp -i $baiduKey -o StrictHostKeyChecking=no $tmpImp "${BaiduUser}@${BaiduHost}:C:/work/stock_quote_analayze/tmp/_import_fin_risk.py" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "上传导入脚本到百度云失败" }
 ssh -i $baiduKey -o BatchMode=yes -o StrictHostKeyChecking=no "${BaiduUser}@${BaiduHost}" "set PYTHONPATH=C:\work\stock_quote_analayze\current && cd /d C:\work\stock_quote_analayze\current && C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe C:\work\stock_quote_analayze\tmp\_import_fin_risk.py"
+if ($LASTEXITCODE -ne 0) { throw "百度云导入失败" }
 
 Write-Host "==> 3/3 清理临时文件..." -ForegroundColor Cyan
 ssh -i $baiduKey -o BatchMode=yes -o StrictHostKeyChecking=no "${BaiduUser}@${BaiduHost}" "del /q C:\work\stock_quote_analayze\tmp\stock_financial_risk_snapshot_export.csv.gz C:\work\stock_quote_analayze\tmp\_import_fin_risk.py 2>nul"
