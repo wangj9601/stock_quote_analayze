@@ -55,6 +55,7 @@
 - 管理端 / 用户：`admin/管理后台说明与使用指南.md`、`admin/用户使用手册.md`  
 - 推送：`notifications/公司内部用户_企业微信与邮件推送配置指南.md`  
 - 采集：`data/AKShare使用与连接问题指南.md`、`data/ETF历史迁移脚本使用说明.md`  
+- 环境同步：`ENV_SYNC_PERFORMANCE_OPTIMIZATION_PLAN.md`（方案评审稿）、`ENV_SYNC_PERFORMANCE_OPTIMIZATION_PLAN_审查意见.md`（2026-12-26 审查结论）  
 
 ## 说明
 

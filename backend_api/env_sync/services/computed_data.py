@@ -26,6 +26,7 @@ from backend_api.env_sync.bundle import (
     parse_dt,
     table_exists,
 )
+from backend_api.env_sync.pg_bulk import is_postgresql, pg_copy_upsert_dicts
 from backend_api.models import (
     BoardFundFlowDaily,
     CSBSignalTrace,
@@ -42,6 +43,7 @@ from backend_api.models import (
     SBBRStrategyConfig,
     SEPASignalScan,
     SEPASignalTrace,
+    SMCStrategyConfig,
     StockRecommendBrief,
     StockStructureIdea,
     URTSignalTrace,
@@ -55,7 +57,10 @@ UPSERT_CHUNK = 500
 
 COMPUTED_TABLES = (
     "rs_ratings",
+    "rs_ratings_hk",
     "gms_signal_trace",
+    "gms_signal_trace_weekly",
+    "mean_frequency_resonance_indicators_weekly",
     "urt_signal_trace",
     "csb_signal_trace",
     "sbbr_signal_trace",
@@ -63,15 +68,229 @@ COMPUTED_TABLES = (
     "sepa_signal_trace",
     "sepa_signal_scan",
     "cupb_signal_trace",
+    "smc_signal_trace",
     "index_historical_quotes",
+    "hk_index_historical_quotes",
+    "industry_board_historical_quotes",
+    "concept_board_historical_quotes",
+    "industry_board_daily_metrics",
+    "concept_board_daily_metrics",
     "board_fund_flow_daily",
+    "board_gate_daily",
+    "board_fund_flow_features",
+    "board_rs_ratings",
+    "board_valuation_daily",
+    "board_observe_candidate_daily",
     "stock_zt_pool_daily",
+    "stock_auction_daily",
+    "stock_auction_benchmark",
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
     "stock_structure_idea",
     "smc_structure_events",
+    "smc_liquidity_pool_snapshots",
+    "smc_liquidity_sweeps",
 )
+
+# 每日采集补齐的 18 张表声明式配置：统一走原生 SQL 导出 + PG COPY/SQLite 回退导入
+# 每项键: date_col, conflict_cols, fields, json_fields(可选), date_fields(可选), config_model(可选)
+EXTRA_COMPUTED_RAW_SPECS: Dict[str, Dict[str, Any]] = {
+    "rs_ratings_hk": {
+        "date_col": "date",
+        "conflict_cols": ["code", "date"],
+        "fields": [
+            "code", "date", "rs_raw", "rs_rating",
+            "roc_63", "roc_126", "roc_189", "roc_252",
+            "universe_size", "coverage_ratio", "created_at", "updated_at",
+        ],
+    },
+    "hk_index_historical_quotes": {
+        "date_col": "date",
+        "conflict_cols": ["code", "date"],
+        "fields": [
+            "code", "name", "date", "open", "high", "low", "close",
+            "volume", "amount", "change", "pct_chg", "collected_source", "collected_date",
+        ],
+    },
+    "industry_board_historical_quotes": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_code", "trade_date"],
+        "fields": [
+            "board_code", "trade_date", "board_name", "open", "high", "low", "close",
+            "volume", "amount", "collected_source", "update_time",
+        ],
+    },
+    "concept_board_historical_quotes": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_code", "trade_date"],
+        "fields": [
+            "board_code", "trade_date", "board_name", "open", "high", "low", "close",
+            "volume", "amount", "collected_source", "update_time",
+        ],
+    },
+    "industry_board_daily_metrics": {
+        "date_col": "slope_asof_date",
+        "date_fields": {"slope_asof_date"},
+        "conflict_cols": ["board_code", "slope_asof_date", "sector_slope_window"],
+        "fields": [
+            "board_code", "slope_asof_date", "sector_slope", "sector_slope_window",
+            "member_count_used", "updated_at", "slope_source", "slope_r2", "slope_n",
+        ],
+    },
+    "concept_board_daily_metrics": {
+        "date_col": "slope_asof_date",
+        "date_fields": {"slope_asof_date"},
+        "conflict_cols": ["board_code", "slope_asof_date", "sector_slope_window"],
+        "fields": [
+            "board_code", "slope_asof_date", "sector_slope", "sector_slope_window",
+            "member_count_used", "updated_at", "slope_source", "slope_r2", "slope_n",
+        ],
+    },
+    "board_gate_daily": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_kind", "board_code_source", "board_code", "trade_date"],
+        "json_fields": {"evidence_json", "degraded_json"},
+        "fields": [
+            "board_kind", "board_code_source", "board_code", "trade_date",
+            "board_name", "trade_observe_flag", "short_raw", "short_state",
+            "short_confirm_count", "midlong_raw", "midlong_state",
+            "midlong_confirm_count", "conflict_action", "evidence_json",
+            "degraded_json", "shadow_hard_filter_hint", "v2_enabled", "updated_at",
+        ],
+    },
+    "board_fund_flow_features": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_kind", "board_code_source", "board_code", "trade_date"],
+        "fields": [
+            "board_kind", "board_code_source", "board_code", "trade_date",
+            "inflow_streak", "outflow_streak", "pos_days_5", "pos_days_20",
+            "net_sum_5", "net_sum_20", "day_net", "fund_stage", "updated_at",
+        ],
+    },
+    "board_rs_ratings": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_kind", "board_code", "trade_date"],
+        "fields": [
+            "board_kind", "board_code", "trade_date", "rs_raw", "rs_rating",
+            "rs_observe", "rs_source", "universe", "member_rs_median", "updated_at",
+        ],
+    },
+    "board_valuation_daily": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_kind", "board_code", "trade_date"],
+        "fields": [
+            "board_kind", "board_code", "trade_date", "board_pe_median",
+            "board_pb_median", "board_roe_median", "pe_pct", "pb_pct",
+            "coverage_ratio", "valuation_unknown", "member_count",
+            "valid_pe_count", "updated_at",
+        ],
+    },
+    "board_observe_candidate_daily": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["board_code", "board_code_source", "trade_date"],
+        "json_fields": {"evidence_json", "veto_json"},
+        "fields": [
+            "board_code", "board_code_source", "trade_date", "board_name",
+            "trade_observe_flag", "observe_lock", "action", "score",
+            "sticky_count", "adoptable", "rank_in", "evidence_json",
+            "veto_json", "updated_at",
+        ],
+    },
+    "stock_auction_daily": {
+        "date_col": "trade_date",
+        "conflict_cols": ["trade_date", "code", "auction_phase"],
+        "fields": [
+            "trade_date", "code", "auction_phase", "thscode", "name", "data_status",
+            "auction_price", "auction_pct", "auction_volume", "auction_volume_shares",
+            "auction_amount", "auction_unmatched", "auction_unmatched_shares",
+            "auction_turnover_pct", "auction_yesterday_ratio_pct", "auction_volume_ratio",
+            "pre_close_price", "open_price", "last_price", "float_market_cap",
+            "source", "response_timestamp", "created_at", "updated_at",
+        ],
+    },
+    "stock_auction_benchmark": {
+        "date_col": "trade_date",
+        "conflict_cols": ["trade_date", "seq"],
+        "json_fields": {"tags"},
+        "fields": [
+            "trade_date", "seq", "thscode", "code", "name", "auction_pct",
+            "tags", "source", "response_timestamp", "created_at", "updated_at",
+        ],
+    },
+    "gms_signal_trace_weekly": {
+        "date_col": "date",
+        "conflict_cols": ["code", "date", "market_type", "config_id"],
+        "config_model": GMSStrategyConfig,
+        "json_fields": {"risk_tags", "score_detail"},
+        "fields": [
+            "code", "date", "market_type", "config_id",
+            "score_total", "score_accumulation", "score_momentum", "signal_strength",
+            "buy_type", "left_buy_signal", "right_buy_signal", "sell_signal",
+            "accumulation_grade", "momentum_grade", "delta", "d", "ratio_d20",
+            "ratio_d1", "fz_ratio", "volume_ratio", "instant_deviation",
+            "rising_days", "falling_days", "score_acc_fz", "score_acc_balance",
+            "score_acc_volume", "score_mom_ratio_d1", "score_mom_deviation",
+            "score_mom_volume", "acc_fz_judge", "acc_balance_judge",
+            "acc_volume_judge", "mom_ratio_d1_judge", "mom_deviation_judge",
+            "mom_volume_judge", "created_at", "risk_tags", "score_detail",
+        ],
+    },
+    "mean_frequency_resonance_indicators_weekly": {
+        "date_col": "date",
+        "conflict_cols": ["code", "date", "market_type"],
+        "fields": [
+            "code", "date", "market_type", "macro_displacement_delta", "amplitude",
+            "ratio_d20", "ratio_d1", "instant_deviation", "rising_days_z",
+            "falling_days_f", "efficiency_m20_minus_m", "ma20_d", "ma60_d",
+            "mavol20_m", "bias", "d1", "d1_date", "d20", "d20_date", "created_at",
+        ],
+    },
+    "smc_liquidity_pool_snapshots": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["code", "trade_date", "market_type", "period"],
+        "json_fields": {"pools", "answers"},
+        "fields": [
+            "code", "name", "market_type", "period", "trade_date", "price_adjust",
+            "last_close", "open_count", "swept_count", "broken_count",
+            "pools", "answers", "created_at", "updated_at",
+        ],
+    },
+    "smc_liquidity_sweeps": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date", "pool_date"},
+        "conflict_cols": ["code", "trade_date", "market_type", "period"],
+        "json_fields": {"detail"},
+        "fields": [
+            "code", "name", "market_type", "period", "trade_date",
+            "direction", "direction_label", "pool_side", "pool_kind",
+            "pool_price", "pool_date", "wick", "close", "penetration_pct",
+            "price_adjust", "detail", "created_at", "updated_at",
+        ],
+    },
+    "smc_signal_trace": {
+        "date_col": "trade_date",
+        "date_fields": {"trade_date"},
+        "conflict_cols": ["code", "trade_date", "config_id", "signal_type"],
+        "config_model": SMCStrategyConfig,
+        "json_fields": {"detail"},
+        "fields": [
+            "code", "name", "market_type", "trade_date", "config_id", "signal_type",
+            "setup_ok", "entry_signal", "score", "close_price", "trade_grade",
+            "sweep_resonance", "idm_detected", "retest_pattern", "zone_kind",
+            "zone_low", "zone_high", "stop_loss", "tp1", "tp2", "rr_tp2",
+            "risk_pct", "detail", "created_at", "updated_at",
+        ],
+    },
+}
 
 # detail 含 order_blocks/fvgs/points，单行可达数 KB；整年同步易 OOM/500。
 # 默认不同步 detail（列表字段 + smc_summary 足够；需要时设 ENV_SYNC_SMC_INCLUDE_DETAIL=1）。
@@ -320,12 +539,12 @@ def export_computed_results(
     items: Dict[str, Any] = {}
     meta = {"start_date": start.isoformat(), "end_date": end.isoformat()}
 
-    gms_names = _cfg_name_by_id(db, GMSStrategyConfig)
-    urt_names = _cfg_name_by_id(db, URTStrategyConfig)
-    csb_names = _cfg_name_by_id(db, CSBStrategyConfig)
-    sbbr_names = _cfg_name_by_id(db, SBBRStrategyConfig)
-    rpe_names = _cfg_name_by_id(db, RPEStrategyConfig)
-    cupb_names = _cfg_name_by_id(db, CupbStrategyConfig)
+    gms_names = _cfg_name_by_id(db, GMSStrategyConfig) if "gms_signal_trace" in want else {}
+    urt_names = _cfg_name_by_id(db, URTStrategyConfig) if "urt_signal_trace" in want else {}
+    csb_names = _cfg_name_by_id(db, CSBStrategyConfig) if "csb_signal_trace" in want else {}
+    sbbr_names = _cfg_name_by_id(db, SBBRStrategyConfig) if "sbbr_signal_trace" in want else {}
+    rpe_names = _cfg_name_by_id(db, RPEStrategyConfig) if "rpe_signal_trace" in want else {}
+    cupb_names = _cfg_name_by_id(db, CupbStrategyConfig) if "cupb_signal_trace" in want else {}
 
     if "rs_ratings" in want:
         fields = _model_fields(RSRatings)
@@ -342,7 +561,6 @@ def export_computed_results(
             start=start,
             end=end,
             fields=fields,
-            extra_filter=GMSSignalTrace.market_type == "CN",
         )
         for r in rows:
             cid = r.get("config_id")
@@ -381,7 +599,6 @@ def export_computed_results(
             start=start,
             end=end,
             fields=fields,
-            extra_filter=SBBRSignalTrace.market_type == "CN",
         )
         for r in rows:
             cid = r.get("config_id")
@@ -398,7 +615,6 @@ def export_computed_results(
             start=start,
             end=end,
             fields=fields,
-            extra_filter=RPESignalTrace.market_type == "CN",
         )
         for r in rows:
             cid = r.get("config_id")
@@ -527,6 +743,30 @@ def export_computed_results(
             fields=_smc_sync_fields(),
         )
 
+    # 声明式补齐的每日采集表
+    cfg_name_cache: Dict[Type, Dict[int, str]] = {}
+    for tname, spec in EXTRA_COMPUTED_RAW_SPECS.items():
+        if tname not in want:
+            continue
+        rows = _export_raw(
+            db,
+            tname,
+            date_col=spec["date_col"],
+            start=start,
+            end=end,
+            fields=spec["fields"],
+        )
+        cfg_model = spec.get("config_model")
+        if cfg_model is not None and rows:
+            if cfg_model not in cfg_name_cache:
+                cfg_name_cache[cfg_model] = _cfg_name_by_id(db, cfg_model)
+            nmap = cfg_name_cache[cfg_model]
+            for r in rows:
+                cid = r.get("config_id")
+                if cid is not None:
+                    r["config_name"] = nmap.get(int(cid))
+        items[tname] = rows
+
     bundle = make_bundle(module="computed_results", items=items, env_label=env_label)
     bundle["date_range"] = meta
     return bundle
@@ -543,51 +783,106 @@ def _upsert_orm(
 ) -> None:
     skip = set(skip_fields or ()) | {"id", "config_name"}
     fields = [f for f in _model_fields(model) if f not in skip]
-    for raw in rows:
-        pk = {}
-        ok = True
-        for k in pk_fields:
-            v = raw.get(k)
-            if k in ("trade_date", "asof_date") or (
-                k == "date" and model in (CSBSignalTrace, SBBRSignalTrace, RPESignalTrace)
-            ):
-                # Date PK columns
-                if k in ("trade_date", "asof_date"):
+    if not rows:
+        return
+
+    def _row_by_row(batch_rows: List[Dict[str, Any]]) -> None:
+        for raw in batch_rows:
+            pk = {}
+            ok = True
+            for k in pk_fields:
+                v = raw.get(k)
+                if k in ("trade_date", "asof_date", "slope_asof_date"):
                     v = parse_date(v)
-            if v is None or v == "":
-                ok = False
-                break
-            pk[k] = v
-        if not ok:
-            result["skipped"] += 1
-            continue
-        try:
-            with db.begin_nested():
-                q = db.query(model)
-                for k, v in pk.items():
-                    q = q.filter(getattr(model, k) == v)
-                existing = q.first()
-                payload: Dict[str, Any] = {}
-                for f in fields:
-                    if f in pk_fields:
-                        continue
-                    if f not in raw:
-                        continue
-                    val = raw.get(f)
-                    if f.endswith("_at") or f in ("computed_at", "updated_at", "generated_at", "collected_at"):
-                        val = parse_dt(val)
-                    elif f in ("trade_date", "asof_date"):
-                        val = parse_date(val)
-                    payload[f] = val
-                if existing:
-                    for k, v in payload.items():
-                        setattr(existing, k, v)
-                    result["updated"] += 1
-                else:
-                    db.add(model(**{**pk, **payload}))
-                    result["created"] += 1
-        except Exception as e:
-            result["errors"].append(f"{model.__tablename__}/{pk}: {e}")
+                if v is None or v == "":
+                    ok = False
+                    break
+                pk[k] = v
+            if not ok:
+                result["skipped"] += 1
+                continue
+            try:
+                with db.begin_nested():
+                    q = db.query(model)
+                    for k, v in pk.items():
+                        q = q.filter(getattr(model, k) == v)
+                    existing = q.first()
+                    payload: Dict[str, Any] = {}
+                    for f in fields:
+                        if f in pk_fields:
+                            continue
+                        if f not in raw:
+                            continue
+                        val = raw.get(f)
+                        if f.endswith("_at") or f in (
+                            "computed_at",
+                            "updated_at",
+                            "generated_at",
+                            "collected_at",
+                            "update_time",
+                            "collected_date",
+                        ):
+                            val = parse_dt(val)
+                        elif f in ("trade_date", "asof_date", "slope_asof_date"):
+                            val = parse_date(val)
+                        payload[f] = val
+                    if existing:
+                        for k, v in payload.items():
+                            setattr(existing, k, v)
+                        result["updated"] += 1
+                    else:
+                        db.add(model(**{**pk, **payload}))
+                        result["created"] += 1
+            except Exception as e:
+                result["errors"].append(f"{model.__tablename__}/{pk}: {e}")
+
+    if is_postgresql(db):
+        prepared_pg: List[Dict[str, Any]] = []
+        for raw in rows:
+            item: Dict[str, Any] = {}
+            ok = True
+            for k in pk_fields:
+                v = raw.get(k)
+                if k in ("trade_date", "asof_date", "slope_asof_date"):
+                    v = parse_date(v)
+                if v is None or v == "":
+                    ok = False
+                    break
+                item[k] = v
+            if not ok:
+                result["skipped"] += 1
+                continue
+            for f in fields:
+                if f in pk_fields:
+                    continue
+                val = raw.get(f)
+                if f.endswith("_at") or f in (
+                    "computed_at",
+                    "updated_at",
+                    "generated_at",
+                    "collected_at",
+                    "update_time",
+                    "collected_date",
+                ):
+                    val = parse_dt(val)
+                elif f in ("trade_date", "asof_date", "slope_asof_date"):
+                    val = parse_date(val)
+                item[f] = val
+            prepared_pg.append(item)
+        if prepared_pg:
+            pg_copy_upsert_dicts(
+                db,
+                table=model.__tablename__,
+                fields=fields,
+                conflict_cols=list(pk_fields),
+                rows=prepared_pg,
+                result=result,
+                skip_cols=skip,
+                fallback_fn=_row_by_row,
+            )
+        return
+
+    _row_by_row(rows)
 
 
 def _import_raw_upsert(
@@ -599,6 +894,7 @@ def _import_raw_upsert(
     rows: List[Dict[str, Any]],
     result: Dict[str, Any],
     json_fields: Optional[Set[str]] = None,
+    date_fields: Optional[Set[str]] = None,
 ) -> None:
     if not table_exists(db, table):
         result["errors"].append(f"{table}: 目标库缺少表，请先执行迁移")
@@ -607,6 +903,7 @@ def _import_raw_upsert(
         return
 
     json_cols = set(json_fields or ())
+    date_cols = set(date_fields or ())
     bind = db.get_bind()
     dialect = getattr(getattr(bind, "dialect", None), "name", "") or ""
     prepared: List[Dict[str, Any]] = []
@@ -615,10 +912,18 @@ def _import_raw_upsert(
         ok = True
         for f in fields:
             v = raw.get(f)
+            if f in date_cols:
+                v = parse_date(v)
             if f in conflict_cols and (v is None or v == ""):
                 ok = False
                 break
-            if f.endswith("_at") or f in ("computed_at", "updated_at", "collected_at"):
+            if f.endswith("_at") or f in (
+                "computed_at",
+                "updated_at",
+                "collected_at",
+                "update_time",
+                "collected_date",
+            ):
                 v = parse_dt(v)
             elif f in json_cols:
                 v = _json_bind(v)
@@ -637,33 +942,15 @@ def _import_raw_upsert(
         return f":{f}"
 
     if dialect == "postgresql":
-        col_list = ", ".join(fields)
-        placeholders = ", ".join(_ph(f) for f in fields)
-        updates = [f for f in fields if f not in conflict_cols]
-        set_clause = ", ".join(f"{c} = EXCLUDED.{c}" for c in updates) if updates else ""
-        conflict = ", ".join(conflict_cols)
-        sql = text(
-            f"""
-            INSERT INTO {table} ({col_list})
-            VALUES ({placeholders})
-            ON CONFLICT ({conflict}) DO UPDATE SET {set_clause}
-            """
-            if set_clause
-            else f"""
-            INSERT INTO {table} ({col_list})
-            VALUES ({placeholders})
-            ON CONFLICT ({conflict}) DO NOTHING
-            """
+        pg_copy_upsert_dicts(
+            db,
+            table=table,
+            fields=fields,
+            conflict_cols=conflict_cols,
+            rows=prepared,
+            result=result,
+            skip_cols={"id"},
         )
-        for i in range(0, len(prepared), UPSERT_CHUNK):
-            chunk = prepared[i : i + UPSERT_CHUNK]
-            try:
-                db.connection().execute(sql, chunk)
-                result["updated"] += len(chunk)
-                db.commit()
-            except Exception as e:
-                db.rollback()
-                result["errors"].append(f"{table} bulk@{i}: {e}")
         return
 
     # SQLite / 其它：逐行（json 列存文本）
@@ -705,12 +992,12 @@ def import_computed_results(
     items = (bundle or {}).get("items") or {}
     want = tables or set(COMPUTED_TABLES)
 
-    gms_ids = _cfg_id_by_name(db, GMSStrategyConfig)
-    urt_ids = _cfg_id_by_name(db, URTStrategyConfig)
-    csb_ids = _cfg_id_by_name(db, CSBStrategyConfig)
-    sbbr_ids = _cfg_id_by_name(db, SBBRStrategyConfig)
-    rpe_ids = _cfg_id_by_name(db, RPEStrategyConfig)
-    cupb_ids = _cfg_id_by_name(db, CupbStrategyConfig)
+    gms_ids = _cfg_id_by_name(db, GMSStrategyConfig) if "gms_signal_trace" in want else {}
+    urt_ids = _cfg_id_by_name(db, URTStrategyConfig) if "urt_signal_trace" in want else {}
+    csb_ids = _cfg_id_by_name(db, CSBStrategyConfig) if "csb_signal_trace" in want else {}
+    sbbr_ids = _cfg_id_by_name(db, SBBRStrategyConfig) if "sbbr_signal_trace" in want else {}
+    rpe_ids = _cfg_id_by_name(db, RPEStrategyConfig) if "rpe_signal_trace" in want else {}
+    cupb_ids = _cfg_id_by_name(db, CupbStrategyConfig) if "cupb_signal_trace" in want else {}
 
     if "rs_ratings" in want:
         rows = items.get("rs_ratings") or []
@@ -1038,6 +1325,38 @@ def import_computed_results(
             rows=smc_rows,
             result=result,
             json_fields=set(SMC_EVENT_JSON_FIELDS) if include_detail else set(),
+            date_fields={"trade_date", "level_date"},
+        )
+
+    # 声明式补齐的每日采集表
+    cfg_id_cache: Dict[Type, Dict[str, int]] = {}
+    for tname, spec in EXTRA_COMPUTED_RAW_SPECS.items():
+        if tname not in want:
+            continue
+        raw_rows = items.get(tname) or []
+        if not raw_rows:
+            continue
+        cfg_model = spec.get("config_model")
+        if cfg_model is not None:
+            if cfg_model not in cfg_id_cache:
+                cfg_id_cache[cfg_model] = _cfg_id_by_name(db, cfg_model)
+            imap = cfg_id_cache[cfg_model]
+            mapped_rows: List[Dict[str, Any]] = []
+            for raw in raw_rows:
+                cid = _resolve_config_id(raw, imap, table=tname, result=result)
+                if cid is None:
+                    continue
+                mapped_rows.append({**raw, "config_id": cid})
+            raw_rows = mapped_rows
+        _import_raw_upsert(
+            db,
+            tname,
+            conflict_cols=list(spec["conflict_cols"]),
+            fields=list(spec["fields"]),
+            rows=raw_rows,
+            result=result,
+            json_fields=set(spec.get("json_fields") or ()),
+            date_fields=set(spec.get("date_fields") or ()),
         )
 
     return result

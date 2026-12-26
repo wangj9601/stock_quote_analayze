@@ -23,9 +23,11 @@ MODULE_USER_ACCOUNTS = "user_accounts"
 RESOURCE_STRATEGY = [
     "gms_strategy_configs",
     "urt_strategy_configs",
+    "csb_strategy_configs",
     "rpe_strategy_configs",
     "sbbr_strategy_configs",
     "cupb_strategy_configs",
+    "smc_strategy_configs",
     "gms_runtime_config",
 ]
 
@@ -49,6 +51,7 @@ RESOURCE_OBSERVE = [
 RESOURCE_BASIC = [
     "stock_basic_info",
     "stock_basic_info_hk",
+    "hk_index_basic_info",
 ]
 
 # —— 板块 ——
@@ -78,21 +81,39 @@ RESOURCE_FUND_FLOW = [
 # —— 预计算 / 复盘结果（须日期范围；信号表建议先同步策略配置）——
 RESOURCE_COMPUTED = [
     "rs_ratings",
+    "rs_ratings_hk",
     "gms_signal_trace",
+    "gms_signal_trace_weekly",
+    "mean_frequency_resonance_indicators_weekly",
     "urt_signal_trace",
     "csb_signal_trace",
     "sbbr_signal_trace",
     "rpe_signal_trace",
     "sepa_signal_trace",
     "cupb_signal_trace",
+    "smc_signal_trace",
     "index_historical_quotes",
+    "hk_index_historical_quotes",
+    "industry_board_historical_quotes",
+    "concept_board_historical_quotes",
+    "industry_board_daily_metrics",
+    "concept_board_daily_metrics",
     "board_fund_flow_daily",
+    "board_gate_daily",
+    "board_fund_flow_features",
+    "board_rs_ratings",
+    "board_valuation_daily",
+    "board_observe_candidate_daily",
     "stock_zt_pool_daily",
+    "stock_auction_daily",
+    "stock_auction_benchmark",
     "market_daily_review",
     "market_daily_mainline_hits",
     "stock_recommend_brief",
     "stock_structure_idea",
     "smc_structure_events",
+    "smc_liquidity_pool_snapshots",
+    "smc_liquidity_sweeps",
 ]
 
 # —— 复权因子（日期可选：不填=全库；填写则按 trade_date 过滤）——
@@ -232,6 +253,11 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "desc": "URTStrategyConfig",
             },
             {
+                "code": "csb_strategy_configs",
+                "name": "CSB 策略配置",
+                "desc": "CSBStrategyConfig；同步 CSB 信号前建议先同步此项",
+            },
+            {
                 "code": "rpe_strategy_configs",
                 "name": "RPE 策略配置",
                 "desc": "RPEStrategyConfig",
@@ -245,6 +271,11 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "code": "cupb_strategy_configs",
                 "name": "CUPB 策略配置",
                 "desc": "CupbStrategyConfig；同步杯底信号前建议先同步此项",
+            },
+            {
+                "code": "smc_strategy_configs",
+                "name": "SMC 策略配置",
+                "desc": "SMCStrategyConfig；同步 SMC 信号前建议先同步此项",
             },
         ],
     },
@@ -327,6 +358,11 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "code": "stock_basic_info_hk",
                 "name": "港股基本信息",
                 "desc": "StockBasicInfoHK 全表覆盖",
+            },
+            {
+                "code": "hk_index_basic_info",
+                "name": "港股指数基本信息",
+                "desc": "hk_index_basic_info 全表覆盖",
             },
         ],
     },
@@ -428,9 +464,27 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "requires_date_range": True,
             },
             {
+                "code": "rs_ratings_hk",
+                "name": "港股相对强度RS",
+                "desc": "rs_ratings_hk，按 date 区间",
+                "requires_date_range": True,
+            },
+            {
                 "code": "gms_signal_trace",
-                "name": "GMS信号预计算(A股)",
-                "desc": "gms_signal_trace（CN）；按 config_name 对齐",
+                "name": "GMS信号预计算(全市场)",
+                "desc": "gms_signal_trace（CN/HK/ETF）；按 config_name 对齐",
+                "requires_date_range": True,
+            },
+            {
+                "code": "gms_signal_trace_weekly",
+                "name": "GMS周线信号预计算",
+                "desc": "gms_signal_trace_weekly；按 config_name 对齐",
+                "requires_date_range": True,
+            },
+            {
+                "code": "mean_frequency_resonance_indicators_weekly",
+                "name": "周频均值频率共振指标",
+                "desc": "mean_frequency_resonance_indicators_weekly，按 date",
                 "requires_date_range": True,
             },
             {
@@ -447,14 +501,14 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
             },
             {
                 "code": "sbbr_signal_trace",
-                "name": "SBBR信号预计算(A股)",
-                "desc": "sbbr_signal_trace（CN）；按 config_name 对齐",
+                "name": "SBBR信号预计算(全市场)",
+                "desc": "sbbr_signal_trace；按 config_name 对齐",
                 "requires_date_range": True,
             },
             {
                 "code": "rpe_signal_trace",
-                "name": "RPE信号预计算(A股)",
-                "desc": "rpe_signal_trace（CN）；按 config_name 对齐",
+                "name": "RPE信号预计算(全市场)",
+                "desc": "rpe_signal_trace；按 config_name 对齐",
                 "requires_date_range": True,
             },
             {
@@ -470,9 +524,45 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "requires_date_range": True,
             },
             {
+                "code": "smc_signal_trace",
+                "name": "SMC策略信号预计算",
+                "desc": "smc_signal_trace；按 config_name 对齐，建议先同步 SMC 策略配置",
+                "requires_date_range": True,
+            },
+            {
                 "code": "index_historical_quotes",
                 "name": "A股指数日线",
                 "desc": "index_historical_quotes，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "hk_index_historical_quotes",
+                "name": "港股指数日线",
+                "desc": "hk_index_historical_quotes，按 date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "industry_board_historical_quotes",
+                "name": "行业板块历史日线",
+                "desc": "industry_board_historical_quotes，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "concept_board_historical_quotes",
+                "name": "概念板块历史日线",
+                "desc": "concept_board_historical_quotes，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "industry_board_daily_metrics",
+                "name": "行业板块日指标",
+                "desc": "industry_board_daily_metrics，按 slope_asof_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "concept_board_daily_metrics",
+                "name": "概念板块日指标",
+                "desc": "concept_board_daily_metrics，按 slope_asof_date",
                 "requires_date_range": True,
             },
             {
@@ -482,9 +572,51 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "requires_date_range": True,
             },
             {
+                "code": "board_gate_daily",
+                "name": "板块入场闸门日结果",
+                "desc": "board_gate_daily，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "board_fund_flow_features",
+                "name": "板块资金流特征",
+                "desc": "board_fund_flow_features，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "board_rs_ratings",
+                "name": "板块相对强度RS",
+                "desc": "board_rs_ratings，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "board_valuation_daily",
+                "name": "板块估值日统计",
+                "desc": "board_valuation_daily，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "board_observe_candidate_daily",
+                "name": "板块观察池候选",
+                "desc": "board_observe_candidate_daily，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
                 "code": "stock_zt_pool_daily",
                 "name": "东财涨停股池历史",
                 "desc": "stock_zt_pool_daily，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "stock_auction_daily",
+                "name": "A股集合竞价终态",
+                "desc": "stock_auction_daily，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "stock_auction_benchmark",
+                "name": "A股集合竞价基准",
+                "desc": "stock_auction_benchmark，按 trade_date",
                 "requires_date_range": True,
             },
             {
@@ -517,6 +649,18 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
                 "desc": "smc_structure_events；含个股/指数/板块等 market_type，按 trade_date；默认同步不含重字段 detail（可用 ENV_SYNC_SMC_INCLUDE_DETAIL=1 打开；大体量请用异步 Pull）",
                 "requires_date_range": True,
             },
+            {
+                "code": "smc_liquidity_pool_snapshots",
+                "name": "SMC流动性池日快照",
+                "desc": "smc_liquidity_pool_snapshots，按 trade_date",
+                "requires_date_range": True,
+            },
+            {
+                "code": "smc_liquidity_sweeps",
+                "name": "SMC流动性扫荡事件",
+                "desc": "smc_liquidity_sweeps，按 trade_date",
+                "requires_date_range": True,
+            },
         ],
     },
     {
@@ -543,7 +687,7 @@ MODULE_CATALOG: List[Dict[str, Any]] = [
             {
                 "code": "stock_fina_indicator",
                 "name": "A股财务指标",
-                "desc": "StockFinaIndicator（CAN SLIM C/A）；不填日期=全表；填写则按报告期 end_date（YYYYMMDD）落在区间内",
+                "desc": "StockFinaIndicator（CAN SLIM C/A）；不填日期=全表；填写则按公告日 ann_date 或更新时间 update_time 落在区间内增量过滤",
                 "requires_date_range": False,
                 "date_range_optional": True,
             },

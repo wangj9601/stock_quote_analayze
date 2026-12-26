@@ -52,6 +52,7 @@ def scan_sepa_pool(
     （K 线按代码序进入横截面，和 load_bars 的 ORDER BY code 相同）。
     """
     from backend_core.analysis.sepa.bars import rs_rank
+    from backend_core.analysis.sepa.config import SEPAConfig
     from backend_core.analysis.sepa.loaders import (
         iter_code_batches,
         load_bars,
@@ -76,11 +77,31 @@ def scan_sepa_pool(
     del momentum, rank_values
     logger.info("SEPA 相对强度完成 date=%s universe=%s", end_date, len(ordered))
 
+    # 趋势模板条件 8 要求 rs_rank >= min_rs_rank；当 require_all=True 且使用默认 screen_universe 时，
+    # rs_rank 不达标的 70% 股票必被淘汰，无需二次拉取 340 根 OHLCV 与两融数据。
+    sepa_cfg = SEPAConfig()
+    rs_skipped = 0
+    eval_codes = ordered
+    is_real_screener = (
+        getattr(screen_universe, "__module__", "") == "backend_core.analysis.sepa.screener"
+    )
+    if _env_bool("SEPA_RS_PREFILTER", True) and sepa_cfg.trend.require_all and is_real_screener:
+        min_rs = float(sepa_cfg.trend.min_rs_rank)
+        eval_codes = [c for c in ordered if float(ranks.get(c, -1.0)) >= min_rs]
+        rs_skipped = len(ordered) - len(eval_codes)
+        logger.info(
+            "SEPA RS 前置剪枝 total=%s pass=%s skipped=%s (min_rs=%.1f)",
+            len(ordered),
+            len(eval_codes),
+            rs_skipped,
+            min_rs,
+        )
+
     table_rows: List[Dict[str, Any]] = []
-    funnel: Dict[str, int] = {}
+    funnel: Dict[str, int] = {"universe": rs_skipped} if rs_skipped else {}
     done = 0
-    total = len(ordered)
-    for batch in iter_code_batches(ordered):
+    total = len(eval_codes)
+    for batch in iter_code_batches(eval_codes):
         bars = load_bars(db, batch, end_date)
         used = list(bars)
         margin = load_margin(db, used, end_date) if used else {}

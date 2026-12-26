@@ -208,6 +208,15 @@ def _find_entry_idx(bars: List[Dict[str, Any]], entry_date: Optional[str]) -> Op
 _SBBR_BATCH_TARGET_ROWS = 12_000
 
 
+def _sbbr_fast_screen_enabled() -> bool:
+    return (os.getenv("SBBR_FAST_SCREEN") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
 def sbbr_bars_batch_size(scan: Optional[Dict[str, Any]], bars_per_code: int) -> int:
     """每批股票数。
 
@@ -739,6 +748,96 @@ class SBBRStrategyEngine:
         batch_size = sbbr_bars_batch_size(scan_cfg, load_n)
         batch_load = getattr(self.loader, "load_bars_batch", None)
         use_batch = callable(batch_load)
+
+        # 两阶段按需精算：require_bottom 或 require_entry 时，95%+ 股票不满足筑底/入场条件，
+        # 先仅拉 hist_n(120) 根完成 size/bottom/entry 粗筛，仅对极少数候选股补拉 load_n(750) 根算 KDE。
+        two_stage = (
+            _sbbr_fast_screen_enabled()
+            and not always_return
+            and (require_bottom or require_entry)
+            and load_n > hist_n
+            and use_batch
+            and total > 0
+        )
+        eval_codes = code_list
+        if two_stage:
+            fast_batch = sbbr_bars_batch_size(scan_cfg, hist_n)
+            logger.info(
+                "SBBR 启动两阶段粗筛 codes=%s stage1_batch=%s stage1_bars=%s stage2_bars=%s",
+                total,
+                fast_batch,
+                hist_n,
+                load_n,
+            )
+            candidates: List[str] = []
+            s1_done = 0
+            for start in range(0, total, fast_batch):
+                batch = code_list[start : start + fast_batch]
+                try:
+                    bars_by = batch_load(batch, end_date=trade_date, limit=hist_n) or {}
+                except Exception as e:
+                    logger.warning("SBBR 粗筛批量拉行情失败，本批直接进入精算: %s", e)
+                    candidates.extend(batch)
+                    s1_done += len(batch)
+                    continue
+                for code in batch:
+                    s1_done += 1
+                    try:
+                        code_n = _norm_code(code)
+                        info = universe_infos.get(code_n) or {}
+                        bars = bars_by.get(code_n) or []
+                        bars_asof = SBBRDataLoader.truncate_bars_asof(list(bars), trade_date)
+                        if len(bars_asof) < 30:
+                            continue
+                        bars_win = _bars_for_strategy(bars_asof, hist_n)
+                        if require_size:
+                            close = bars_win[-1]["close"]
+                            avg_amt = _calc_avg_amount_20d_wan(bars_win, days=20)
+                            size = evaluate_size(
+                                total_shares=info.get("total_shares"),
+                                free_float_shares=info.get("free_float_shares"),
+                                close=close,
+                                config=cfg,
+                                total_mv_yi=info.get("total_mv_yi"),
+                                circ_mv_yi=info.get("circ_mv_yi"),
+                                name=info.get("name"),
+                                avg_amount_20d_wan=avg_amt,
+                            )
+                            if not size.get("size_ok"):
+                                continue
+                        bottom = detect_bottom(bars_win, market_returns, cfg)
+                        if require_bottom and not bottom.get("matched"):
+                            continue
+                        if require_entry:
+                            entry = detect_entry(
+                                bars_win,
+                                market_returns,
+                                bottom_matched=bool(bottom.get("matched")),
+                                config=cfg,
+                                bottom_mode=bottom.get("mode") or bottom.get("bottom_mode"),
+                            )
+                            if not entry.get("entry_signal"):
+                                continue
+                        candidates.append(code)
+                    except Exception as e:
+                        logger.debug("SBBR stage1 %s failed: %s", code, e)
+                        continue
+                    finally:
+                        maybe_log_precompute_progress(
+                            logger, "SBBR-S1", s1_done, total, state=progress_state
+                        )
+                del bars_by
+                gc.collect()
+            logger.info(
+                "SBBR 两阶段粗筛完成 total=%s candidates=%s (跳过 %.1f%%)",
+                total,
+                len(candidates),
+                (1.0 - len(candidates) / float(total)) * 100.0 if total else 0.0,
+            )
+            eval_codes = candidates
+            total = len(eval_codes)
+            progress_state = {"last": 0}
+
         if total:
             logger.info(
                 "SBBR 开始分批扫描 codes=%s batch=%s bars=%s",
@@ -748,7 +847,7 @@ class SBBRStrategyEngine:
             )
         done = 0
         for start in range(0, total, batch_size):
-            batch = code_list[start : start + batch_size]
+            batch = eval_codes[start : start + batch_size]
             before = len(results)
             bars_by: Optional[Dict[str, List[Dict[str, Any]]]] = None
             if use_batch:

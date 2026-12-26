@@ -11,13 +11,25 @@ SCHEMA_VERSION = 1
 
 
 def table_exists(db: Any, table_name: str) -> bool:
-    """当前库是否存在物理表（缺迁移时 export 可跳过，避免整单 500）。"""
+    """当前库是否存在物理表（缺迁移时 export 可跳过，避免整单 500）。
+
+    在同一 Session 生命周期内缓存结果，避免按日循环反复查询 information_schema。
+    """
     from sqlalchemy import inspect
 
+    cache: Optional[Dict[str, bool]] = None
+    info = getattr(db, "info", None)
+    if isinstance(info, dict):
+        cache = info.setdefault("_env_sync_table_exists", {})
+        if table_name in cache:
+            return cache[table_name]
     bind = db.get_bind() if hasattr(db, "get_bind") else getattr(db, "bind", None)
     if bind is None:
         return False
-    return bool(inspect(bind).has_table(table_name))
+    exists = bool(inspect(bind).has_table(table_name))
+    if cache is not None:
+        cache[table_name] = exists
+    return exists
 
 
 def json_safe(value: Any) -> Any:

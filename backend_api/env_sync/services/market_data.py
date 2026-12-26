@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from sqlalchemy import String, cast, text
+from sqlalchemy import String, cast, or_, text
 from sqlalchemy.orm import Session
 
 from backend_api.env_sync.bundle import (
@@ -17,6 +17,7 @@ from backend_api.env_sync.bundle import (
     parse_dt,
     table_exists,
 )
+from backend_api.env_sync.pg_bulk import is_postgresql, pg_copy_upsert_dicts
 from backend_api.models import (
     HistoricalQuotes,
     HistoricalQuotesHK,
@@ -43,7 +44,8 @@ FUND_FLOW_TABLES = (
 )
 ADJ_FACTOR_TABLES = ("stock_adj_factor",)
 FINA_TABLES = ("stock_fina_indicator",)
-BASIC_TABLES = ("stock_basic_info", "stock_basic_info_hk")
+BASIC_TABLES = ("stock_basic_info", "stock_basic_info_hk", "hk_index_basic_info")
+HK_INDEX_BASIC_FIELDS = ["code", "name", "english_name", "created_at", "updated_at"]
 BOARD_TABLES = (
     "industry_board_basic_info",
     "industry_board_constituents",
@@ -256,6 +258,17 @@ def export_stock_basic(db: Session, *, tables: Optional[Set[str]] = None, env_la
         items["stock_basic_info_hk"] = [
             _row_dict(r, fields) for r in db.query(StockBasicInfoHK).order_by(StockBasicInfoHK.code).all()
         ]
+    if "hk_index_basic_info" in want:
+        if table_exists(db, "hk_index_basic_info"):
+            rows = db.execute(
+                text(
+                    f"SELECT {', '.join(HK_INDEX_BASIC_FIELDS)} "
+                    f"FROM hk_index_basic_info ORDER BY code"
+                )
+            ).mappings().all()
+            items["hk_index_basic_info"] = [json_safe(dict(r)) for r in rows]
+        else:
+            items["hk_index_basic_info"] = []
     return make_bundle(module="stock_basic", items=items, env_label=env_label)
 
 
@@ -330,10 +343,168 @@ def import_stock_basic(
             except Exception as e:
                 result["errors"].append(f"stock_basic_info_hk/{code}: {e}")
 
+    def upsert_hk_index_basic(rows: List[Dict]):
+        if not rows:
+            return
+        if not table_exists(db, "hk_index_basic_info"):
+            result["errors"].append("hk_index_basic_info: 目标库缺少表，请先执行迁移")
+            return
+        for raw in rows:
+            code = str(raw.get("code") or "").strip()
+            if not code:
+                result["skipped"] += 1
+                continue
+            try:
+                with db.begin_nested():
+                    exists = db.execute(
+                        text("SELECT 1 FROM hk_index_basic_info WHERE code = :c"),
+                        {"c": code},
+                    ).first()
+                    params = {
+                        "code": code,
+                        "name": raw.get("name") or code,
+                        "english_name": raw.get("english_name"),
+                        "created_at": parse_dt(raw.get("created_at")),
+                        "updated_at": parse_dt(raw.get("updated_at")) or datetime.now(),
+                    }
+                    if exists:
+                        db.execute(
+                            text(
+                                "UPDATE hk_index_basic_info SET name=:name, english_name=:english_name, "
+                                "created_at=:created_at, updated_at=:updated_at WHERE code=:code"
+                            ),
+                            params,
+                        )
+                        result["updated"] += 1
+                    else:
+                        db.execute(
+                            text(
+                                "INSERT INTO hk_index_basic_info (code, name, english_name, created_at, updated_at) "
+                                "VALUES (:code, :name, :english_name, :created_at, :updated_at)"
+                            ),
+                            params,
+                        )
+                        result["created"] += 1
+            except Exception as e:
+                result["errors"].append(f"hk_index_basic_info/{code}: {e}")
+
+    if is_postgresql(db):
+        if "stock_basic_info" in want:
+            raw_rows = items.get("stock_basic_info") or []
+            prepared_cn: List[Dict[str, Any]] = []
+            for raw in raw_rows:
+                code = str(raw.get("code") or "").strip()
+                if not code:
+                    result["skipped"] += 1
+                    continue
+                prepared_cn.append(
+                    {
+                        "code": code,
+                        "name": raw.get("name") or code,
+                        "industry": raw.get("industry"),
+                        "listing_date": parse_date(raw.get("listing_date")),
+                        "total_shares": raw.get("total_shares"),
+                        "free_float_shares": raw.get("free_float_shares"),
+                        "shares_updated_at": parse_dt(raw.get("shares_updated_at")),
+                        "collect_enabled": raw.get("collect_enabled")
+                        if raw.get("collect_enabled") is not None
+                        else True,
+                    }
+                )
+            pg_copy_upsert_dicts(
+                db,
+                table="stock_basic_info",
+                fields=[
+                    "code",
+                    "name",
+                    "industry",
+                    "listing_date",
+                    "total_shares",
+                    "free_float_shares",
+                    "shares_updated_at",
+                    "collect_enabled",
+                ],
+                conflict_cols=["code"],
+                rows=prepared_cn,
+                result=result,
+                fallback_fn=upsert_cn,
+            )
+        if "stock_basic_info_hk" in want:
+            raw_rows = items.get("stock_basic_info_hk") or []
+            prepared_hk: List[Dict[str, Any]] = []
+            for raw in raw_rows:
+                code = str(raw.get("code") or "").strip()
+                if not code:
+                    result["skipped"] += 1
+                    continue
+                prepared_hk.append(
+                    {
+                        "code": code,
+                        "name": raw.get("name") or code,
+                        "create_date": parse_dt(raw.get("create_date")),
+                        "industry": raw.get("industry"),
+                        "listing_date": parse_date(raw.get("listing_date")),
+                        "total_shares": raw.get("total_shares"),
+                        "free_float_shares": raw.get("free_float_shares"),
+                        "shares_updated_at": parse_dt(raw.get("shares_updated_at")),
+                        "collect_enabled": raw.get("collect_enabled")
+                        if raw.get("collect_enabled") is not None
+                        else True,
+                    }
+                )
+            pg_copy_upsert_dicts(
+                db,
+                table="stock_basic_info_hk",
+                fields=[
+                    "code",
+                    "name",
+                    "create_date",
+                    "industry",
+                    "listing_date",
+                    "total_shares",
+                    "free_float_shares",
+                    "shares_updated_at",
+                    "collect_enabled",
+                ],
+                conflict_cols=["code"],
+                rows=prepared_hk,
+                result=result,
+                fallback_fn=upsert_hk,
+            )
+        if "hk_index_basic_info" in want:
+            raw_rows = items.get("hk_index_basic_info") or []
+            prepared_idx: List[Dict[str, Any]] = []
+            for raw in raw_rows:
+                code = str(raw.get("code") or "").strip()
+                if not code:
+                    result["skipped"] += 1
+                    continue
+                prepared_idx.append(
+                    {
+                        "code": code,
+                        "name": raw.get("name") or code,
+                        "english_name": raw.get("english_name"),
+                        "created_at": parse_dt(raw.get("created_at")),
+                        "updated_at": parse_dt(raw.get("updated_at")) or datetime.now(),
+                    }
+                )
+            pg_copy_upsert_dicts(
+                db,
+                table="hk_index_basic_info",
+                fields=HK_INDEX_BASIC_FIELDS,
+                conflict_cols=["code"],
+                rows=prepared_idx,
+                result=result,
+                fallback_fn=upsert_hk_index_basic,
+            )
+        return result
+
     if "stock_basic_info" in want:
         upsert_cn(items.get("stock_basic_info") or [])
     if "stock_basic_info_hk" in want:
         upsert_hk(items.get("stock_basic_info_hk") or [])
+    if "hk_index_basic_info" in want:
+        upsert_hk_index_basic(items.get("hk_index_basic_info") or [])
     db.commit()
     return result
 
@@ -688,70 +859,24 @@ def import_board_data(
             raw_kept.append(raw)
         if not prepared:
             return
-        sql_full = text(
-            f"""
-            INSERT INTO {table} (
-                board_code, board_name, trade_observe_flag,
-                frontend_visible_flag, board_code_source
-            )
-            VALUES (
-                :board_code, :board_name, :trade_observe_flag,
-                :frontend_visible_flag, :board_code_source
-            )
-            ON CONFLICT (board_code) DO UPDATE SET
-              board_name = EXCLUDED.board_name,
-              trade_observe_flag = EXCLUDED.trade_observe_flag,
-              frontend_visible_flag = EXCLUDED.frontend_visible_flag,
-              board_code_source = EXCLUDED.board_code_source
-            """
+        pg_copy_upsert_dicts(
+            db,
+            table=table,
+            fields=[
+                "board_code",
+                "board_name",
+                "trade_observe_flag",
+                "frontend_visible_flag",
+                "board_code_source",
+            ],
+            conflict_cols=["board_code"],
+            rows=prepared,
+            result=result,
+            fallback_fn=lambda chunk_rows: upsert_basic_row(table, chunk_rows),
         )
-        sql_core = text(
-            f"""
-            INSERT INTO {table} (board_code, board_name, trade_observe_flag)
-            VALUES (:board_code, :board_name, :trade_observe_flag)
-            ON CONFLICT (board_code) DO UPDATE SET
-              board_name = EXCLUDED.board_name,
-              trade_observe_flag = EXCLUDED.trade_observe_flag
-            """
-        )
-        for i in range(0, len(prepared), UPSERT_CHUNK):
-            chunk = prepared[i : i + UPSERT_CHUNK]
-            try:
-                try:
-                    db.connection().execute(sql_full, chunk)
-                except Exception:
-                    db.rollback()
-                    # 无可选列时：核心字段 + 逐行补 source
-                    core_chunk = [
-                        {
-                            "board_code": r["board_code"],
-                            "board_name": r["board_name"],
-                            "trade_observe_flag": r["trade_observe_flag"],
-                        }
-                        for r in chunk
-                    ]
-                    db.connection().execute(sql_core, core_chunk)
-                    for r in chunk:
-                        try:
-                            db.execute(
-                                text(
-                                    f"UPDATE {table} SET board_code_source = :s WHERE board_code = :c"
-                                ),
-                                {"s": r["board_code_source"], "c": r["board_code"]},
-                            )
-                        except Exception:
-                            pass
-                result["updated"] += len(chunk)
-                db.commit()
-            except Exception as e:
-                db.rollback()
-                result["errors"].append(f"{table} bulk@{i}: {e}; fallback row")
-                upsert_basic_row(table, raw_kept[i : i + UPSERT_CHUNK])
-                db.commit()
 
     def upsert_const_pg_bulk_safe(table: str, rows: List[Dict]):
         prepared: List[Dict[str, Any]] = []
-        raw_kept: List[Dict] = []
         for raw in rows:
             bc = str(raw.get("board_code") or "").strip()
             sc = str(raw.get("stock_code") or "").strip()
@@ -766,29 +891,17 @@ def import_board_data(
                     "updated_at": parse_dt(raw.get("updated_at")) or datetime.now(),
                 }
             )
-            raw_kept.append(raw)
         if not prepared:
             return
-        sql = text(
-            f"""
-            INSERT INTO {table} (board_code, stock_code, stock_name, updated_at)
-            VALUES (:board_code, :stock_code, :stock_name, :updated_at)
-            ON CONFLICT (board_code, stock_code) DO UPDATE SET
-              stock_name = EXCLUDED.stock_name,
-              updated_at = EXCLUDED.updated_at
-            """
+        pg_copy_upsert_dicts(
+            db,
+            table=table,
+            fields=["board_code", "stock_code", "stock_name", "updated_at"],
+            conflict_cols=["board_code", "stock_code"],
+            rows=prepared,
+            result=result,
+            fallback_fn=lambda chunk_rows: upsert_const_row(table, chunk_rows),
         )
-        for i in range(0, len(prepared), UPSERT_CHUNK):
-            chunk = prepared[i : i + UPSERT_CHUNK]
-            try:
-                db.connection().execute(sql, chunk)
-                result["updated"] += len(chunk)
-                db.commit()
-            except Exception as e:
-                db.rollback()
-                result["errors"].append(f"{table} bulk@{i}: {e}; fallback row")
-                upsert_const_row(table, raw_kept[i : i + UPSERT_CHUNK])
-                db.commit()
 
     if use_pg_bulk:
         if "industry_board_basic_info" in want:
@@ -1060,6 +1173,97 @@ def import_quotes(
             except Exception as e:
                 result["errors"].append(f"historical_quotes_hk/{code}/{d}: {e}")
 
+    def upsert_hk_index_basic(rows: List[Dict]):
+        if not rows:
+            return
+        if not table_exists(db, "hk_index_basic_info"):
+            result["errors"].append("hk_index_basic_info: 目标库缺少表，请先执行迁移")
+            return
+        for raw in rows:
+            code = str(raw.get("code") or "").strip()
+            if not code:
+                result["skipped"] += 1
+                continue
+            try:
+                with db.begin_nested():
+                    exists = db.execute(
+                        text("SELECT 1 FROM hk_index_basic_info WHERE code = :c"),
+                        {"c": code},
+                    ).first()
+                    params = {
+                        "code": code,
+                        "name": raw.get("name") or code,
+                        "english_name": raw.get("english_name"),
+                        "created_at": parse_dt(raw.get("created_at")),
+                        "updated_at": parse_dt(raw.get("updated_at")) or datetime.now(),
+                    }
+                    if exists:
+                        db.execute(
+                            text(
+                                "UPDATE hk_index_basic_info SET name=:name, english_name=:english_name, "
+                                "created_at=:created_at, updated_at=:updated_at WHERE code=:code"
+                            ),
+                            params,
+                        )
+                        result["updated"] += 1
+                    else:
+                        db.execute(
+                            text(
+                                "INSERT INTO hk_index_basic_info (code, name, english_name, created_at, updated_at) "
+                                "VALUES (:code, :name, :english_name, :created_at, :updated_at)"
+                            ),
+                            params,
+                        )
+                        result["created"] += 1
+            except Exception as e:
+                result["errors"].append(f"hk_index_basic_info/{code}: {e}")
+
+    if is_postgresql(db):
+        if "historical_quotes" in want:
+            prepared_cn: List[Dict[str, Any]] = []
+            for raw in items.get("historical_quotes") or []:
+                code = str(raw.get("code") or "").strip()
+                d = parse_date(raw.get("date"))
+                if not code or not d:
+                    result["skipped"] += 1
+                    continue
+                row = {f: raw.get(f) for f in CN_QUOTE_FIELDS}
+                row["code"] = code
+                row["date"] = d.isoformat()
+                row["collected_date"] = parse_dt(raw.get("collected_date"))
+                prepared_cn.append(row)
+            pg_copy_upsert_dicts(
+                db,
+                table="historical_quotes",
+                fields=CN_QUOTE_FIELDS,
+                conflict_cols=["code", "date"],
+                rows=prepared_cn,
+                result=result,
+                fallback_fn=upsert_cn,
+            )
+        if "historical_quotes_hk" in want:
+            prepared_hk: List[Dict[str, Any]] = []
+            for raw in items.get("historical_quotes_hk") or []:
+                code = str(raw.get("code") or "").strip()
+                d = str(raw.get("date") or "").strip()[:10]
+                if not code or not d:
+                    result["skipped"] += 1
+                    continue
+                row = {f: raw.get(f) for f in HK_QUOTE_FIELDS}
+                row["code"] = code
+                row["date"] = d
+                prepared_hk.append(row)
+            pg_copy_upsert_dicts(
+                db,
+                table="historical_quotes_hk",
+                fields=HK_QUOTE_FIELDS,
+                conflict_cols=["code", "date"],
+                rows=prepared_hk,
+                result=result,
+                fallback_fn=upsert_hk,
+            )
+        return result
+
     if "historical_quotes" in want:
         upsert_cn(items.get("historical_quotes") or [])
     if "historical_quotes_hk" in want:
@@ -1186,31 +1390,16 @@ def _import_adj_factors_pg_bulk(
     prepared: List[Dict[str, Any]],
     result: Dict[str, Any],
 ) -> None:
-    """PostgreSQL 批量 UPSERT（executemany），避免逐行往返拖垮网关。"""
-    sql = text(
-        """
-        INSERT INTO stock_adj_factor (code, trade_date, adj_factor, source, updated_at)
-        VALUES (:code, :trade_date, :adj_factor, :source, :updated_at)
-        ON CONFLICT (code, trade_date, source) DO UPDATE SET
-            adj_factor = EXCLUDED.adj_factor,
-            updated_at = EXCLUDED.updated_at
-        """
+    """PostgreSQL 原生 COPY -> TEMP TABLE -> INSERT ON CONFLICT DO UPDATE。"""
+    pg_copy_upsert_dicts(
+        db,
+        table="stock_adj_factor",
+        fields=["code", "trade_date", "adj_factor", "source", "updated_at"],
+        conflict_cols=["code", "trade_date", "source"],
+        rows=prepared,
+        result=result,
+        fallback_fn=lambda chunk: _import_adj_factors_orm(db, chunk, result),
     )
-    for i in range(0, len(prepared), UPSERT_CHUNK):
-        chunk = prepared[i : i + UPSERT_CHUNK]
-        try:
-            # Session.connection().execute(list) → executemany
-            db.connection().execute(sql, chunk)
-            # 批量路径不区分 insert/update，计入 updated 表示已 upsert
-            result["updated"] += len(chunk)
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            result["errors"].append(
-                f"stock_adj_factor bulk chunk@{i}: {e}; fallback orm"
-            )
-            _import_adj_factors_orm(db, chunk, result)
-            db.commit()
 
 
 def import_adj_factors(
@@ -1280,24 +1469,39 @@ def export_fina_indicator(
     tables: Optional[Set[str]] = None,
     env_label: str = "local",
 ) -> Dict[str, Any]:
-    """导出 stock_fina_indicator；日期可选，按报告期 end_date（YYYYMMDD）过滤。"""
+    """导出 stock_fina_indicator；日期可选。
+
+    - 未传日期：全库导出（mode=full）
+    - 传入日期区间：按公告日 ann_date（YYYYMMDD）或入库更新时间 update_time 落在区间内做增量过滤，
+      避免将交易日历日误套到报告期 end_date 导致查空或误拖全库。
+    """
     items: Dict[str, Any] = {}
     want = tables or set(FINA_TABLES)
     use_range = bool(start and end)
     start_ymd = _ymd(start)
     end_ymd = _ymd(end)
     meta: Dict[str, Any] = (
-        {"start_date": start.isoformat(), "end_date": end.isoformat(), "filter": "end_date"}
+        {
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "filter": "ann_date_or_update_time",
+        }
         if use_range
         else {"mode": "full"}
     )
 
     if "stock_fina_indicator" in want:
         q = db.query(StockFinaIndicator)
-        if use_range and start_ymd and end_ymd:
+        if use_range and start_ymd and end_ymd and start and end:
+            start_dt = datetime.combine(start, datetime.min.time())
+            end_dt = datetime.combine(end, datetime.max.time())
             q = q.filter(
-                StockFinaIndicator.end_date >= start_ymd,
-                StockFinaIndicator.end_date <= end_ymd,
+                or_(
+                    (StockFinaIndicator.ann_date >= start_ymd)
+                    & (StockFinaIndicator.ann_date <= end_ymd),
+                    (StockFinaIndicator.update_time >= start_dt)
+                    & (StockFinaIndicator.update_time <= end_dt),
+                )
             )
         q = q.order_by(StockFinaIndicator.code, StockFinaIndicator.end_date)
         items["stock_fina_indicator"] = [_row_dict(r, FINA_FIELDS) for r in q.all()]
@@ -1384,48 +1588,15 @@ def _import_fina_pg_bulk(
     prepared: List[Dict[str, Any]],
     result: Dict[str, Any],
 ) -> None:
-    sql = text(
-        """
-        INSERT INTO stock_fina_indicator (
-            code, end_date, ann_date, ts_code,
-            eps, q_eps, basic_eps_yoy, dt_eps_yoy, q_eps_yoy,
-            q_profit_yoy, q_netprofit_yoy, q_sales_yoy,
-            roe, roe_waa, update_time
-        ) VALUES (
-            :code, :end_date, :ann_date, :ts_code,
-            :eps, :q_eps, :basic_eps_yoy, :dt_eps_yoy, :q_eps_yoy,
-            :q_profit_yoy, :q_netprofit_yoy, :q_sales_yoy,
-            :roe, :roe_waa, :update_time
-        )
-        ON CONFLICT (code, end_date) DO UPDATE SET
-            ann_date = EXCLUDED.ann_date,
-            ts_code = EXCLUDED.ts_code,
-            eps = EXCLUDED.eps,
-            q_eps = EXCLUDED.q_eps,
-            basic_eps_yoy = EXCLUDED.basic_eps_yoy,
-            dt_eps_yoy = EXCLUDED.dt_eps_yoy,
-            q_eps_yoy = EXCLUDED.q_eps_yoy,
-            q_profit_yoy = EXCLUDED.q_profit_yoy,
-            q_netprofit_yoy = EXCLUDED.q_netprofit_yoy,
-            q_sales_yoy = EXCLUDED.q_sales_yoy,
-            roe = EXCLUDED.roe,
-            roe_waa = EXCLUDED.roe_waa,
-            update_time = EXCLUDED.update_time
-        """
+    pg_copy_upsert_dicts(
+        db,
+        table="stock_fina_indicator",
+        fields=FINA_FIELDS,
+        conflict_cols=["code", "end_date"],
+        rows=prepared,
+        result=result,
+        fallback_fn=lambda chunk: _import_fina_orm(db, chunk, result),
     )
-    for i in range(0, len(prepared), UPSERT_CHUNK):
-        chunk = prepared[i : i + UPSERT_CHUNK]
-        try:
-            db.connection().execute(sql, chunk)
-            result["updated"] += len(chunk)
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            result["errors"].append(
-                f"stock_fina_indicator bulk chunk@{i}: {e}; fallback orm"
-            )
-            _import_fina_orm(db, chunk, result)
-            db.commit()
 
 
 def import_fina_indicator(
@@ -1736,29 +1907,15 @@ def _import_fund_flow_pg_bulk(
     table: str,
     model: Any,
 ) -> None:
-    col_list = ", ".join(fields)
-    placeholders = ", ".join(f":{f}" for f in fields)
-    update_cols = [f for f in fields if f not in ("code", "trade_date")]
-    set_clause = ", ".join(f"{c} = EXCLUDED.{c}" for c in update_cols)
-    sql = text(
-        f"""
-        INSERT INTO {table} ({col_list})
-        VALUES ({placeholders})
-        ON CONFLICT (code, trade_date) DO UPDATE SET
-            {set_clause}
-        """
+    pg_copy_upsert_dicts(
+        db,
+        table=table,
+        fields=fields,
+        conflict_cols=["code", "trade_date"],
+        rows=prepared,
+        result=result,
+        fallback_fn=lambda chunk: _import_fund_flow_orm(db, model, chunk, result, table=table),
     )
-    for i in range(0, len(prepared), UPSERT_CHUNK):
-        chunk = prepared[i : i + UPSERT_CHUNK]
-        try:
-            db.connection().execute(sql, chunk)
-            result["updated"] += len(chunk)
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            result["errors"].append(f"{table} bulk chunk@{i}: {e}; fallback orm")
-            _import_fund_flow_orm(db, model, chunk, result, table=table)
-            db.commit()
 
 
 def import_fund_flow(

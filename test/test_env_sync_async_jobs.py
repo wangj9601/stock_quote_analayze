@@ -346,3 +346,135 @@ def test_admin_async_push_accepted(admin_client, db, monkeypatch):
     assert r.status_code == 200, r.text
     assert "job_id" in r.json()
     assert started
+
+
+
+def test_part_io_preserves_optional_date_range(db, tmp_path):
+    """P0 修复验证：异步分片导出 adj_factors/fina_indicator 传入日期时必须按区间过滤，不再全库导出。"""
+    from datetime import date, datetime
+    from backend_api.env_sync.part_io import build_export_parts, read_part_json
+    from backend_api.models import StockAdjFactor, StockFinaIndicator
+
+    db.add_all(
+        [
+            StockAdjFactor(
+                code="000001", trade_date=date(2026, 11, 20), adj_factor=1.5, source="sina"
+            ),
+            StockAdjFactor(
+                code="000001", trade_date=date(2025, 1, 2), adj_factor=1.1, source="sina"
+            ),
+            StockFinaIndicator(
+                code="000001",
+                end_date="20260930",
+                ann_date="20261120",
+                eps=2.0,
+                update_time=datetime(2026, 11, 20, 18, 0, 0),
+            ),
+            StockFinaIndicator(
+                code="000001",
+                end_date="20241231",
+                ann_date="20250420",
+                eps=1.0,
+                update_time=datetime(2025, 4, 21, 10, 0, 0),
+            ),
+        ]
+    )
+    db.commit()
+
+    manifest = build_export_parts(
+        db,
+        ["stock_adj_factor", "stock_fina_indicator"],
+        start_date="2026-11-20",
+        end_date="2026-11-20",
+        dest=tmp_path / "ranged",
+    )
+    assert manifest["rows_total"] == 2
+    for meta in manifest["parts"]:
+        payload = read_part_json(tmp_path / "ranged" / "parts" / meta["name"])
+        if "adj_factors" in payload["bundles"]:
+            rows = payload["bundles"]["adj_factors"]["items"]["stock_adj_factor"]
+            assert len(rows) == 1
+            assert rows[0]["trade_date"] == "2026-11-20"
+        if "fina_indicator" in payload["bundles"]:
+            rows = payload["bundles"]["fina_indicator"]["items"]["stock_fina_indicator"]
+            assert len(rows) == 1
+            assert rows[0]["end_date"] == "20260930"
+
+    # 不传日期仍走全库导出
+    full_manifest = build_export_parts(
+        db,
+        ["stock_adj_factor", "stock_fina_indicator"],
+        start_date=None,
+        end_date=None,
+        dest=tmp_path / "full",
+    )
+    assert full_manifest["rows_total"] == 4
+
+
+def test_chunked_csv_gzip_writer_handles_embedded_newlines(tmp_path):
+    """P1 验证：V2 ChunkedCsvGzipWriter 在含引号、逗号、嵌入式换行符的 CSV 中不腰斩逻辑行。"""
+    import csv
+    import gzip
+    import io
+    from backend_api.env_sync.v2_csv import ChunkedCsvGzipWriter
+
+    parts_dir = tmp_path / "parts"
+    seq = [0]
+
+    def _alloc():
+        seq[0] += 1
+        name = f"{seq[0]:04d}.demo.csv.gz"
+        return parts_dir / name, name
+
+    writer = ChunkedCsvGzipWriter(
+        parts_dir=parts_dir,
+        next_part_path=_alloc,
+        target_gz_bytes=64 * 1024,
+        compresslevel=3,
+    )
+    sample = (
+        'code,note,meta\n'
+        '"000001","line1\nline2, ""quoted""","{""k"": ""v1\nv2""}"\n'
+        '"000002",\\N,"{}"\n'
+    ).encode("utf-8")
+    # 故意按 7 字节碎块写入，验证跨 chunk 引号状态机
+    for i in range(0, len(sample), 7):
+        writer.write(sample[i : i + 7])
+    emitted = writer.finish()
+    assert len(emitted) == 1
+    assert emitted[0]["rows"] == 2
+    with gzip.open(parts_dir / emitted[0]["name"], "rb") as gz:
+        parsed = list(csv.reader(io.TextIOWrapper(gz, encoding="utf-8", newline="")))
+    assert parsed[0] == ["code", "note", "meta"]
+    assert parsed[1] == ["000001", 'line1\nline2, "quoted"', '{"k": "v1\nv2"}']
+    assert parsed[2] == ["000002", r"\N", "{}"]
+
+
+def test_new_missing_daily_modules_registered():
+    """强缺失表补齐注册验证。"""
+    from backend_api.env_sync import ALL_RESOURCES, RESOURCE_BASIC, RESOURCE_COMPUTED, RESOURCE_STRATEGY
+
+    for code in ("csb_strategy_configs", "smc_strategy_configs"):
+        assert code in RESOURCE_STRATEGY and code in ALL_RESOURCES
+    assert "hk_index_basic_info" in RESOURCE_BASIC and "hk_index_basic_info" in ALL_RESOURCES
+    for code in (
+        "rs_ratings_hk",
+        "hk_index_historical_quotes",
+        "industry_board_historical_quotes",
+        "concept_board_historical_quotes",
+        "industry_board_daily_metrics",
+        "concept_board_daily_metrics",
+        "board_gate_daily",
+        "board_fund_flow_features",
+        "board_rs_ratings",
+        "board_valuation_daily",
+        "board_observe_candidate_daily",
+        "stock_auction_daily",
+        "stock_auction_benchmark",
+        "gms_signal_trace_weekly",
+        "mean_frequency_resonance_indicators_weekly",
+        "smc_liquidity_pool_snapshots",
+        "smc_liquidity_sweeps",
+        "smc_signal_trace",
+    ):
+        assert code in RESOURCE_COMPUTED and code in ALL_RESOURCES

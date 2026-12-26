@@ -39,6 +39,26 @@ SAFETY_CAP = 4000
 _DEFAULT_BARS_BATCH = 200
 
 
+def _sepa_fast_sql_enabled() -> bool:
+    return (os.getenv("SEPA_FAST_SQL") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _is_postgresql_session(db: Any) -> bool:
+    try:
+        bind = getattr(db, "bind", None)
+        if bind is None and hasattr(db, "get_bind"):
+            bind = db.get_bind()
+        dialect = getattr(bind, "dialect", None)
+        return getattr(dialect, "name", "") == "postgresql"
+    except Exception:
+        return False
+
+
 def bars_batch_size() -> int:
     """每批查询的股票数。非法或空环境变量时回到默认 200。"""
     raw = (os.getenv("SEPA_BARS_BATCH_SIZE") or "").strip()
@@ -192,7 +212,33 @@ def cross_section_rs(db, codes: Sequence[str], end_date: str, n_bars: int = 260)
     if not codes:
         return {}
     series: Dict[str, np.ndarray] = {}
+    use_lateral = _sepa_fast_sql_enabled() and _is_postgresql_session(db)
     for batch in iter_code_batches(codes):
+        if use_lateral:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT q.code, q.close
+                    FROM unnest(CAST(:codes AS text[])) AS u(code)
+                    CROSS JOIN LATERAL (
+                        SELECT h.code, h.date, h.close
+                        FROM historical_quotes h
+                        WHERE h.code = u.code AND h.date <= :d AND h.close IS NOT NULL
+                        ORDER BY h.date DESC
+                        LIMIT :n
+                    ) q
+                    ORDER BY q.code, q.date ASC
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": int(n_bars)},
+            ).fetchall()
+            grouped_c: Dict[str, List[float]] = {}
+            for r in rows:
+                grouped_c.setdefault(r[0], []).append(float(r[1]))
+            for code, vals in grouped_c.items():
+                series[code] = np.asarray(vals, dtype=float)
+            del rows, grouped_c
+            continue
         rows = db.execute(
             text(
                 """
@@ -237,23 +283,43 @@ def load_bars(db, codes: Sequence[str], end_date: str, n_bars: int = 340) -> Dic
         return {}
     out: Dict[str, List[Dict[str, Any]]] = {}
     ordered = sorted({c for c in codes if c})
+    use_lateral = _sepa_fast_sql_enabled() and _is_postgresql_session(db)
     for batch in iter_code_batches(ordered):
-        rows = db.execute(
-            text(
-                """
-                WITH ranked AS (
-                    SELECT code, date, open, high, low, close, volume,
-                           row_number() OVER (PARTITION BY code ORDER BY date DESC) AS rn
-                    FROM historical_quotes
-                    WHERE code = ANY(:codes) AND date <= :d
-                )
-                SELECT code, date, open, high, low, close, volume
-                FROM ranked WHERE rn <= :n
-                ORDER BY code, date
-                """
-            ),
-            {"codes": batch, "d": end_date, "n": int(n_bars)},
-        ).mappings().all()
+        if use_lateral:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT q.code, q.date, q.open, q.high, q.low, q.close, q.volume
+                    FROM unnest(CAST(:codes AS text[])) AS u(code)
+                    CROSS JOIN LATERAL (
+                        SELECT h.code, h.date, h.open, h.high, h.low, h.close, h.volume
+                        FROM historical_quotes h
+                        WHERE h.code = u.code AND h.date <= :d
+                        ORDER BY h.date DESC
+                        LIMIT :n
+                    ) q
+                    ORDER BY q.code, q.date
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": int(n_bars)},
+            ).mappings().all()
+        else:
+            rows = db.execute(
+                text(
+                    """
+                    WITH ranked AS (
+                        SELECT code, date, open, high, low, close, volume,
+                               row_number() OVER (PARTITION BY code ORDER BY date DESC) AS rn
+                        FROM historical_quotes
+                        WHERE code = ANY(:codes) AND date <= :d
+                    )
+                    SELECT code, date, open, high, low, close, volume
+                    FROM ranked WHERE rn <= :n
+                    ORDER BY code, date
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": int(n_bars)},
+            ).mappings().all()
         for r in rows:
             out.setdefault(r["code"], []).append(dict(r))
         del rows
@@ -270,6 +336,41 @@ def load_momentum_map(
     from backend_core.analysis.sepa.trend import momentum_of
 
     out: Dict[str, float] = {}
+    if _sepa_fast_sql_enabled() and _is_postgresql_session(db):
+        # weighted_momentum 仅依赖最近 253 根有效 close（且与 parse_bars 一致跳过 high/low/close 为空的行）
+        need = min(int(n_bars), 253)
+        ordered = sorted({c for c in codes if c})
+        for batch in iter_code_batches(ordered):
+            rows = db.execute(
+                text(
+                    """
+                    SELECT q.code, q.close
+                    FROM unnest(CAST(:codes AS text[])) AS u(code)
+                    CROSS JOIN LATERAL (
+                        SELECT h.code, h.date, h.close
+                        FROM historical_quotes h
+                        WHERE h.code = u.code
+                          AND h.date <= :d
+                          AND h.high IS NOT NULL
+                          AND h.low IS NOT NULL
+                          AND h.close IS NOT NULL
+                        ORDER BY h.date DESC
+                        LIMIT :n
+                    ) q
+                    ORDER BY q.code, q.date ASC
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": need},
+            ).fetchall()
+            grouped: Dict[str, List[float]] = {}
+            for r in rows:
+                grouped.setdefault(r[0], []).append(float(r[1]))
+            for code, vals in grouped.items():
+                if vals:
+                    out[code] = weighted_momentum(np.asarray(vals, dtype=float))
+            del rows, grouped
+        return out
+
     for batch in iter_code_batches(codes):
         bars = load_bars(db, batch, end_date, n_bars=n_bars)
         for code, rows in bars.items():
@@ -284,22 +385,42 @@ def load_margin(db, codes: Sequence[str], end_date: str, n_rows: int = 90) -> Di
     if not codes:
         return {}
     out: Dict[str, List[Dict[str, Any]]] = {}
+    use_lateral = _sepa_fast_sql_enabled() and _is_postgresql_session(db)
     for batch in iter_code_batches(codes):
-        rows = db.execute(
-            text(
-                """
-                WITH ranked AS (
-                    SELECT code, trade_date, rzye, rzmre, rzche,
-                           row_number() OVER (PARTITION BY code ORDER BY trade_date DESC) AS rn
-                    FROM stock_margin_daily
-                    WHERE code = ANY(:codes) AND trade_date <= :d
-                )
-                SELECT code, trade_date, rzye, rzmre, rzche FROM ranked WHERE rn <= :n
-                ORDER BY code, trade_date
-                """
-            ),
-            {"codes": batch, "d": end_date, "n": int(n_rows)},
-        ).mappings().all()
+        if use_lateral:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT q.code, q.trade_date, q.rzye, q.rzmre, q.rzche
+                    FROM unnest(CAST(:codes AS text[])) AS u(code)
+                    CROSS JOIN LATERAL (
+                        SELECT m.code, m.trade_date, m.rzye, m.rzmre, m.rzche
+                        FROM stock_margin_daily m
+                        WHERE m.code = u.code AND m.trade_date <= :d
+                        ORDER BY m.trade_date DESC
+                        LIMIT :n
+                    ) q
+                    ORDER BY q.code, q.trade_date
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": int(n_rows)},
+            ).mappings().all()
+        else:
+            rows = db.execute(
+                text(
+                    """
+                    WITH ranked AS (
+                        SELECT code, trade_date, rzye, rzmre, rzche,
+                               row_number() OVER (PARTITION BY code ORDER BY trade_date DESC) AS rn
+                        FROM stock_margin_daily
+                        WHERE code = ANY(:codes) AND trade_date <= :d
+                    )
+                    SELECT code, trade_date, rzye, rzmre, rzche FROM ranked WHERE rn <= :n
+                    ORDER BY code, trade_date
+                    """
+                ),
+                {"codes": batch, "d": end_date, "n": int(n_rows)},
+            ).mappings().all()
         for r in rows:
             out.setdefault(r["code"], []).append(dict(r))
         del rows

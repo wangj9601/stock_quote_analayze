@@ -3,15 +3,37 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
 import sqlite3
 import tempfile
+from collections import OrderedDict
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 _KDE_CACHE_CONN: Optional[sqlite3.Connection] = None
 _KDE_CACHE_DATE: Optional[str] = None
+_KDE_CACHE_PENDING_WRITES: int = 0
+_KDE_MEM_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_KDE_MEM_CACHE_MAX = 2000
+
+
+def _flush_kde_cache_atexit() -> None:
+    global _KDE_CACHE_CONN, _KDE_CACHE_PENDING_WRITES
+    if _KDE_CACHE_CONN is not None:
+        try:
+            if _KDE_CACHE_PENDING_WRITES > 0:
+                _KDE_CACHE_CONN.commit()
+                _KDE_CACHE_PENDING_WRITES = 0
+            _KDE_CACHE_CONN.close()
+        except Exception:
+            pass
+        _KDE_CACHE_CONN = None
+
+
+atexit.register(_flush_kde_cache_atexit)
 
 
 def _kde_shared_cache_enabled() -> bool:
@@ -23,26 +45,22 @@ def _kde_shared_cache_enabled() -> bool:
     )
 
 
-def _get_kde_cache_conn(trade_date: str) -> Optional[sqlite3.Connection]:
-    """按交易日打开轻量 SQLite 跨进程共享缓存（全市场仅 ~2MB 磁盘，不占常驻 RAM）。"""
+def _get_kde_cache_conn() -> Optional[sqlite3.Connection]:
+    """按当前自然日打开单一 SQLite 共享缓存（永不因停牌股建多文件，synchronous=OFF + 批刷避免云盘 fsync 瓶颈）。"""
     global _KDE_CACHE_CONN, _KDE_CACHE_DATE
-    d = str(trade_date or "").strip()[:10]
-    if len(d) != 10:
-        return None
+    d = datetime.now().strftime("%Y-%m-%d")
     if _KDE_CACHE_CONN is not None and _KDE_CACHE_DATE == d:
         return _KDE_CACHE_CONN
     try:
         if _KDE_CACHE_CONN is not None:
-            try:
-                _KDE_CACHE_CONN.close()
-            except Exception:
-                pass
+            _flush_kde_cache_atexit()
         cache_dir = os.path.join(tempfile.gettempdir(), "stockquote_kde_cache")
         os.makedirs(cache_dir, exist_ok=True)
-        db_path = os.path.join(cache_dir, f"kde_struct_{d}.sqlite")
+        db_path = os.path.join(cache_dir, f"kde_struct_run_{d}.sqlite")
         conn = sqlite3.connect(db_path, timeout=5.0)
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=OFF")
+        conn.execute("PRAGMA temp_store=MEMORY")
         conn.execute(
             "CREATE TABLE IF NOT EXISTS kde_struct_cache (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
         )
@@ -448,7 +466,7 @@ def compute_structure_levels(
 
     floor_pct = resolve_structure_rr_min_downside_pct(cfg)
     cache_enabled = _kde_shared_cache_enabled()
-    cache_date, cache_key = "", ""
+    cache_key = ""
     if cache_enabled:
         params_tuple = (
             forced_lb,
@@ -460,17 +478,25 @@ def compute_structure_levels(
             use_multi,
             round(float(floor_pct), 6),
         )
-        cache_date, cache_key = _build_struct_cache_key(
+        _, cache_key = _build_struct_cache_key(
             asc, closes, volumes, px, params_tuple
         )
-        conn = _get_kde_cache_conn(cache_date)
+        mem_hit = _KDE_MEM_CACHE.get(cache_key)
+        if mem_hit is not None:
+            _KDE_MEM_CACHE.move_to_end(cache_key)
+            return dict(mem_hit)
+        conn = _get_kde_cache_conn()
         if conn is not None:
             try:
                 row = conn.execute(
                     "SELECT v FROM kde_struct_cache WHERE k = ?", (cache_key,)
                 ).fetchone()
                 if row and row[0]:
-                    return json.loads(row[0])
+                    parsed = json.loads(row[0])
+                    _KDE_MEM_CACHE[cache_key] = parsed
+                    if len(_KDE_MEM_CACHE) > _KDE_MEM_CACHE_MAX:
+                        _KDE_MEM_CACHE.popitem(last=False)
+                    return dict(parsed)
             except Exception:
                 pass
 
@@ -525,15 +551,22 @@ def compute_structure_levels(
         "rr_downside_raw": rr_info.get("downside_raw"),
         "rr_downside": rr_info.get("downside"),
     }
-    if cache_enabled and cache_date and cache_key:
-        conn = _get_kde_cache_conn(cache_date)
+    if cache_enabled and cache_key:
+        global _KDE_CACHE_PENDING_WRITES
+        _KDE_MEM_CACHE[cache_key] = out
+        if len(_KDE_MEM_CACHE) > _KDE_MEM_CACHE_MAX:
+            _KDE_MEM_CACHE.popitem(last=False)
+        conn = _get_kde_cache_conn()
         if conn is not None:
             try:
                 conn.execute(
                     "INSERT OR REPLACE INTO kde_struct_cache (k, v) VALUES (?, ?)",
                     (cache_key, json.dumps(out, ensure_ascii=False)),
                 )
-                conn.commit()
+                _KDE_CACHE_PENDING_WRITES += 1
+                if _KDE_CACHE_PENDING_WRITES >= 200:
+                    conn.commit()
+                    _KDE_CACHE_PENDING_WRITES = 0
             except Exception:
                 pass
     return out

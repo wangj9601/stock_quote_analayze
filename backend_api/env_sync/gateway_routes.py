@@ -38,6 +38,9 @@ class ExportJobBody(BaseModel):
     modules: Optional[List[str]] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+    protocol: Optional[str] = Field(
+        default="v1", description="分片协议版本：v1(JSON.gz) / v2(PostgreSQL CSV.gz 直通)"
+    )
 
 
 class ImportJobPartBody(BaseModel):
@@ -162,8 +165,11 @@ def create_export_job(
         end_date=body.end_date,
         created_by="env-sync-key",
     )
+    proto = (body.protocol or "v1").strip().lower()
+    if proto not in ("v1", "v2"):
+        proto = "v1"
     start_thread(
-        lambda jid=row.id: run_server_export_job(jid),
+        lambda jid=row.id, p=proto: run_server_export_job(jid, protocol=p),
         name=f"env-sync-export-{row.id[:8]}",
     )
     write_audit(

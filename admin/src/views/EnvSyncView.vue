@@ -285,14 +285,43 @@ function stopJobPoll() {
   asyncPushing.value = false
 }
 
+function formatMs(ms?: number): string {
+  if (typeof ms !== 'number' || Number.isNaN(ms)) return '-'
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`
+}
+
+function formatBytes(bytes?: number): string {
+  if (typeof bytes !== 'number' || Number.isNaN(bytes)) return '-'
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+function formatJobMetrics(summary: any): string {
+  const m = summary?.metrics
+  if (!m || typeof m !== 'object') return ''
+  const parts: string[] = []
+  if (m.protocol_version) parts.push(`协议=${m.protocol_version}`)
+  if (typeof m.export_ms === 'number') parts.push(`导出=${formatMs(m.export_ms)}`)
+  if (typeof m.download_ms === 'number') parts.push(`下载=${formatMs(m.download_ms)}`)
+  if (typeof m.import_ms === 'number') parts.push(`导入=${formatMs(m.import_ms)}`)
+  if (typeof m.bytes_gz === 'number') parts.push(`体积=${formatBytes(m.bytes_gz)}`)
+  if (typeof m.rows_total === 'number') parts.push(`行数=${m.rows_total}`)
+  if (typeof m.part_count === 'number') parts.push(`分片=${m.part_count}`)
+  if (typeof m.gzip_level === 'number') parts.push(`gzip=${m.gzip_level}`)
+  return parts.length ? `性能指标: ${parts.join('，')}` : ''
+}
+
 async function pollJobOnce(jobId: string) {
   const j = await envSyncApi.getJob(jobId)
   const pct = typeof j.progress === 'number' ? j.progress : 0
   jobProgressTitle.value = `任务 ${j.job_id.slice(0, 8)}… ${j.status} ${pct}%`
+  const metricsLine = formatJobMetrics(j.summary)
   jobProgressText.value = [
     `方向: ${j.direction}`,
     j.stage ? `阶段: ${j.stage}` : '',
     j.message || '',
+    metricsLine,
     j.error_message ? `错误: ${j.error_message}` : '',
   ]
     .filter(Boolean)
@@ -301,7 +330,11 @@ async function pollJobOnce(jobId: string) {
     jobAlertType.value = 'success'
     stopJobPoll()
     lastOk.value = true
-    lastResultText.value = jobProgressText.value
+    const detailLines = [jobProgressText.value]
+    if (j.summary?.results && Object.keys(j.summary.results).length) {
+      detailLines.push(summarize({ results: j.summary.results }))
+    }
+    lastResultText.value = detailLines.filter(Boolean).join('\n')
     ElMessage.success('异步任务完成')
   } else if (j.status === 'failed') {
     jobAlertType.value = 'error'
@@ -329,7 +362,7 @@ function startJobPoll(jobId: string) {
       jobProgressText.value = e.message || '轮询失败'
       stopJobPoll()
     })
-  }, 2000)
+  }, 1000)
 }
 
 async function cancelActiveJob() {
@@ -384,12 +417,12 @@ const adjSelected = computed(() =>
 const showDateRange = computed(() => quotesSelected.value || adjSelected.value)
 const dateRangeHint = computed(() => {
   if (quotesSelected.value && adjSelected.value) {
-    return '行情/资金流/预计算复盘必须填日期（默认≤366天）；同批时复权因子也按该区间。全库同步请单独勾选复权因子且不填日期。'
+    return '行情/资金流/预计算复盘必须填日期（默认≤366天）；同批时复权因子按 trade_date、财务指标按公告日/更新时间增量过滤。全库同步请单独勾选且不填日期。'
   }
   if (quotesSelected.value) {
     return '行情/资金流/预计算复盘必须填日期；跨度由 ENV_SYNC_*_MAX_DAYS 控制（默认 366 天）'
   }
-  return '复权因子可不填=全库；填写则按 trade_date 过滤，跨度由 ENV_SYNC_ADJ_FACTOR_MAX_DAYS 控制（默认约 11 年）'
+  return '复权因子/财务指标可不填=全库；填写则分别按 trade_date 与公告日 ann_date/更新时间 update_time 增量过滤'
 })
 
 function allCodes(): string[] {

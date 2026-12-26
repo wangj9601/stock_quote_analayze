@@ -3,12 +3,33 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
+
+
+def _sbbr_lateral_sql_enabled() -> bool:
+    return (os.getenv("SBBR_LATERAL_SQL") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _is_postgresql_session(db: Any) -> bool:
+    try:
+        bind = getattr(db, "bind", None)
+        if bind is None and hasattr(db, "get_bind"):
+            bind = db.get_bind()
+        dialect = getattr(bind, "dialect", None)
+        return getattr(dialect, "name", "") == "postgresql"
+    except Exception:
+        return False
 
 
 def _norm_code(code: str) -> str:
@@ -453,23 +474,42 @@ class SBBRDataLoader:
     ) -> Dict[str, List[Dict[str, Any]]]:
         params: Dict[str, Any] = {"codes": list(codes), "lim": int(limit)}
         date_sql = ""
+        date_sql_h = ""
         if end_date:
             date_sql = "AND date <= :d"
+            date_sql_h = "AND h.date <= :d"
             params["d"] = str(end_date)[:10]
-        sql = text(
-            f"""
-            SELECT code, date, open, high, low, close, volume, amount, turnover_rate
-            FROM (
-                SELECT code, date, open, high, low, close, volume, amount, turnover_rate,
-                       ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
-                FROM historical_quotes
-                WHERE code = ANY(:codes)
-                  {date_sql}
-            ) t
-            WHERE rn <= :lim
-            ORDER BY code, date
-            """
-        )
+        if _sbbr_lateral_sql_enabled() and _is_postgresql_session(db):
+            sql = text(
+                f"""
+                SELECT q.code, q.date, q.open, q.high, q.low, q.close, q.volume, q.amount, q.turnover_rate
+                FROM unnest(CAST(:codes AS text[])) AS u(code)
+                CROSS JOIN LATERAL (
+                    SELECT code, date, open, high, low, close, volume, amount, turnover_rate
+                    FROM historical_quotes h
+                    WHERE h.code = u.code
+                      {date_sql_h}
+                    ORDER BY h.date DESC
+                    LIMIT :lim
+                ) q
+                ORDER BY q.code, q.date
+                """
+            )
+        else:
+            sql = text(
+                f"""
+                SELECT code, date, open, high, low, close, volume, amount, turnover_rate
+                FROM (
+                    SELECT code, date, open, high, low, close, volume, amount, turnover_rate,
+                           ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn
+                    FROM historical_quotes
+                    WHERE code = ANY(:codes)
+                      {date_sql}
+                ) t
+                WHERE rn <= :lim
+                ORDER BY code, date
+                """
+            )
         grouped: Dict[str, List[Dict[str, Any]]] = {code: [] for code in codes}
         for row in db.execute(sql, params).fetchall():
             code = _norm_code(row[0])

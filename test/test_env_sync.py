@@ -71,7 +71,11 @@ def test_expand_modules_granular():
         "gms_formal_trades",
     ]
     assert "gms_strategy_configs" in expand_modules(["strategy_configs"])
-    assert expand_modules(["basic_info"]) == ["stock_basic_info", "stock_basic_info_hk"]
+    assert expand_modules(["basic_info"]) == [
+        "stock_basic_info",
+        "stock_basic_info_hk",
+        "hk_index_basic_info",
+    ]
     assert expand_modules(["quotes"]) == ["historical_quotes", "historical_quotes_hk"]
     assert expand_modules(["fund_flow"]) == [
         "stock_fund_flow_daily",
@@ -122,7 +126,11 @@ def test_expand_modules_granular():
     ]
     assert expand_modules(["user_info"]) == expand_modules(["user_accounts"])
     assert expand_modules(["watchlist"]) == ["watchlist"]
-    assert expand_modules(["stock_basic"]) == ["stock_basic_info", "stock_basic_info_hk"]
+    assert expand_modules(["stock_basic"]) == [
+        "stock_basic_info",
+        "stock_basic_info_hk",
+        "hk_index_basic_info",
+    ]
     assert "frontend_permissions" not in expand_modules(None)
     assert "users" not in expand_modules(None)
     assert "watchlist" not in expand_modules(None)
@@ -197,6 +205,7 @@ def test_filter_modules_for_bundle():
 
 
 def test_fina_indicator_export_import(db):
+    from datetime import datetime
     from backend_api.env_sync.services import export_modules, import_modules
     from backend_api.models import StockFinaIndicator
 
@@ -208,32 +217,38 @@ def test_fina_indicator_export_import(db):
             eps=1.2,
             basic_eps_yoy=25.0,
             roe=15.0,
+            update_time=datetime(2025, 5, 1, 10, 0, 0),
         )
     )
     db.add(
         StockFinaIndicator(
             code="000001",
             end_date="20231231",
+            ann_date="20240420",
             eps=1.0,
             basic_eps_yoy=10.0,
+            update_time=datetime(2024, 4, 21, 10, 0, 0),
         )
     )
     db.commit()
 
+    # 不传日期=全库导出
     payload = export_modules(db, ["stock_fina_indicator"])
     assert "fina_indicator" in payload["bundles"]
     rows = payload["bundles"]["fina_indicator"]["items"]["stock_fina_indicator"]
     assert len(rows) == 2
 
+    # 传日期区间=按 ann_date 或 update_time 增量过滤（而非报告期 end_date）
     ranged = export_modules(
         db,
         ["stock_fina_indicator"],
-        start_date="2024-01-01",
-        end_date="2024-12-31",
+        start_date="2025-04-01",
+        end_date="2025-05-05",
     )
     ranged_rows = ranged["bundles"]["fina_indicator"]["items"]["stock_fina_indicator"]
     assert len(ranged_rows) == 1
     assert ranged_rows[0]["end_date"] == "20241231"
+    assert ranged["bundles"]["fina_indicator"]["date_range"]["filter"] == "ann_date_or_update_time"
 
     db.query(StockFinaIndicator).delete()
     db.commit()

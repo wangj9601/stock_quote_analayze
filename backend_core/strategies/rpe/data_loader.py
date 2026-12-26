@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
+import sys
 from collections import OrderedDict
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 from sqlalchemy import bindparam, text
 
 logger = logging.getLogger(__name__)
@@ -16,9 +20,66 @@ _LEGACY_BOARD_CODE_SOURCE = "eastmoney"
 _DEFAULT_BOARD_CODE_SOURCE = "tonghuashun"
 # 批量拉日线默认分块。LATERAL 每只只回 limit 根，200 只约 5 万行。
 _RPE_BARS_BATCH_SIZE = 200
-# 跨板日线缓存上限。全市场一次预载（约 4800 只 × 250 根字典）在 3.5GB 机器上会把
-# 节点子进程打到 1GB 以上，随后被 OOM 杀掉。只保留最近用过的若干只。
+# 紧凑 NumPy 缓存（float64 无损）：4800 股 × 250 根仅占 ~67 MB，可覆盖全市场消除 160 概念板重复读盘
+_RPE_COMPACT_CACHE_MAX = 5500
 _RPE_BARS_CACHE_MAX = 480
+
+
+def _rpe_compact_cache_enabled() -> bool:
+    return (os.getenv("RPE_COMPACT_BARS_CACHE") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _pack_bars_compact(bars: List[Dict[str, Any]]) -> Tuple[Tuple[str, ...], np.ndarray]:
+    """将 List[Dict] 无损压缩为 (interned dates tuple, float64[N, 7])，省 15x 内存。"""
+    n = len(bars)
+    if n == 0:
+        return (), np.empty((0, 7), dtype=np.float64)
+    dates = tuple(sys.intern(str(b["date"])) for b in bars)
+    arr = np.empty((n, 7), dtype=np.float64)
+    for i, b in enumerate(bars):
+        arr[i, 0] = b["open"]
+        arr[i, 1] = b["high"]
+        arr[i, 2] = b["low"]
+        arr[i, 3] = b["close"]
+        arr[i, 4] = b["volume"]
+        amt = b.get("amount")
+        arr[i, 5] = float("nan") if amt is None else amt
+        trn = b.get("turnover_rate")
+        arr[i, 6] = float("nan") if trn is None else trn
+    return dates, arr
+
+
+def _unpack_bars_compact(packed: Tuple[Tuple[str, ...], np.ndarray]) -> List[Dict[str, Any]]:
+    """无损还原为 List[Dict]（精度与 None 语义与原 dict 100% 一致）。"""
+    dates, arr = packed
+    n = len(dates)
+    if n == 0:
+        return []
+    rows = arr.tolist()
+    out: List[Dict[str, Any]] = []
+    _isnan = math.isnan
+    for i in range(n):
+        r = rows[i]
+        a5 = r[5]
+        a6 = r[6]
+        out.append(
+            {
+                "date": dates[i],
+                "open": r[0],
+                "high": r[1],
+                "low": r[2],
+                "close": r[3],
+                "volume": r[4],
+                "amount": None if _isnan(a5) else a5,
+                "turnover_rate": None if _isnan(a6) else a6,
+            }
+        )
+    return out
 
 
 def _norm_code(code: str) -> str:
@@ -83,9 +144,10 @@ class RPEDataLoader:
         self._qfq_factor_cache: Dict[str, Dict[str, Any]] = {}
         # 因缺因子被 _apply_qfq_bars 剔除的代码（不得混入不复权价）
         self._qfq_dropped_codes: set[str] = set()
-        # 同一次预计算/选股内跨概念板复用日线。有上限，避免全市场日线常驻。
-        self._bars_cache: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
-        self._bars_cache_max = _RPE_BARS_CACHE_MAX
+        # 同一次预计算/选股内跨概念板复用日线。紧凑 NumPy 模式下全市场 5500 只仅占 ~67MB。
+        self._compact_cache = _rpe_compact_cache_enabled()
+        self._bars_cache: "OrderedDict[str, Any]" = OrderedDict()
+        self._bars_cache_max = _RPE_COMPACT_CACHE_MAX if self._compact_cache else _RPE_BARS_CACHE_MAX
 
     def qfq_dropped_codes(self) -> set[str]:
         return set(self._qfq_dropped_codes)
@@ -581,10 +643,25 @@ class RPEDataLoader:
         cached = self._bars_cache.get(cache_key)
         if cached is not None:
             self._bars_cache.move_to_end(cache_key)
+            if self._compact_cache and isinstance(cached, tuple):
+                return _unpack_bars_compact(cached)
         return cached
 
     def _remember_bars(self, cache_key: str, bars: List[Dict[str, Any]]) -> None:
-        self._bars_cache[cache_key] = bars
+        can_pack = (
+            self._compact_cache
+            and (
+                not bars
+                or (
+                    "open" in bars[0]
+                    and "high" in bars[0]
+                    and "low" in bars[0]
+                    and "close" in bars[0]
+                    and "volume" in bars[0]
+                )
+            )
+        )
+        self._bars_cache[cache_key] = _pack_bars_compact(bars) if can_pack else bars
         self._bars_cache.move_to_end(cache_key)
         max_n = int(self._bars_cache_max or 0)
         if max_n <= 0:

@@ -10,11 +10,13 @@ from sqlalchemy.orm import Session
 
 from backend_api.env_sync.bundle import empty_result, json_safe, make_bundle, table_exists
 from backend_api.models import (
+    CSBStrategyConfig,
     CupbStrategyConfig,
     GMSRuntimeConfig,
     GMSStrategyConfig,
     RPEStrategyConfig,
     SBBRStrategyConfig,
+    SMCStrategyConfig,
     URTStrategyConfig,
 )
 
@@ -25,9 +27,11 @@ logger = logging.getLogger(__name__)
 STRATEGY_TABLES = {
     "gms_strategy_configs": GMSStrategyConfig,
     "urt_strategy_configs": URTStrategyConfig,
+    "csb_strategy_configs": CSBStrategyConfig,
     "rpe_strategy_configs": RPEStrategyConfig,
     "sbbr_strategy_configs": SBBRStrategyConfig,
     "cupb_strategy_configs": CupbStrategyConfig,
+    "smc_strategy_configs": SMCStrategyConfig,
     "gms_runtime_config": GMSRuntimeConfig,
 }
 
