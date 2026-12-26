@@ -878,6 +878,66 @@ async def get_margin_signals_batch(
         )
 
 
+def compute_margin_bundle_for_stock(
+    db: Session,
+    code: str,
+    *,
+    days: int = 60,
+    with_lhb: bool = True,
+) -> Dict[str, Any]:
+    """供 stock-analysis-bundle 复用：单次查询同时产出 series（近 60 自然日 UTC）与 signal。"""
+    from datetime import timezone as _tz
+
+    code_n = normalize_code(code)
+    if not code_n or not (code_n.isdigit() and len(code_n) == 6):
+        return {
+            "ok": False,
+            "code": str(code or "").strip(),
+            "series": [],
+            "signal": None,
+            "error": "两融仅支持 A 股",
+        }
+    try:
+        # 严格对齐前端 MarginUI.loadSeries 的 UTC 60 自然日口径
+        end_dt = datetime.now(_tz.utc)
+        start_dt = end_dt - timedelta(days=int(days or 60))
+        start_s = start_dt.strftime("%Y-%m-%d")
+        end_s = end_dt.strftime("%Y-%m-%d")
+        rows = _fetch_margin_rows(db, code_n, start=start_s, end=end_s, limit=80)
+        series_api = [_row_to_api(r) for r in rows]
+        if not rows:
+            return {
+                "ok": False,
+                "code": code_n,
+                "series": [],
+                "signal": None,
+                "error": "无两融数据，请先日采/回填",
+            }
+        td = str(rows[-1]["trade_date"])[:10]
+        float_mv, mv_src = _resolve_float_mv(db, code_n, td)
+        signal = _compute_signal(
+            rows, trade_date=td, float_mv=float_mv, float_mv_source=mv_src
+        )
+        signal = _attach_extras(db, signal, with_lhb=bool(with_lhb))
+        ok = bool(series_api or (signal and signal.get("available")))
+        return {
+            "ok": ok,
+            "code": code_n,
+            "series": series_api,
+            "signal": signal,
+            "error": None if ok else "无两融数据",
+        }
+    except Exception as e:
+        logger.debug("compute_margin_bundle_for_stock skip code=%s: %s", code_n, e)
+        return {
+            "ok": False,
+            "code": code_n,
+            "series": [],
+            "signal": None,
+            "error": str(e) or "两融加载失败",
+        }
+
+
 @router.get("/{code}/margin")
 async def get_stock_margin(
     code: str,

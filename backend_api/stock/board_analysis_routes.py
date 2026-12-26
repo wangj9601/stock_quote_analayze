@@ -7,8 +7,8 @@ import logging
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -76,6 +76,15 @@ def _parse_strategies(raw: Optional[str]) -> List[str]:
     allowed = {"gms", "urt", "sbbr", "rpe"}
     out = [p for p in parts if p in allowed]
     return out or ["gms", "urt", "sbbr", "rpe"]
+
+
+def _parse_stock_strategies(raw: Optional[str]) -> List[str]:
+    if not raw or not str(raw).strip():
+        return ["gms", "urt", "sbbr", "csb"]
+    parts = [p.strip().lower() for p in str(raw).split(",") if p.strip()]
+    allowed = {"gms", "urt", "sbbr", "csb"}
+    out = [p for p in parts if p in allowed]
+    return out or ["gms", "urt", "sbbr", "csb"]
 
 
 def _parse_date(raw: Optional[str]) -> Optional[date]:
@@ -498,11 +507,12 @@ def get_multi_strategy_check(
 
 @router.get("/stock-analysis-bundle")
 def get_stock_analysis_bundle(
+    request: Request,
     code: Optional[str] = Query(None, description="股票代码或名称"),
     stock_code: Optional[str] = Query(None, description="同 code，兼容别名"),
     date: Optional[str] = Query(None, description="基准日 YYYY-MM-DD，可选"),
     strategies: Optional[str] = Query(
-        None, description="逗号分隔：gms,urt,sbbr,rpe；默认全部"
+        None, description="逗号分隔：gms,urt,sbbr,csb；默认全部"
     ),
     use_realtime: bool = Query(
         False,
@@ -511,21 +521,96 @@ def get_stock_analysis_bundle(
     db: Session = Depends(get_db),
     _perm: None = Depends(require_permission("channel.analyze.tab.stock_ai")),
 ):
-    """个股分析统一入口：四策略 + RS/资金/阻力/形态/波段/江恩 + 综合交易计划。"""
+    """个股分析统一入口：四策略（GMS/URT/SBBR/CSB）+ RS/资金/阻力/形态/波段/江恩 + 综合交易计划。"""
     raw = (code or stock_code or "").strip()
     if not raw:
         return JSONResponse(
             {"success": False, "message": "请提供股票代码或名称"},
             status_code=400,
         )
+    parsed_strategies = _parse_stock_strategies(strategies)
     try:
-        from backend_core.analysis.stock_analysis_bundle import build_stock_analysis_bundle
+        from backend_core.analysis import bundle_cache
+        from backend_core.analysis.stock_analysis_bundle import (
+            _resolve_stock,
+            build_stock_analysis_bundle,
+        )
+
+        # P2 跨进程版本感知预压缩缓存（默认关闭 SSA_BUNDLE_CACHE_ENABLED=0，权限校验已在依赖中完成）
+        if not use_realtime and bundle_cache.is_bundle_cache_enabled():
+            resolved = _resolve_stock(db, raw)
+            if resolved.get("status") == "ok" and resolved.get("code"):
+                code_n = str(resolved["code"])
+                market_n = str(resolved.get("market") or resolved.get("market_type") or "CN").upper()
+                g_ver, s_ver = bundle_cache.get_cache_versions(db, code_n)
+                ckey = bundle_cache.build_cache_key(
+                    code=code_n,
+                    market=market_n,
+                    requested_date=date,
+                    strategies=parsed_strategies,
+                    global_ver=g_ver,
+                    stock_ver=s_ver,
+                )
+                ae = request.headers.get("accept-encoding", "") if request is not None else ""
+                hit_gz = bundle_cache.get_cached_gz(ckey)
+                if hit_gz is not None:
+                    body_bytes, hdrs = bundle_cache.decompress_if_needed(hit_gz, ae)
+                    hdrs["X-Bundle-Cache"] = "HIT"
+                    return Response(content=body_bytes, media_type="application/json; charset=utf-8", headers=hdrs)
+
+                is_leader, wait_ev = bundle_cache.acquire_singleflight(ckey)
+                if not is_leader and wait_ev is not None:
+                    wait_ev.wait(timeout=15.0)
+                    hit_gz2 = bundle_cache.get_cached_gz(ckey)
+                    if hit_gz2 is not None:
+                        body_bytes, hdrs = bundle_cache.decompress_if_needed(hit_gz2, ae)
+                        hdrs["X-Bundle-Cache"] = "HIT-SF"
+                        return Response(content=body_bytes, media_type="application/json; charset=utf-8", headers=hdrs)
+                    is_leader = False
+
+                try:
+                    result = build_stock_analysis_bundle(
+                        db,
+                        code=code_n,
+                        name=str(resolved.get("name") or ""),
+                        date=date,
+                        strategies=parsed_strategies,
+                        use_realtime=False,
+                    )
+                    if not result.get("success"):
+                        status = int(result.get("http_status") or 400)
+                        body = {
+                            "success": False,
+                            "message": result.get("message") or "分析失败",
+                        }
+                        if result.get("candidates") is not None:
+                            body["candidates"] = result.get("candidates") or []
+                        return JSONResponse(body, status_code=status)
+
+                    resp_obj = {"success": True, "data": result.get("data")}
+                    d_out = result.get("data") or {}
+                    core_ok = all(
+                        isinstance(d_out.get(k), dict) and bool(d_out[k].get("ok"))
+                        for k in ("levels", "pattern", "swing", "gann", "trade_plan")
+                    ) and not d_out.get("strategy_error")
+                    if core_ok:
+                        g_ver_after, s_ver_after = bundle_cache.get_cache_versions(db, code_n)
+                        if (g_ver_after, s_ver_after) == (g_ver, s_ver):
+                            gz_bytes = bundle_cache.serialize_and_compress(resp_obj)
+                            bundle_cache.put_cached_gz(ckey, gz_bytes)
+                            body_bytes, hdrs = bundle_cache.decompress_if_needed(gz_bytes, ae)
+                            hdrs["X-Bundle-Cache"] = "MISS"
+                            return Response(content=body_bytes, media_type="application/json; charset=utf-8", headers=hdrs)
+                    return resp_obj
+                finally:
+                    if is_leader:
+                        bundle_cache.release_singleflight(ckey)
 
         result = build_stock_analysis_bundle(
             db,
             code=raw,
             date=date,
-            strategies=_parse_strategies(strategies),
+            strategies=parsed_strategies,
             use_realtime=bool(use_realtime),
         )
         if not result.get("success"):

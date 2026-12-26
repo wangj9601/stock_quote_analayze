@@ -2,18 +2,22 @@
  * 个股详情 · 嵌入式交易分析面板（复用 analysis 页 StockMultiStrategy 模块）
  */
 (function (global) {
-    const SCRIPT_DEPS = [
+    const PANEL_ASSET_V = '20261226-p1';
+    const CORE_SCRIPT_DEPS = [
         'js/kde_levels_tool.js',
         'js/pattern_tool.js',
-        'js/market_structure_tool.js?v=20261213-smc-zone',
+        'js/market_structure_tool.js',
         'js/gann_trend_tool.js',
+        'js/stock_trade_plan.js',
+        'js/stock_multi_strategy.js',
+    ];
+    const EXPORT_SCRIPT_DEPS = [
         'js/board_analysis_pdf.js',
         'js/stock_analysis_pdf.js',
         'js/vendor/html2canvas.min.js',
         'js/stock_analysis_png.js',
-        'js/stock_trade_plan.js',
-        'js/stock_multi_strategy.js?v=20261023-flowtip',
     ];
+    const _scriptPromises = {};
 
     const PANEL_HTML = `
 <div class="ssa-panel ssa-panel--embedded stock-trade-analysis-panel">
@@ -158,25 +162,55 @@
   <div class="ssa-empty" id="ssaEmpty" hidden>正在加载交易分析…</div>
 </div>`;
 
+    function _stripQuery(src) {
+        const idx = String(src || '').indexOf('?');
+        return idx >= 0 ? src.slice(0, idx) : String(src || '');
+    }
+
     function loadScript(src) {
-        const v = global.__STOCK_ANALYSIS_PANEL_V__ || Date.now();
-        const url = src.indexOf('?') >= 0 ? `${src}&v=${v}` : `${src}?v=${v}`;
-        return new Promise((resolve, reject) => {
-            if (document.querySelector(`script[src^="${src}"]`)) {
+        const base = _stripQuery(src);
+        if (_scriptPromises[base]) return _scriptPromises[base];
+        const v = global.__STOCK_ANALYSIS_PANEL_V__ || PANEL_ASSET_V;
+        const url = `${base}?v=${encodeURIComponent(v)}`;
+        const p = new Promise((resolve, reject) => {
+            const existing = document.querySelector(`script[src^="${base}"]`);
+            if (existing && existing.dataset.sapLoaded === '1') {
                 resolve();
                 return;
             }
+            if (existing) {
+                existing.addEventListener('load', () => resolve(), { once: true });
+                existing.addEventListener('error', () => reject(new Error(`加载失败: ${base}`)), { once: true });
+                return;
+            }
             const el = document.createElement('script');
+            // async=false：允许浏览器并行下载，同时严格按插入顺序执行
+            el.async = false;
             el.src = url;
-            el.onload = () => resolve();
-            el.onerror = () => reject(new Error(`加载失败: ${src}`));
+            el.onload = () => {
+                el.dataset.sapLoaded = '1';
+                resolve();
+            };
+            el.onerror = () => {
+                delete _scriptPromises[base];
+                reject(new Error(`加载失败: ${base}`));
+            };
             document.body.appendChild(el);
         });
+        _scriptPromises[base] = p;
+        return p;
     }
 
     async function ensureScripts() {
-        for (const src of SCRIPT_DEPS) {
-            await loadScript(src);
+        await Promise.all(CORE_SCRIPT_DEPS.map((src) => loadScript(src)));
+        // 导出脚本（含 html2canvas）延后在浏览器空闲时静默预载，不阻塞首屏分析
+        const preloadExport = () => {
+            void Promise.all(EXPORT_SCRIPT_DEPS.map((src) => loadScript(src))).catch(() => {});
+        };
+        if (typeof global.requestIdleCallback === 'function') {
+            global.requestIdleCallback(preloadExport, { timeout: 3000 });
+        } else {
+            global.setTimeout(preloadExport, 1200);
         }
     }
 

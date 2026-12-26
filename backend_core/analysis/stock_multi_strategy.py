@@ -25,6 +25,7 @@ _STRATEGY_DISPLAY = {
     "gms": "GMS 均值引力动量",
     "urt": "URT 上升趋势",
     "sbbr": "SBBR 做小做底",
+    "csb": "CSB 通道收缩突破",
     "rpe": "RPE 比价效应",
 }
 
@@ -32,6 +33,7 @@ _TRACE_PAGES = {
     "gms": "stock_gms_trace.html",
     "urt": "stock_urt_trace.html",
     "sbbr": "stock_sbbr_trace.html",
+    "csb": "stock_csb_trace.html",
     "rpe": "stock_rpe_trace.html",
 }
 
@@ -39,8 +41,12 @@ _SCREENING_HASH = {
     "gms": "gms",
     "urt": "urt",
     "sbbr": "sbbr",
+    "csb": "csb",
     "rpe": "rpe",
 }
+
+STOCK_STRATEGY_KEYS = ("gms", "urt", "sbbr", "csb")
+_ALL_KNOWN_STRATEGIES = ("gms", "urt", "sbbr", "csb", "rpe")
 
 
 def _as_float(v: Any) -> Optional[float]:
@@ -68,6 +74,8 @@ def _pick_score(strategy: str, row: Optional[Dict[str, Any]]) -> Optional[float]
     if kind == "sbbr":
         # SBBR 无统一总分：优先 volume_ratio，否则不展示数值分
         return _as_float(row.get("volume_ratio"))
+    if kind == "csb":
+        return _as_float(row.get("score"))
     if kind == "rpe":
         for k in ("z_score", "zscore", "score", "relative_z"):
             sc = _as_float(row.get(k))
@@ -102,6 +110,16 @@ def _score_display(strategy: str, score: Optional[float], row: Optional[Dict[str
             if score is not None:
                 tags.append(f"量比 {score:.2f}")
         return " · ".join(tags) if tags else "--"
+    if kind == "csb":
+        parts = []
+        if score is not None:
+            parts.append(f"得分 {score:.1f}")
+        if row:
+            if row.get("setup_ok"):
+                parts.append("蓄势✓")
+            if row.get("buy_signal") or row.get("entry_signal"):
+                parts.append("买点✓")
+        return " · ".join(parts) if parts else "--"
     if kind == "rpe":
         if score is not None:
             return f"Z={score:.2f}"
@@ -145,6 +163,25 @@ def _build_reason(strategy: str, hit: bool, row: Optional[Dict[str, Any]], label
             parts.append("未过做小过滤")
         elif row.get("size_ok"):
             parts.append("做小通过")
+        return "；".join(parts)
+    if kind == "csb":
+        parts = []
+        if hit:
+            parts.append(f"买点：{label or '触发'}")
+        elif row.get("setup_ok"):
+            parts.append("通道收缩蓄势达标（未触发买点）")
+        else:
+            parts.append("未触发通道收缩/突破买点")
+        sc = _as_float(row.get("score"))
+        if sc is not None and sc > 0:
+            parts.append(f"得分 {sc:.1f}")
+        sq = row.get("squeeze_days")
+        if sq is not None:
+            try:
+                if int(sq) > 0:
+                    parts.append(f"收缩 {int(sq)} 日")
+            except (TypeError, ValueError):
+                pass
         return "；".join(parts)
     if kind == "rpe":
         if hit:
@@ -193,6 +230,21 @@ _SLIM_KEYS = {
         "defense_low",
         "box_resistance",
     ),
+    "csb": (
+        "code",
+        "signal_type",
+        "buy_signal",
+        "entry_signal",
+        "setup_ok",
+        "score",
+        "squeeze_days",
+        "squeeze_pct",
+        "channel_upper",
+        "channel_lower",
+        "entry_low",
+        "resistance",
+        "vol_expand_mult",
+    ),
     "rpe": (
         "code",
         "signal_type",
@@ -240,12 +292,36 @@ def summarize_strategy_check(
     }
     if error:
         return base
-    if kind not in STRATEGY_KEYS:
+    if kind not in _ALL_KNOWN_STRATEGIES:
         base["reason"] = f"未知策略：{strategy}"
         return base
 
     hit_row: Optional[Dict[str, Any]] = None
     wrow: Optional[Dict[str, Any]] = None
+    if kind == "csb":
+        sig = str((row or {}).get("signal_type") or "").strip().lower()
+        is_buy = bool(row and (row.get("buy_signal") or row.get("entry_signal")))
+        is_setup = bool(row and row.get("setup_ok"))
+        label_map = {
+            "breakout": "突破买点",
+            "probe": "试探买点",
+            "lps": "回踩LPS",
+            "setup": "蓄势观察",
+        }
+        csb_label = label_map.get(sig, "命中" if is_buy else ("蓄势观察" if is_setup else "--"))
+        score = _pick_score("csb", row)
+        base.update(
+            {
+                "hit": is_buy,
+                "label": csb_label,
+                "kind": ("entry" if is_buy else ("watch" if is_setup else None)),
+                "score": score,
+                "score_display": _score_display("csb", score, row),
+                "reason": message or _build_reason("csb", is_buy, row, csb_label),
+                "detail": _slim_row(row, _SLIM_KEYS.get("csb", ())),
+            }
+        )
+        return base
     if kind == "gms":
         hits = _filter_gms([row] if row else [])
         hit_row = hits[0] if hits else None
@@ -468,6 +544,55 @@ def _fetch_sbbr_raw(db: Session, code: str, trade_date: str) -> Optional[Dict[st
     return dict(rows[0]) if rows else None
 
 
+def _fetch_csb_raw(
+    db: Session,
+    code: str,
+    trade_date: str,
+    *,
+    use_realtime: bool = False,
+) -> Optional[Dict[str, Any]]:
+    from backend_core.strategies.csb.config import CSB_STOCK_DAY_SCANNED, CSBConfigManager
+    from backend_core.strategies.csb.data_loader import CSBDataLoader
+    from backend_core.strategies.csb.frontend_interface import CSBFrontendInterface
+    from backend_core.strategies.csb.strategy_engine import CSBStrategyEngine
+    from backend_core.strategies.csb.trace_store import query_trace_by_code
+
+    cm = CSBConfigManager()
+    cid = CSBFrontendInterface._resolve_config_id(db, None, cm)
+    cfg = cm.get_config(cid) if cid is not None else cm.get_default_config()
+
+    date_s = str(trade_date or "")[:10]
+    if not use_realtime and cid is not None and date_s:
+        try:
+            traces = query_trace_by_code(
+                db,
+                code=code,
+                config_id=int(cid),
+                start_date=date_s,
+                end_date=date_s,
+                limit=5,
+            )
+            for t in traces or []:
+                sig = str(t.get("signal_type") or "").strip()
+                if sig == CSB_STOCK_DAY_SCANNED:
+                    continue
+                if str(t.get("signal_date") or t.get("date") or "")[:10] == date_s:
+                    row = dict(t)
+                    row["from_cache"] = True
+                    row["data_source"] = "csb_signal_trace"
+                    return row
+        except Exception as e:
+            logger.debug("CSB trace lookup skip code=%s: %s", code, e)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+    eng = CSBStrategyEngine(CSBDataLoader(db), cfg)
+    row = eng.evaluate_code(code, date=date_s or None, config=cfg)
+    return dict(row) if isinstance(row, dict) else None
+
+
 def _fetch_rpe_raw(db: Session, code: str, trade_date: str) -> Optional[Dict[str, Any]]:
     if not (code.isdigit() and len(code) == 6):
         return None
@@ -544,17 +669,18 @@ def collect_strategy_raw_rows(
 
     wanted = [
         s.strip().lower()
-        for s in (strategies or STRATEGY_KEYS)
-        if s and s.strip().lower() in STRATEGY_KEYS
+        for s in (strategies or STOCK_STRATEGY_KEYS)
+        if s and s.strip().lower() in _ALL_KNOWN_STRATEGIES
     ]
     if not wanted:
-        wanted = list(STRATEGY_KEYS)
+        wanted = list(STOCK_STRATEGY_KEYS)
 
     trade_date = _resolve_trade_date(db, date)
     fetchers = {
         "gms": _fetch_gms_raw,
         "urt": _fetch_urt_raw,
         "sbbr": _fetch_sbbr_raw,
+        "csb": _fetch_csb_raw,
         "rpe": _fetch_rpe_raw,
     }
     rows: Dict[str, Optional[Dict[str, Any]]] = {}
@@ -565,6 +691,10 @@ def collect_strategy_raw_rows(
         try:
             if key == "urt":
                 raw = _fetch_urt_raw(
+                    db, code_n, trade_date, use_realtime=bool(use_realtime)
+                )
+            elif key == "csb":
+                raw = _fetch_csb_raw(
                     db, code_n, trade_date, use_realtime=bool(use_realtime)
                 )
             else:
@@ -639,11 +769,11 @@ def collect_stock_multi_strategy_check(
 
     wanted = [
         s.strip().lower()
-        for s in (strategies or STRATEGY_KEYS)
-        if s and s.strip().lower() in STRATEGY_KEYS
+        for s in (strategies or STOCK_STRATEGY_KEYS)
+        if s and s.strip().lower() in _ALL_KNOWN_STRATEGIES
     ]
     if not wanted:
-        wanted = list(STRATEGY_KEYS)
+        wanted = list(STOCK_STRATEGY_KEYS)
 
     realtime_meta: Optional[Dict[str, Any]] = None
     date_for_strategy = date

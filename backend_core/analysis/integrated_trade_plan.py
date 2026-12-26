@@ -18,7 +18,7 @@ from backend_core.analysis.trade_advice import (
 DEFAULT_MIN_PLAN_RR_SINGLE = 1.5
 DEFAULT_MIN_PLAN_RR_RESONANT = 1.2
 
-_STRATEGY_PRIORITY = ("urt", "gms", "sbbr", "rpe")
+_STRATEGY_PRIORITY = ("urt", "gms", "csb", "sbbr")
 _ACTION_LABELS = {
     "buy": "买入/承接",
     "watch": "观察",

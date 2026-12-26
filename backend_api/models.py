@@ -835,18 +835,18 @@ class ConceptBoardHistoricalQuotes(Base):
 class HKIndexBasicInfo(Base):
     """港股指数基础信息表"""
     __tablename__ = "hk_index_basic_info"
-    code = Column(String(10), primary_key=True)
-    name = Column(String(50), nullable=False)
-    english_name = Column(String(100))
+    code = Column(String(32), primary_key=True)
+    name = Column(String(100), nullable=False)
+    english_name = Column(String(150))
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 class HKIndexRealtimeQuotes(Base):
     """港股指数实时行情表"""
     __tablename__ = "hk_index_realtime_quotes"
-    code = Column(String(10), primary_key=True)
+    code = Column(String(32), primary_key=True)
     trade_date = Column(String, primary_key=True)  # 交易日期，格式：YYYY-MM-DD
-    name = Column(String(50), nullable=False)
+    name = Column(String(100), nullable=False)
     price = Column(Float)
     change = Column(Float)
     pct_chg = Column(Float)
@@ -862,8 +862,8 @@ class HKIndexRealtimeQuotes(Base):
 class HKIndexHistoricalQuotes(Base):
     """港股指数历史行情表"""
     __tablename__ = "hk_index_historical_quotes"
-    code = Column(String(10), primary_key=True)
-    name = Column(String(50), nullable=False)
+    code = Column(String(32), primary_key=True)
+    name = Column(String(100), nullable=False)
     date = Column(String, primary_key=True)
     open = Column(Float)
     high = Column(Float)

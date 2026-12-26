@@ -29,8 +29,8 @@ const StockMultiStrategy = {
     WATCHLIST_BATCH_SOFT_LIMIT: 15,
     /** 批量单票完整分析超时（毫秒）；含策略+明细，超时后 Abort 释放后端连接 */
     BATCH_FETCH_TIMEOUT_MS: 90000,
-    /** 批量股票并行度：单进程 uvicorn 下过高会打满线程池导致全站无响应 */
-    BATCH_CONCURRENCY: 1,
+    /** 批量股票并行度：P1 单请求降为 2 连接 + 服务端信号量保护，可安全提升至 3 并发 */
+    BATCH_CONCURRENCY: 3,
     /** 单票内明细接口并行度（相对强度/资金/阻力/形态/波段/江恩） */
     BATCH_DETAIL_CONCURRENCY: 2,
     stockSessions: {},
@@ -99,6 +99,7 @@ const StockMultiStrategy = {
         this._bindRsHistoryDelegation();
         this.bindMainForceTools();
         this.bindMainFundFlowTools();
+        this.bindAuctionTools();
         void this.ensureUserWatchlistCodes().then(() => this.updateWatchlistBtn());
     },
 
@@ -145,7 +146,78 @@ const StockMultiStrategy = {
         this._bindRsHistoryDelegation();
         this.bindMainForceTools();
         this.bindMainFundFlowTools();
+        this.bindAuctionTools();
         void this.ensureUserWatchlistCodes().then(() => this.updateWatchlistBtn());
+    },
+
+    /** 委托绑定集合竞价「刷新竞价」按钮（兼容 Tab 切换 DOM 重绘）。 */
+    bindAuctionTools() {
+        if (this._auctionToolsBound) return;
+        this._auctionToolsBound = true;
+        document.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('#ssaAuctionRefreshBtn') : null;
+            if (!btn || !btn.closest('#ssaAuctionBlock')) return;
+            e.preventDefault();
+            const code = btn.getAttribute('data-code') || this._currentAnalysisCode();
+            const td = btn.getAttribute('data-date') || '';
+            if (!code) return;
+            void this.refreshAuctionLive(code, td, { silent: false });
+        });
+    },
+
+    async refreshAuctionLive(code, tradeDate, opts) {
+        const options = opts || {};
+        const codeNorm = String(code || '').trim();
+        if (!codeNorm || this._auctionRefreshingCode === codeNorm) return;
+        const ownerKey = this.activeSessionKey || this._sessionKey(codeNorm);
+        this._auctionRefreshingCode = codeNorm;
+        const btn = document.getElementById('ssaAuctionRefreshBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '拉取中…';
+        }
+        try {
+            const q = new URLSearchParams({ live: 'true', stage: 'final' });
+            if (tradeDate) q.set('date', String(tradeDate).slice(0, 10));
+            const resp = await this._authFetchTimeout(
+                `${this.API_BASE_URL}/api/market/auction/stock/${encodeURIComponent(codeNorm)}?${q.toString()}`,
+                {},
+                6000
+            );
+            const payload = await resp.json().catch(() => ({}));
+            // 防串会话：用户已切到别的股票 Tab 时直接丢弃 UI 更新
+            if (this.activeSessionKey && this.activeSessionKey !== ownerKey) return;
+            const auctionHost = document.getElementById('ssaAuctionHost');
+            if (resp.ok && payload.success && payload.data && auctionHost) {
+                this.lastAuction = { ok: true, data: payload.data, error: null, can_async_refresh: false };
+                this.renderAuction(auctionHost, payload.data);
+                this.setBlockOk('ssaAuctionStatus', '');
+                const st = document.getElementById('ssaAuctionStatus');
+                if (st) st.hidden = true;
+                // 同步刷新综合交易计划，纳入新拉取的集合竞价证据
+                if (typeof this.loadTradePlanSection === 'function') {
+                    void this.loadTradePlanSection(codeNorm, this.lastTradeDate || '');
+                }
+                if (!options.silent && window.CommonUtils && CommonUtils.showToast) {
+                    CommonUtils.showToast('已更新当日集合竞价并刷新综合策略', 'success');
+                }
+            } else if (!options.silent && window.CommonUtils && CommonUtils.showToast) {
+                CommonUtils.showToast(payload.message || '集合竞价暂未获取到数据', 'warning');
+            }
+        } catch (e) {
+            if (!options.silent && window.CommonUtils && CommonUtils.showToast) {
+                CommonUtils.showToast((e && e.message) || '刷新集合竞价失败', 'warning');
+            }
+        } finally {
+            if (this._auctionRefreshingCode === codeNorm) {
+                this._auctionRefreshingCode = null;
+            }
+            const curBtn = document.getElementById('ssaAuctionRefreshBtn');
+            if (curBtn) {
+                curBtn.disabled = false;
+                curBtn.textContent = '刷新竞价';
+            }
+        }
     },
 
     /**
@@ -1637,8 +1709,8 @@ const StockMultiStrategy = {
         const session = this.stockSessions && this.stockSessions[key];
         if (!session) return;
 
-        // 批量分析进行中：禁止手动切 Tab，避免打断并行生成与结果缓存
-        if (this._batchAnalyzing && options.persistPrevious !== false) {
+        // 批量分析进行中：允许切换到已拉取完成的 Tab（按需懒渲染），阻止切到仍在 loading 的 Tab
+        if (this._batchAnalyzing && session.status === 'loading') {
             return;
         }
 
@@ -1646,13 +1718,25 @@ const StockMultiStrategy = {
             this._persistActiveSession();
         }
         this.activeSessionKey = key;
-        this._renderStockTabs();
         const empty = document.getElementById('ssaEmpty');
         const codeInput = document.getElementById('ssaStockCode');
         if (codeInput && session.code) {
             codeInput.value = session.name ? `${session.code} ${session.name}` : session.code;
         }
-        if (session.status === 'loading' || session.status === 'fetched') {
+        // P2 渐进懒渲染：首次切入 fetched 会话时再渲染并缓存 DOM，绝不打断其他 Tab
+        if (session.status === 'fetched' && session.bundle) {
+            this.hideCandidates();
+            this.hideResultBlocks();
+            this._applyAnalysisBundle(session.bundle);
+            this._persistSessionKey(key);
+            session.status = 'ready';
+            session.bundle = null;
+            this._renderStockTabs();
+            if (empty) empty.hidden = true;
+            return;
+        }
+        this._renderStockTabs();
+        if (session.status === 'loading') {
             this.hideCandidates();
             this.hideResultBlocks();
             if (empty) {
@@ -2701,6 +2785,29 @@ const StockMultiStrategy = {
             error: ffRaw.error || (ffRaw.ok ? null : '资金流向加载失败'),
         };
 
+        const emRaw = data.em_fund_flow;
+        const emFundFlow = emRaw && typeof emRaw === 'object'
+            ? {
+                ok: !!emRaw.ok,
+                data: emRaw.data || null,
+                error: emRaw.error || (emRaw.ok ? null : '暂无主力分档数据'),
+                unsupported: !!emRaw.unsupported,
+                empty: !!emRaw.empty,
+            }
+            : null;
+
+        const mgRaw = data.margin;
+        const margin = mgRaw && typeof mgRaw === 'object'
+            ? {
+                ok: !!mgRaw.ok,
+                code: mgRaw.code || resolvedCode,
+                series: Array.isArray(mgRaw.series) ? mgRaw.series : [],
+                signal: mgRaw.signal || null,
+                error: mgRaw.error || (mgRaw.ok ? null : '无两融数据'),
+                unsupported: !!mgRaw.unsupported,
+            }
+            : null;
+
         const mfeRaw = data.main_force_entry || {};
         const mainForceEntry = {
             ok: !!mfeRaw.ok,
@@ -2713,6 +2820,8 @@ const StockMultiStrategy = {
             ok: !!aqRaw.ok,
             data: aqRaw.data || null,
             error: aqRaw.error || (aqRaw.ok ? null : '集合竞价加载失败'),
+            can_async_refresh: !!aqRaw.can_async_refresh,
+            trade_date: aqRaw.trade_date || '',
         };
 
         const lvRaw = data.levels || {};
@@ -2798,6 +2907,8 @@ const StockMultiStrategy = {
             tradeDate,
             rs,
             fundFlow,
+            emFundFlow,
+            margin,
             mainForceEntry,
             auction,
             levels,
@@ -2934,15 +3045,43 @@ const StockMultiStrategy = {
                 this.setBlockError('ssaFundFlowStatus', (bundle.fundFlow && bundle.fundFlow.error) || '资金流向暂不可用');
             }
             const ffCode = (bundle.stock && bundle.stock.code) || this._currentAnalysisCode();
-            void this.loadMainFundFlow(ffCode);
+            if (bundle.emFundFlow) {
+                const mount = this._ensureMainFundFlowMount(fundFlowHost);
+                if (mount) {
+                    const emData = bundle.emFundFlow.data;
+                    const emSeries = emData && Array.isArray(emData.series) ? emData.series : [];
+                    if (bundle.emFundFlow.ok && emData && emSeries.length) {
+                        this.lastEmFundFlow = { ok: true, data: emData, error: null };
+                        this.renderMainFundFlow(mount, emData);
+                    } else {
+                        const emMsg = bundle.emFundFlow.error || '暂无主力分档数据';
+                        this.lastEmFundFlow = { ok: false, data: null, error: emMsg };
+                        this.renderMainFundFlowEmpty(mount, emMsg);
+                    }
+                }
+            } else {
+                void this.loadMainFundFlow(ffCode);
+            }
         }
 
-        // 两融踩踏旁证
+        // 两融踩踏旁证（优先消费 bundle 合并数据，零二次 HTTP 请求）
         const marginBlock = document.getElementById('ssaMarginBlock');
         if (marginBlock) {
             marginBlock.hidden = false;
             const mCode = (bundle.stock && bundle.stock.code) || this._currentAnalysisCode();
-            void this.loadMarginBlock(mCode);
+            if (bundle.margin) {
+                const ownerKey = this.activeSessionKey || this._sessionKey(mCode);
+                const token = this._beginMarginLoad(ownerKey);
+                this._commitMargin(ownerKey, token, {
+                    ok: !!bundle.margin.ok,
+                    code: bundle.margin.code || mCode,
+                    series: bundle.margin.series || [],
+                    signal: bundle.margin.signal || null,
+                    error: bundle.margin.error || null,
+                });
+            } else {
+                void this.loadMarginBlock(mCode);
+            }
         }
 
         // 主力入场
@@ -2970,14 +3109,24 @@ const StockMultiStrategy = {
         const auctionHost = document.getElementById('ssaAuctionHost');
         if (auctionBlock && auctionHost) {
             auctionBlock.hidden = false;
+            const aqCode = (bundle.stock && bundle.stock.code) || this._currentAnalysisCode();
+            const isCnA = /^\d{6}$/.test(String(aqCode || '').trim());
             if (bundle.auction && bundle.auction.ok && bundle.auction.data) {
                 this.renderAuction(auctionHost, bundle.auction.data);
                 this.setBlockOk('ssaAuctionStatus', '');
                 const st = document.getElementById('ssaAuctionStatus');
                 if (st) st.hidden = true;
             } else {
-                auctionHost.innerHTML = `<p class="ssa-auction-empty">${this.esc((bundle.auction && bundle.auction.error) || '集合竞价暂不可用')}</p>`;
+                const aqDate = (bundle.auction && bundle.auction.trade_date) || '';
+                const refreshHtml = isCnA
+                    ? ` <button type="button" class="btn btn-secondary btn-sm" id="ssaAuctionRefreshBtn" data-code="${this.escAttr(aqCode)}" data-date="${this.escAttr(aqDate)}">刷新竞价</button>`
+                    : '';
+                auctionHost.innerHTML = `<p class="ssa-auction-empty">${this.esc((bundle.auction && bundle.auction.error) || '集合竞价暂不可用')}${refreshHtml}</p>`;
                 this.setBlockError('ssaAuctionStatus', (bundle.auction && bundle.auction.error) || '集合竞价暂不可用');
+                // 交易日盘中单股模式自动异步补拉（批量模式禁止自动外呼，避免 429）
+                if (!this._batchAnalyzing && isCnA && bundle.auction && bundle.auction.can_async_refresh) {
+                    void this.refreshAuctionLive(aqCode, aqDate, { silent: true });
+                }
             }
         }
 
@@ -3211,11 +3360,16 @@ const StockMultiStrategy = {
         const detailConcurrency = Math.max(1, this.BATCH_DETAIL_CONCURRENCY || 2);
         const timeoutSec = Math.round((this.BATCH_FETCH_TIMEOUT_MS || 90000) / 1000);
 
+        this._batchRunToken = (this._batchRunToken || 0) + 1;
+        const batchToken = this._batchRunToken;
+        let firstShown = false;
+
         const updateProgress = (current) => {
+            if (this._batchRunToken !== batchToken) return;
             const label = current
                 ? `正在分析 ${current.code}${current.name ? ' ' + current.name : ''}（${doneCount}/${list.length}，超时 ${timeoutSec}s）…`
                 : `正在分析 ${doneCount}/${list.length}…`;
-            if (empty) {
+            if (empty && !firstShown) {
                 empty.hidden = false;
                 empty.textContent = useRealtime
                     ? label.replace('正在分析', '正在实时分析')
@@ -3225,6 +3379,7 @@ const StockMultiStrategy = {
         };
 
         await this._mapPool(list, concurrency, async ({ code, name }) => {
+            if (this._batchRunToken !== batchToken) return;
             const key = this._sessionKey(code);
             const session = this.stockSessions[key];
             updateProgress({ code, name });
@@ -3234,6 +3389,7 @@ const StockMultiStrategy = {
                     timeoutMs: this.BATCH_FETCH_TIMEOUT_MS,
                     detailConcurrency,
                 });
+                if (this._batchRunToken !== batchToken) return;
                 if (session) {
                     session.bundle = bundle;
                     session.status = 'fetched';
@@ -3242,37 +3398,41 @@ const StockMultiStrategy = {
                     session.errorMessage = '';
                 }
                 okCount += 1;
+                // P2 渐进首屏：第一个成功返回的股票立刻渲染展示；后续结果绝不覆盖用户当前 Tab
+                if (!firstShown && session && session.bundle) {
+                    firstShown = true;
+                    this.activeSessionKey = key;
+                    this.hideResultBlocks();
+                    this._applyAnalysisBundle(session.bundle);
+                    this._persistSessionKey(key);
+                    session.status = 'ready';
+                    session.bundle = null;
+                    if (empty) empty.hidden = true;
+                    this._renderStockTabs();
+                }
             } catch (e) {
+                if (this._batchRunToken !== batchToken) return;
                 if (session) {
                     session.status = 'error';
                     session.bundle = null;
                     session.errorMessage = e.message || '分析失败';
                 }
             } finally {
+                if (this._batchRunToken !== batchToken) return;
                 doneCount += 1;
                 updateProgress(null);
                 const now = Date.now();
-                if (doneCount === list.length || now - lastTabRenderAt > 800) {
+                if (doneCount === list.length || now - lastTabRenderAt > 400) {
                     lastTabRenderAt = now;
                     this._renderStockTabs();
                 }
             }
         });
 
-        // 全部请求完成后，依次渲染并缓存 DOM；综合计划就绪后 Tab 即可显示偏多星号
-        const keys = list.map(({ code }) => this._sessionKey(code)).filter(Boolean);
-        for (const key of keys) {
-            const session = this.stockSessions[key];
-            if (!session || session.status !== 'fetched' || !session.bundle) continue;
-            this.activeSessionKey = key;
-            this.hideResultBlocks();
-            this._applyAnalysisBundle(session.bundle);
-            this._persistSessionKey(key);
-            session.status = 'ready';
-            session.bundle = null;
-            this._renderStockTabs();
-        }
+        if (this._batchRunToken !== batchToken) return;
 
+        // 其余 fetched 会话保持后台就绪，切 Tab 时按需懒渲染，不再暴力重绘覆盖当前视图
+        const keys = list.map(({ code }) => this._sessionKey(code)).filter(Boolean);
         this._batchAnalyzing = false;
         this.running = false;
         if (btn) {
@@ -3284,13 +3444,20 @@ const StockMultiStrategy = {
             rtBtn.textContent = '实时分析';
         }
 
-        const firstReady = keys.find((k) => this.stockSessions[k] && this.stockSessions[k].status === 'ready');
-        if (firstReady) {
-            this._switchStockTab(firstReady, { persistPrevious: false });
-            if (empty) empty.hidden = true;
-        } else if (empty) {
-            empty.hidden = false;
-            empty.textContent = '批量分析未成功，请重试';
+        if (!firstShown) {
+            const firstOk = keys.find((k) => {
+                const s = this.stockSessions[k];
+                return s && (s.status === 'ready' || (s.status === 'fetched' && s.bundle));
+            });
+            if (firstOk) {
+                this._switchStockTab(firstOk, { persistPrevious: false });
+                if (empty) empty.hidden = true;
+            } else if (empty) {
+                empty.hidden = false;
+                empty.textContent = '批量分析未成功，请重试';
+            }
+        } else {
+            this._renderStockTabs();
         }
 
         CommonUtils.showToast(
@@ -4832,7 +4999,7 @@ const StockMultiStrategy = {
                 </div>`;
         }
         if (!host) return;
-        const order = ['rpe', 'sbbr', 'gms', 'urt'];
+        const order = ['urt', 'gms', 'csb', 'sbbr'];
         const byKey = {};
         (data.results || []).forEach((r) => {
             if (r && r.strategy) byKey[r.strategy] = r;

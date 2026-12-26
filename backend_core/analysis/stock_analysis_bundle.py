@@ -7,7 +7,11 @@
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -15,6 +19,38 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 _DETAIL_WORKERS = 7
+_SH_TZ = timezone(timedelta(hours=8))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _env_int(name: str, default: int, *, min_val: int = 1, max_val: int = 32) -> int:
+    try:
+        v = int(os.getenv(name, str(default)))
+        return max(min_val, min(max_val, v))
+    except (TypeError, ValueError):
+        return default
+
+
+# P1 服务端并发限流：2 连接/请求下默认 4 并发仅占 8 连接（远低于 15 上限）
+_BUNDLE_SEMAPHORE_LIMIT = _env_int("SSA_CONCURRENCY_LIMIT", 4, min_val=1, max_val=16)
+_BUNDLE_SEMAPHORE = threading.BoundedSemaphore(_BUNDLE_SEMAPHORE_LIMIT)
+
+
+def _is_cn_trading_auction_window(day: str) -> bool:
+    """判断给定日期是否为上海时区当日工作日且已过集合竞价开盘时间（09:15 后）。"""
+    now_sh = datetime.now(_SH_TZ)
+    today_s = now_sh.strftime("%Y-%m-%d")
+    if str(day or "")[:10] != today_s:
+        return False
+    if now_sh.weekday() >= 5:
+        return False
+    return (now_sh.hour, now_sh.minute) >= (9, 15)
 
 
 def _session_local():
@@ -100,31 +136,81 @@ def _compute_fund_flow(db: Session, code: str) -> Dict[str, Any]:
     }
 
 
-def _compute_main_force_entry(db: Session, code: str) -> Dict[str, Any]:
+def _compute_main_force_entry(
+    db: Session,
+    code: str,
+    *,
+    ctx: Any = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     from backend_api.stock.stock_fund_flow import compute_main_force_entry_response
     from backend_api.utils.equity_code import is_hk_equity_code
 
     if is_hk_equity_code(code):
-        return {
+        mfe_err = {
             "ok": False,
             "data": None,
             "error": "主力入场判定一期仅支持 A 股",
             "payload": None,
         }
-    body = compute_main_force_entry_response(db, code, days=60)
-    if not body.get("success"):
-        return {
+        em_err = {
             "ok": False,
             "data": None,
-            "error": body.get("message") or "主力入场判定暂不可用",
-            "payload": body,
+            "error": "主力分档仅支持 A 股",
+            "unsupported": True,
         }
-    return {
-        "ok": True,
-        "data": body.get("data") or {},
-        "error": None,
-        "payload": body,
-    }
+        return mfe_err, em_err
+    preloaded_quotes = getattr(ctx, "_latest_bars_raw", None) if ctx is not None else None
+    body = compute_main_force_entry_response(
+        db,
+        code,
+        days=60,
+        include_em_daily_days=10,
+        preloaded_quotes=preloaded_quotes,
+    )
+    em_raw = body.pop("_em_daily", None) if isinstance(body, dict) else None
+    if isinstance(em_raw, dict) and em_raw.get("success") and em_raw.get("data"):
+        em_out = {"ok": True, "data": em_raw.get("data"), "error": None}
+    else:
+        em_out = {
+            "ok": False,
+            "data": None,
+            "error": (em_raw or {}).get("message") if isinstance(em_raw, dict) else "暂无主力分档数据",
+            "empty": True,
+        }
+    if not body.get("success"):
+        return (
+            {
+                "ok": False,
+                "data": None,
+                "error": body.get("message") or "主力入场判定暂不可用",
+                "payload": body,
+            },
+            em_out,
+        )
+    return (
+        {
+            "ok": True,
+            "data": body.get("data") or {},
+            "error": None,
+            "payload": body,
+        },
+        em_out,
+    )
+
+
+def _compute_margin(db: Session, code: str, *, market: str = "CN") -> Dict[str, Any]:
+    from backend_api.stock.margin import compute_margin_bundle_for_stock
+
+    if str(market or "CN").upper() == "HK" or (str(code).isdigit() and len(str(code)) == 5):
+        return {
+            "ok": False,
+            "code": str(code).strip(),
+            "series": [],
+            "signal": None,
+            "error": "两融仅支持 A 股",
+            "unsupported": True,
+        }
+    return compute_margin_bundle_for_stock(db, code, days=60, with_lhb=True)
 
 
 def _compute_auction(
@@ -132,15 +218,39 @@ def _compute_auction(
     code: str,
     *,
     trade_date: Optional[str] = None,
+    use_realtime: bool = False,
+    market: str = "CN",
 ) -> Dict[str, Any]:
-    """优先读本地落库的当日集合竞价；仅库中无该股时再尝试 Fuyao（失败不掩盖库优先语义）。"""
+    """集合竞价分级策略：
+    - 非 A 股（如港股）：直接返回不支持（0 SQL / 0 外呼）；
+    - 历史基准日 / 非交易日：仅读本地库，禁止外呼；
+    - 交易日盘中（09:15 后）本地缺失：
+      - SSA_AUCTION_LIVE_MODE=trading_async（默认）：主接口直接返回缺失并标记 can_async_refresh=True，
+        由前端单股异步补拉（批量不外呼）；仅当 use_realtime=True 时同步尝试 live=True；
+      - SSA_AUCTION_LIVE_MODE=off：一律只读本地库；
+      - SSA_AUCTION_LIVE_MODE=legacy：保留旧行为。
+    """
     from backend_api.services.auction_service import query_auction_stock, sh_today
 
+    code_n = str(code or "").strip()
+    market_u = (market or "CN").upper()
+    if market_u == "HK" or (code_n.isdigit() and len(code_n) == 5):
+        return {
+            "ok": False,
+            "data": None,
+            "error": "集合竞价仅支持 A 股",
+            "payload": None,
+            "can_async_refresh": False,
+        }
+
     day = (str(trade_date).strip()[:10] if trade_date else None) or sh_today()
+    live_mode = (os.getenv("SSA_AUCTION_LIVE_MODE") or "trading_async").strip().lower()
+    in_trading_window = _is_cn_trading_auction_window(day)
+
     try:
         body = query_auction_stock(
             db,
-            code,
+            code_n,
             trade_date=day,
             auction_phase="final",
             live=False,
@@ -151,29 +261,39 @@ def _compute_auction(
                 "data": body.get("data") or {},
                 "error": None,
                 "payload": body,
+                "can_async_refresh": False,
             }
 
-        # 库中无当日该股：再尝试实时（可能 429）
-        body = query_auction_stock(
-            db,
-            code,
-            trade_date=day,
-            auction_phase="final",
-            live=True,
+        should_sync_live = (
+            (live_mode == "legacy")
+            or (live_mode == "trading_async" and bool(use_realtime) and in_trading_window)
         )
-        if body.get("success") and body.get("data"):
-            return {
-                "ok": True,
-                "data": body.get("data") or {},
-                "error": None,
-                "payload": body,
-            }
+        if should_sync_live:
+            body = query_auction_stock(
+                db,
+                code_n,
+                trade_date=day,
+                auction_phase="final",
+                live=True,
+            )
+            if body.get("success") and body.get("data"):
+                return {
+                    "ok": True,
+                    "data": body.get("data") or {},
+                    "error": None,
+                    "payload": body,
+                    "can_async_refresh": False,
+                }
+
+        can_async = bool(live_mode == "trading_async" and in_trading_window and not use_realtime)
         err = body.get("message") or "集合竞价暂无数据"
         return {
             "ok": False,
             "data": None,
             "error": err,
             "payload": body,
+            "can_async_refresh": can_async,
+            "trade_date": day,
         }
     except Exception as e:
         return {
@@ -181,13 +301,27 @@ def _compute_auction(
             "data": None,
             "error": str(e) or "集合竞价加载失败",
             "payload": None,
+            "can_async_refresh": False,
         }
 
 
-def _compute_levels(db: Session, code: str, *, use_realtime: bool) -> Dict[str, Any]:
+def _compute_levels(
+    db: Session,
+    code: str,
+    *,
+    use_realtime: bool,
+    ctx: Any = None,
+) -> Dict[str, Any]:
     from backend_api.stock.stock_analysis_routes import _compute_levels_payload
 
     adjust = "none" if use_realtime else "qfq"
+    preloaded_hist = None
+    preloaded_adj_meta = None
+    preloaded_rt = None
+    if ctx is not None and ctx.has_latest_bars():
+        preloaded_rt = getattr(ctx, "realtime_meta", None) if use_realtime else None
+        effective_adj = "none" if (use_realtime and preloaded_rt and preloaded_rt.get("current_price") is not None) else adjust
+        preloaded_hist, preloaded_adj_meta = ctx.bars_for_levels(adjust=effective_adj, max_bars=750)
     status, body = _compute_levels_payload(
         code,
         8,
@@ -195,6 +329,9 @@ def _compute_levels(db: Session, code: str, *, use_realtime: bool) -> Dict[str, 
         adjust=adjust,
         factor_source="auto",
         use_realtime=bool(use_realtime),
+        preloaded_historical_data=preloaded_hist,
+        preloaded_adj_meta=preloaded_adj_meta,
+        preloaded_realtime_meta=preloaded_rt,
     )
     ok = bool(body.get("success") is not False and body.get("data"))
     fetched = {
@@ -220,8 +357,10 @@ def _compute_pattern(
     *,
     asof: Optional[str],
     use_realtime: bool,
+    gms_future: Optional[Future] = None,
+    ctx: Any = None,
 ) -> Dict[str, Any]:
-    from backend_api.stock.pattern_routes import _parse_types, _tactical_enrichment
+    from backend_api.stock.pattern_routes import _UNSET, _parse_types, _tactical_enrichment
     from backend_core.analysis.chart_patterns.engine import detect_all_counted
     from backend_core.analysis.chart_patterns.scanner import (
         apply_qfq_to_code_bars,
@@ -253,39 +392,44 @@ def _compute_pattern(
     market = infer_market_type(stock_code) or "CN"
     lookback = 160
     realtime_meta: Optional[Dict[str, Any]] = None
-    if use_realtime and not asof:
-        from backend_core.analysis.realtime_bars import load_bars_with_realtime
-
-        bars, realtime_meta, asof_s = load_bars_with_realtime(
-            db, stock_code, lookback=lookback, asof=None, prefer_live=True
-        )
-    else:
-        asof_s = resolve_effective_trade_date(db, asof, market=market)
-        bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=lookback, asof=asof_s)
-        bars = bars_map.get(stock_code) or []
-        if use_realtime:
-            from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
-
-            bars, realtime_meta = apply_realtime_to_code_bars(
-                db, stock_code, bars, prefer_live=True
-            )
-            if realtime_meta and realtime_meta.get("trade_date"):
-                asof_s = str(realtime_meta["trade_date"])[:10]
-    bars_raw = list(bars)
     adj_meta: Optional[Dict[str, Any]] = None
-    if adjust_n == "qfq":
-        try:
-            bars, adj_meta = apply_qfq_to_code_bars(
-                db,
-                stock_code,
-                bars,
-                refresh_factor=False,
-                factor_source="auto",
-            )
-        except AdjQuotesError as e:
-            raise ValueError(e.message) from e
+    if ctx is not None:
+        asof_s = ctx.asof
+        realtime_meta = ctx.realtime_meta
+        bars, bars_raw, adj_meta = ctx.bars_for_ohlc(lookback=lookback, adjust=adjust_n)
+        names = {stock_code: ctx.name or name or ""}
+    else:
+        if use_realtime and not asof:
+            from backend_core.analysis.realtime_bars import load_bars_with_realtime
 
-    names = load_names(db, [stock_code])
+            bars, realtime_meta, asof_s = load_bars_with_realtime(
+                db, stock_code, lookback=lookback, asof=None, prefer_live=True
+            )
+        else:
+            asof_s = resolve_effective_trade_date(db, asof, market=market)
+            bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=lookback, asof=asof_s)
+            bars = bars_map.get(stock_code) or []
+            if use_realtime:
+                from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
+
+                bars, realtime_meta = apply_realtime_to_code_bars(
+                    db, stock_code, bars, prefer_live=True
+                )
+                if realtime_meta and realtime_meta.get("trade_date"):
+                    asof_s = str(realtime_meta["trade_date"])[:10]
+        bars_raw = list(bars)
+        if adjust_n == "qfq":
+            try:
+                bars, adj_meta = apply_qfq_to_code_bars(
+                    db,
+                    stock_code,
+                    bars,
+                    refresh_factor=False,
+                    factor_source="auto",
+                )
+            except AdjQuotesError as e:
+                raise ValueError(e.message) from e
+        names = load_names(db, [stock_code])
     type_list = _parse_types(None)
     cup_ref_bars = bars_raw if adjust_n == "qfq" else None
     if len(bars) >= 30:
@@ -299,7 +443,24 @@ def _compute_pattern(
         hits_all, invalidated_count = [], 0
     hits = [h for h in hits_all if str(h.get("status") or "") != "invalidated"]
 
-    vp, confluence, rpe, gms, classic = _tactical_enrichment(db, bars, stock_code, asof_s)
+    precomputed_gms: Any = _UNSET
+    if gms_future is not None and _env_bool("SSA_GMS_DEDUPE_ENABLED", True):
+        try:
+            gms_pack = gms_future.result(timeout=15.0)
+            if isinstance(gms_pack, dict) and gms_pack.get("asof") == str(asof_s or "")[:10]:
+                precomputed_gms = gms_pack.get("gms")
+        except Exception as e:
+            logger.debug("pattern reuse GMS skip code=%s: %s", stock_code, e)
+            precomputed_gms = _UNSET
+
+    vp, confluence, rpe, gms, classic = _tactical_enrichment(
+        db,
+        bars,
+        stock_code,
+        asof_s,
+        include_rpe=False,
+        precomputed_gms=precomputed_gms,
+    )
     from backend_core.analysis.market_structure import (
         aggregate_daily_to_weekly,
         analyze_market_structure,
@@ -381,6 +542,7 @@ def _compute_swing(
     use_realtime: bool,
     pattern_short_bias: Optional[str] = None,
     rs_rank: Optional[float] = None,
+    ctx: Any = None,
 ) -> Dict[str, Any]:
     from backend_core.analysis.chart_patterns.scanner import (
         apply_qfq_to_code_bars,
@@ -426,40 +588,46 @@ def _compute_swing(
     lookback = 180
     max_points = 12
     realtime_meta: Optional[Dict[str, Any]] = None
-    daily_fetch = max(int(lookback), min(400, int(lookback) * 5))
-    if use_realtime and not asof:
-        from backend_core.analysis.realtime_bars import load_bars_with_realtime
-
-        bars, realtime_meta, asof_s = load_bars_with_realtime(
-            db, stock_code, lookback=daily_fetch, asof=None, prefer_live=True
-        )
-    else:
-        asof_s = resolve_effective_trade_date(db, asof, market=market)
-        bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=daily_fetch, asof=asof_s)
-        bars = bars_map.get(stock_code) or []
-        if use_realtime:
-            from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
-
-            bars, realtime_meta = apply_realtime_to_code_bars(
-                db, stock_code, bars, prefer_live=True
-            )
-            if realtime_meta and realtime_meta.get("trade_date"):
-                asof_s = str(realtime_meta["trade_date"])[:10]
     adj_meta: Optional[Dict[str, Any]] = None
-    if adjust_n == "qfq":
-        try:
-            bars, adj_meta = apply_qfq_to_code_bars(
-                db,
-                stock_code,
-                bars,
-                refresh_factor=False,
-                factor_source="auto",
+    daily_fetch = max(int(lookback), min(400, int(lookback) * 5))
+    if ctx is not None:
+        asof_s = ctx.asof
+        realtime_meta = ctx.realtime_meta
+        bars, _bars_raw_sw, adj_meta = ctx.bars_for_ohlc(lookback=daily_fetch, adjust=adjust_n)
+        names = {stock_code: ctx.name or name or ""}
+    else:
+        if use_realtime and not asof:
+            from backend_core.analysis.realtime_bars import load_bars_with_realtime
+
+            bars, realtime_meta, asof_s = load_bars_with_realtime(
+                db, stock_code, lookback=daily_fetch, asof=None, prefer_live=True
             )
-        except AdjQuotesError as e:
-            raise ValueError(e.message) from e
+        else:
+            asof_s = resolve_effective_trade_date(db, asof, market=market)
+            bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=daily_fetch, asof=asof_s)
+            bars = bars_map.get(stock_code) or []
+            if use_realtime:
+                from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
+
+                bars, realtime_meta = apply_realtime_to_code_bars(
+                    db, stock_code, bars, prefer_live=True
+                )
+                if realtime_meta and realtime_meta.get("trade_date"):
+                    asof_s = str(realtime_meta["trade_date"])[:10]
+        if adjust_n == "qfq":
+            try:
+                bars, adj_meta = apply_qfq_to_code_bars(
+                    db,
+                    stock_code,
+                    bars,
+                    refresh_factor=False,
+                    factor_source="auto",
+                )
+            except AdjQuotesError as e:
+                raise ValueError(e.message) from e
+        names = load_names(db, [stock_code])
 
     daily_bars = bars[-int(lookback) :] if len(bars) > int(lookback) else bars
-    names = load_names(db, [stock_code])
     ms = analyze_market_structure(
         daily_bars,
         max_bars=lookback,
@@ -578,6 +746,7 @@ def _compute_gann(
     *,
     asof: Optional[str],
     use_realtime: bool,
+    ctx: Any = None,
 ) -> Dict[str, Any]:
     from backend_core.analysis.chart_patterns.scanner import (
         apply_qfq_to_code_bars,
@@ -614,39 +783,45 @@ def _compute_gann(
     market = infer_market_type(stock_code) or "CN"
     lookback = 180
     realtime_meta: Optional[Dict[str, Any]] = None
-    if use_realtime and not asof:
-        from backend_core.analysis.realtime_bars import load_bars_with_realtime
-
-        bars, realtime_meta, asof_s = load_bars_with_realtime(
-            db, stock_code, lookback=int(lookback), asof=None, prefer_live=True
-        )
-    else:
-        asof_s = resolve_effective_trade_date(db, asof, market=market)
-        bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=int(lookback), asof=asof_s)
-        bars = bars_map.get(stock_code) or []
-        if use_realtime:
-            from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
-
-            bars, realtime_meta = apply_realtime_to_code_bars(
-                db, stock_code, bars, prefer_live=True
-            )
-            if realtime_meta and realtime_meta.get("trade_date"):
-                asof_s = str(realtime_meta["trade_date"])[:10]
     adj_meta: Optional[Dict[str, Any]] = None
-    if adjust_n == "qfq":
-        try:
-            bars, adj_meta = apply_qfq_to_code_bars(
-                db,
-                stock_code,
-                bars,
-                refresh_factor=False,
-                factor_source="auto",
+    if ctx is not None:
+        asof_s = ctx.asof
+        realtime_meta = ctx.realtime_meta
+        bars, _bars_raw_gn, adj_meta = ctx.bars_for_ohlc(lookback=int(lookback), adjust=adjust_n)
+        names = {stock_code: ctx.name or name or ""}
+    else:
+        if use_realtime and not asof:
+            from backend_core.analysis.realtime_bars import load_bars_with_realtime
+
+            bars, realtime_meta, asof_s = load_bars_with_realtime(
+                db, stock_code, lookback=int(lookback), asof=None, prefer_live=True
             )
-        except AdjQuotesError as e:
-            raise ValueError(e.message) from e
+        else:
+            asof_s = resolve_effective_trade_date(db, asof, market=market)
+            bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=int(lookback), asof=asof_s)
+            bars = bars_map.get(stock_code) or []
+            if use_realtime:
+                from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
+
+                bars, realtime_meta = apply_realtime_to_code_bars(
+                    db, stock_code, bars, prefer_live=True
+                )
+                if realtime_meta and realtime_meta.get("trade_date"):
+                    asof_s = str(realtime_meta["trade_date"])[:10]
+        if adjust_n == "qfq":
+            try:
+                bars, adj_meta = apply_qfq_to_code_bars(
+                    db,
+                    stock_code,
+                    bars,
+                    refresh_factor=False,
+                    factor_source="auto",
+                )
+            except AdjQuotesError as e:
+                raise ValueError(e.message) from e
+        names = load_names(db, [stock_code])
 
     daily_bars = bars[-int(lookback) :] if len(bars) > int(lookback) else bars
-    names = load_names(db, [stock_code])
     gann = analyze_gann_trend(
         daily_bars,
         max_bars=lookback,
@@ -877,18 +1052,108 @@ def build_stock_analysis_bundle(
     code_n = str(resolved["code"])
     name_n = (resolved.get("name") or name or "").strip()
     market = (resolved.get("market") or resolved.get("market_type") or "CN").upper()
-    strat_list = strategies or ["gms", "urt", "sbbr", "rpe"]
+    strat_list = strategies or ["gms", "urt", "sbbr", "csb"]
     asof_for_details = None if use_realtime else ((str(date).strip()[:10] if date else None) or None)
 
-    def job_strategy(s: Session) -> Dict[str, Any]:
-        return collect_stock_multi_strategy_check(
-            s,
-            code=code_n,
-            name=name_n,
+    t_start = time.perf_counter()
+    _BUNDLE_SEMAPHORE.acquire()
+    pool_wait_ms = (time.perf_counter() - t_start) * 1000.0
+    try:
+        return _build_stock_analysis_bundle_inner(
+            db,
+            code_n=code_n,
+            name_n=name_n,
+            market=market,
             date=date,
-            strategies=strat_list,
+            strat_list=strat_list,
+            asof_for_details=asof_for_details,
             use_realtime=bool(use_realtime),
+            pool_wait_ms=pool_wait_ms,
         )
+    finally:
+        _BUNDLE_SEMAPHORE.release()
+
+
+def _extract_gms_snapshot_from_strategy(strategy_res: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(strategy_res, dict):
+        return None
+    sp = strategy_res.get("strategy_pack") if isinstance(strategy_res.get("strategy_pack"), dict) else {}
+    sums = sp.get("summaries") if isinstance(sp.get("summaries"), dict) else {}
+    pack = sums.get("gms")
+    if not isinstance(pack, dict):
+        return None
+    detail = pack.get("detail") if isinstance(pack.get("detail"), dict) else {}
+    sc = pack.get("score")
+    if sc is None:
+        for k in ("score_total", "total_score", "score"):
+            if detail.get(k) is not None:
+                sc = detail.get(k)
+                break
+    gms_out = None
+    if sc is not None:
+        gms_out = {
+            "score": sc,
+            "score_total": sc,
+            "hit": bool(pack.get("hit")),
+            "label": pack.get("label"),
+            "detail": detail or None,
+        }
+    return {
+        "asof": str(strategy_res.get("trade_date") or "")[:10],
+        "gms": gms_out,
+    }
+
+
+def _run_isolated_on_session(
+    db: Session,
+    fn: Callable[[Session], Any],
+    label: str,
+    default_err_fn: Optional[Callable[[str], Any]] = None,
+) -> Any:
+    """在共用 Session 内使用 SAVEPOINT 隔离单个子模块异常，避免污染主事务。"""
+    try:
+        with db.begin_nested():
+            return fn(db)
+    except Exception as e:
+        logger.exception("stock-analysis-bundle detail %s failed", label)
+        msg = str(e) or f"{label}失败"
+        return default_err_fn(msg) if default_err_fn else _err_section(msg)
+
+
+def _build_stock_analysis_bundle_inner(
+    db: Session,
+    *,
+    code_n: str,
+    name_n: str,
+    market: str,
+    date: Optional[str],
+    strat_list: List[str],
+    asof_for_details: Optional[str],
+    use_realtime: bool,
+    pool_wait_ms: float,
+) -> Dict[str, Any]:
+    from backend_core.analysis.stock_multi_strategy import collect_stock_multi_strategy_check
+
+    t_inner = time.perf_counter()
+    gms_future: Optional[Future] = Future() if ("gms" in strat_list and _env_bool("SSA_GMS_DEDUPE_ENABLED", True)) else None
+
+    def job_strategy(s: Session) -> Dict[str, Any]:
+        try:
+            out = collect_stock_multi_strategy_check(
+                s,
+                code=code_n,
+                name=name_n,
+                date=date,
+                strategies=strat_list,
+                use_realtime=bool(use_realtime),
+            )
+            if gms_future is not None and not gms_future.done():
+                gms_future.set_result(_extract_gms_snapshot_from_strategy(out))
+            return out
+        except Exception as exc:
+            if gms_future is not None and not gms_future.done():
+                gms_future.set_result(None)
+            raise exc
 
     def job_rs(s: Session) -> Dict[str, Any]:
         return _compute_rs(s, code_n, name_n, asof_for_details, market)
@@ -900,27 +1165,12 @@ def build_stock_analysis_bundle(
         return _compute_main_force_entry(s, code_n)
 
     def job_auction(s: Session) -> Dict[str, Any]:
-        return _compute_auction(s, code_n, trade_date=asof_for_details)
-
-    def job_levels(s: Session) -> Dict[str, Any]:
-        return _compute_levels(s, code_n, use_realtime=bool(use_realtime))
-
-    def job_pattern(s: Session) -> Dict[str, Any]:
-        return _compute_pattern(
+        return _compute_auction(
             s,
             code_n,
-            name_n,
-            asof=asof_for_details,
+            trade_date=asof_for_details,
             use_realtime=bool(use_realtime),
-        )
-
-    def job_gann(s: Session) -> Dict[str, Any]:
-        return _compute_gann(
-            s,
-            code_n,
-            name_n,
-            asof=asof_for_details,
-            use_realtime=bool(use_realtime),
+            market=market,
         )
 
     def job_market_context(s: Session) -> Dict[str, Any]:
@@ -940,45 +1190,147 @@ def build_stock_analysis_bundle(
             asof=asof_for_details,
         )
 
-    # 策略与明细并行：四策略（含 URT 现算）不再挡住阻力/形态/江恩/大盘/排雷
-    parallel_specs: List[Tuple[str, Callable[[Session], Dict[str, Any]]]] = [
-        ("strategy", job_strategy),
-        ("rs", job_rs),
-        ("fund_flow", job_ff),
-        ("main_force_entry", job_mfe),
-        ("auction", job_auction),
-        ("levels", job_levels),
-        ("pattern", job_pattern),
-        ("gann", job_gann),
-        ("market_context", job_market_context),
-        ("fundamental_flags", job_fundamental_flags),
-    ]
-    results: Dict[str, Dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=_DETAIL_WORKERS) as pool:
-        futures = {
-            pool.submit(_run_with_own_session, fn, label): label
-            for label, fn in parallel_specs
-        }
-        for fut in as_completed(futures):
-            label = futures[fut]
+    use_ctx = _env_bool("SSA_BUNDLE_CONTEXT_ENABLED", True)
+    em_fund_flow: Dict[str, Any] = {"ok": False, "data": None, "error": "暂无主力分档数据"}
+    margin_sec: Dict[str, Any] = {"ok": False, "code": code_n, "series": [], "signal": None, "error": "无两融数据"}
+
+    if use_ctx:
+        # P1 2-连接架构：子线程独立连接跑 strategy，主连接用 SAVEPOINT 跑共享上下文 + 明细计算
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            strat_fut = pool.submit(_run_with_own_session, job_strategy, "strategy")
+
+            ctx = None
             try:
-                results[label] = fut.result()
+                from backend_core.analysis.stock_analysis_context import StockAnalysisContext
+
+                with db.begin_nested():
+                    ctx = StockAnalysisContext.build(
+                        db,
+                        code=code_n,
+                        name=name_n,
+                        market=market,
+                        asof=asof_for_details,
+                        use_realtime=bool(use_realtime),
+                    )
             except Exception as e:
-                results[label] = _err_section(str(e) or f"{label}失败")
+                logger.warning("StockAnalysisContext build fallback code=%s: %s", code_n, e)
+                ctx = None
 
-    rs = results.get("rs") or _err_section("相对强度加载失败")
-    fund_flow = results.get("fund_flow") or _err_section("资金流向加载失败")
-    main_force_entry = results.get("main_force_entry") or _err_section(
-        "主力入场判定暂不可用"
-    )
-    auction = results.get("auction") or _err_section("集合竞价加载失败")
-    levels = results.get("levels") or _err_section("阻力支撑计算失败")
-    pattern = results.get("pattern") or _err_section("形态识别失败")
-    gann = results.get("gann") or _err_section("江恩趋势分析失败")
-    market_context = results.get("market_context") or _err_section("大盘/板块环境加载失败")
-    fundamental_flags = results.get("fundamental_flags") or _err_section("基本面/公告排雷加载失败")
+            rs = _run_isolated_on_session(db, job_rs, "rs")
+            fund_flow = _run_isolated_on_session(db, job_ff, "fund_flow")
+            mfe_pair = _run_isolated_on_session(
+                db,
+                lambda s: _compute_main_force_entry(s, code_n, ctx=ctx),
+                "main_force_entry",
+                default_err_fn=lambda msg: (_err_section(msg), {"ok": False, "data": None, "error": msg}),
+            )
+            if isinstance(mfe_pair, tuple) and len(mfe_pair) == 2:
+                main_force_entry, em_fund_flow = mfe_pair
+            else:
+                main_force_entry = mfe_pair if isinstance(mfe_pair, dict) else _err_section("主力入场判定暂不可用")
+            margin_sec = _run_isolated_on_session(
+                db,
+                lambda s: _compute_margin(s, code_n, market=market),
+                "margin",
+                default_err_fn=lambda msg: {"ok": False, "code": code_n, "series": [], "signal": None, "error": msg},
+            )
+            auction = _run_isolated_on_session(db, job_auction, "auction")
+            levels = _run_isolated_on_session(
+                db,
+                lambda s: _compute_levels(s, code_n, use_realtime=bool(use_realtime), ctx=ctx),
+                "levels",
+            )
+            gann = _run_isolated_on_session(
+                db,
+                lambda s: _compute_gann(
+                    s, code_n, name_n, asof=asof_for_details, use_realtime=bool(use_realtime), ctx=ctx
+                ),
+                "gann",
+            )
+            market_context = _run_isolated_on_session(db, job_market_context, "market_context")
+            fundamental_flags = _run_isolated_on_session(db, job_fundamental_flags, "fundamental_flags")
+            pattern = _run_isolated_on_session(
+                db,
+                lambda s: _compute_pattern(
+                    s,
+                    code_n,
+                    name_n,
+                    asof=asof_for_details,
+                    use_realtime=bool(use_realtime),
+                    gms_future=gms_future,
+                    ctx=ctx,
+                ),
+                "pattern",
+            )
+            try:
+                strategy_raw = strat_fut.result()
+            except Exception as e:
+                strategy_raw = _err_section(str(e) or "strategy失败")
+    else:
+        def job_mfe_legacy(s: Session) -> Dict[str, Any]:
+            mfe_r, _em_r = _compute_main_force_entry(s, code_n)
+            return mfe_r
 
-    strategy_raw = results.get("strategy") or {}
+        def job_levels(s: Session) -> Dict[str, Any]:
+            return _compute_levels(s, code_n, use_realtime=bool(use_realtime))
+
+        def job_pattern(s: Session) -> Dict[str, Any]:
+            return _compute_pattern(
+                s,
+                code_n,
+                name_n,
+                asof=asof_for_details,
+                use_realtime=bool(use_realtime),
+                gms_future=gms_future,
+            )
+
+        def job_gann(s: Session) -> Dict[str, Any]:
+            return _compute_gann(
+                s,
+                code_n,
+                name_n,
+                asof=asof_for_details,
+                use_realtime=bool(use_realtime),
+            )
+
+        parallel_specs: List[Tuple[str, Callable[[Session], Dict[str, Any]]]] = [
+            ("strategy", job_strategy),
+            ("rs", job_rs),
+            ("fund_flow", job_ff),
+            ("main_force_entry", job_mfe_legacy),
+            ("auction", job_auction),
+            ("levels", job_levels),
+            ("pattern", job_pattern),
+            ("gann", job_gann),
+            ("market_context", job_market_context),
+            ("fundamental_flags", job_fundamental_flags),
+        ]
+        results: Dict[str, Dict[str, Any]] = {}
+        with ThreadPoolExecutor(max_workers=_DETAIL_WORKERS) as pool:
+            futures = {
+                pool.submit(_run_with_own_session, fn, label): label
+                for label, fn in parallel_specs
+            }
+            for fut in as_completed(futures):
+                label = futures[fut]
+                try:
+                    results[label] = fut.result()
+                except Exception as e:
+                    results[label] = _err_section(str(e) or f"{label}失败")
+
+        ctx = None
+        rs = results.get("rs") or _err_section("相对强度加载失败")
+        fund_flow = results.get("fund_flow") or _err_section("资金流向加载失败")
+        main_force_entry = results.get("main_force_entry") or _err_section(
+            "主力入场判定暂不可用"
+        )
+        auction = results.get("auction") or _err_section("集合竞价加载失败")
+        levels = results.get("levels") or _err_section("阻力支撑计算失败")
+        pattern = results.get("pattern") or _err_section("形态识别失败")
+        gann = results.get("gann") or _err_section("江恩趋势分析失败")
+        market_context = results.get("market_context") or _err_section("大盘/板块环境加载失败")
+        fundamental_flags = results.get("fundamental_flags") or _err_section("基本面/公告排雷加载失败")
+        strategy_raw = results.get("strategy") or {}
     strategy_data: Optional[Dict[str, Any]] = None
     strategy_error: Optional[str] = None
     if isinstance(strategy_raw, dict) and strategy_raw.get("ok") is False and "results" not in strategy_raw:
@@ -1030,18 +1382,34 @@ def build_stock_analysis_bundle(
             except (TypeError, ValueError):
                 rs_rank_val = None
 
-    swing = _run_with_own_session(
-        lambda s: _compute_swing(
-            s,
-            code_n,
-            name_n,
-            asof=asof_for_details,
-            use_realtime=bool(use_realtime),
-            pattern_short_bias=str(bias) if bias else None,
-            rs_rank=rs_rank_val,
-        ),
-        "swing",
-    )
+    if use_ctx:
+        swing = _run_isolated_on_session(
+            db,
+            lambda s: _compute_swing(
+                s,
+                code_n,
+                name_n,
+                asof=asof_for_details,
+                use_realtime=bool(use_realtime),
+                pattern_short_bias=str(bias) if bias else None,
+                rs_rank=rs_rank_val,
+                ctx=ctx,
+            ),
+            "swing",
+        )
+    else:
+        swing = _run_with_own_session(
+            lambda s: _compute_swing(
+                s,
+                code_n,
+                name_n,
+                asof=asof_for_details,
+                use_realtime=bool(use_realtime),
+                pattern_short_bias=str(bias) if bias else None,
+                rs_rank=rs_rank_val,
+            ),
+            "swing",
+        )
     if not swing.get("ok"):
         swing.setdefault("data", None)
         swing.setdefault("code", code_n)
@@ -1091,6 +1459,8 @@ def build_stock_analysis_bundle(
         "realtime": (strategy_data or {}).get("realtime") if strategy_data else None,
         "rs": rs,
         "fund_flow": fund_flow,
+        "em_fund_flow": em_fund_flow if use_ctx else None,
+        "margin": margin_sec if use_ctx else None,
         "main_force_entry": main_force_entry,
         "auction": auction,
         "levels": levels,
@@ -1101,4 +1471,19 @@ def build_stock_analysis_bundle(
         "fundamental_flags": fundamental_flags,
         "trade_plan": trade_plan,
     }
+    total_ms = (time.perf_counter() - t_inner) * 1000.0
+    partial_fail_count = sum(
+        1
+        for sec in (rs, fund_flow, main_force_entry, auction, levels, pattern, swing, gann, trade_plan)
+        if isinstance(sec, dict) and not sec.get("ok")
+    )
+    logger.info(
+        "stock-analysis-bundle code=%s market=%s rt=%s total_ms=%.1f pool_wait_ms=%.1f partial_fail=%d",
+        code_n,
+        market,
+        bool(use_realtime),
+        total_ms,
+        pool_wait_ms,
+        partial_fail_count,
+    )
     return {"success": True, "data": data}

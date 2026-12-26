@@ -167,6 +167,9 @@ def _compute_levels_payload(
     kde_from_date: Optional[str] = None,
     anchor_price: Optional[float] = None,
     use_realtime: bool = False,
+    preloaded_historical_data: Optional[List[Dict[str, Any]]] = None,
+    preloaded_adj_meta: Optional[Dict[str, Any]] = None,
+    preloaded_realtime_meta: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, Dict[str, Any]]:
     """计算单股 KDE 关键价位，返回 (http_status, body)。"""
     try:
@@ -188,7 +191,19 @@ def _compute_levels_payload(
 
     resolved_anchor = None
     realtime_meta = None
-    if use_realtime or (anchor_price is not None):
+    if preloaded_realtime_meta is not None:
+        realtime_meta = dict(preloaded_realtime_meta)
+        if anchor_price is None and realtime_meta.get("current_price") is not None:
+            try:
+                resolved_anchor = float(realtime_meta["current_price"])
+            except (TypeError, ValueError):
+                resolved_anchor = None
+        if anchor_price is not None:
+            try:
+                resolved_anchor = float(anchor_price)
+            except (TypeError, ValueError):
+                resolved_anchor = None
+    elif use_realtime or (anchor_price is not None):
         try:
             from backend_core.analysis.realtime_bars import fetch_live_realtime_quote
 
@@ -217,9 +232,9 @@ def _compute_levels_payload(
 
     # 复用请求 Session，避免 next(get_db) 泄漏
     with StockAnalysisService(db) as analysis_service:
-        historical_data = None
-        adj_meta = None
-        if adjust_n == "qfq":
+        historical_data = preloaded_historical_data
+        adj_meta = preloaded_adj_meta
+        if historical_data is None and adjust_n == "qfq":
             try:
                 from .stock_analysis import KeyLevels
 

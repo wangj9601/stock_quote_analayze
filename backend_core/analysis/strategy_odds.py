@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 _TABLE_MAP = {
     "urt": "urt_backtest_tasks",
     "gms": "gms_backtest_tasks",
+    "csb": "csb_backtest_tasks",
     "sbbr": "sbbr_backtest_tasks",
     "rpe": "rpe_backtest_tasks",
 }

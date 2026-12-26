@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +23,12 @@ from backend_api.utils.fuyao_client import (
 logger = logging.getLogger(__name__)
 
 SH_TZ = timezone(timedelta(hours=8))
+
+# 单股 Fuyao 实时外呼护栏：同股 Singleflight 合并 + 60s 失败/429 负缓存
+_AUCTION_LIVE_NEG_TTL_SEC = 60.0
+_AUCTION_LIVE_LOCK = threading.Lock()
+_AUCTION_LIVE_INFLIGHT: Dict[Tuple[str, str, str], threading.Event] = {}
+_AUCTION_LIVE_NEG_CACHE: Dict[Tuple[str, str, str], Tuple[float, str]] = {}
 
 
 def sh_today() -> str:
@@ -414,7 +422,7 @@ def query_auction_stock(
         data["source_mode"] = "db"
         return {"success": True, "data": data}
 
-    # 非 live：库无无当日该股数据则直接返回，不打外部接口
+    # 非 live：库无当日该股数据则直接返回，不打外部接口
     if not live:
         return {
             "success": False,
@@ -423,48 +431,91 @@ def query_auction_stock(
             "code": stock_code,
         }
 
-    result = fetch_a_share_auction_snapshot([stock_code], stage=phase)
-    if not result.get("ok"):
-        if row:
-            data = _row_to_dict(row)
-            data["source_mode"] = "db"
-            data["live_error"] = result.get("error")
-            return {"success": True, "data": data}
-        err = result.get("error") or "auction_failed"
-        if str(err).startswith("http_429") or str(err) == "429":
-            err = "实时接口限流(429)，且库中无当日该股数据；请稍后重试或先全市场采集"
-        return {"success": False, "message": err}
+    # 护栏 1：60s 失败/429 负缓存，避免并发/重试打爆 Fuyao
+    sf_key = (stock_code, day, phase)
+    now_mono = time.monotonic()
+    wait_ev: Optional[threading.Event] = None
+    with _AUCTION_LIVE_LOCK:
+        neg = _AUCTION_LIVE_NEG_CACHE.get(sf_key)
+        if neg and (now_mono - neg[0]) < _AUCTION_LIVE_NEG_TTL_SEC:
+            if row:
+                data = _row_to_dict(row)
+                data["source_mode"] = "db"
+                data["live_error"] = neg[1]
+                return {"success": True, "data": data}
+            return {"success": False, "message": neg[1], "trade_date": day, "code": stock_code}
+        if sf_key in _AUCTION_LIVE_INFLIGHT:
+            wait_ev = _AUCTION_LIVE_INFLIGHT[sf_key]
+        else:
+            _AUCTION_LIVE_INFLIGHT[sf_key] = threading.Event()
 
-    items = result.get("items") or []
-    if not items:
-        if row:
-            data = _row_to_dict(row)
-            data["source_mode"] = "db"
-            return {"success": True, "data": data}
-        return {"success": False, "message": "暂无集合竞价数据"}
-
-    store_phase = normalize_auction_phase(result.get("auction_phase"), fallback=phase)
-    record = auction_item_to_record(items[0])
-    record.update(
-        {
-            "trade_date": ms_to_sh_date(result.get("timestamp")) or day,
-            "auction_phase": store_phase,
-            "data_status": result.get("data_status"),
-            "response_timestamp": result.get("timestamp"),
-            "source_mode": "fuyao",
-        }
-    )
+    if wait_ev is not None:
+        wait_ev.wait(timeout=4.0)
+        # 同股并发请求等待完成后直接重读本地库（大概率已落库）
+        return query_auction_stock(
+            db,
+            stock_code,
+            trade_date=day,
+            auction_phase=phase,
+            live=False,
+        )
 
     try:
-        persist_auction_items(
-            record["trade_date"],
-            store_phase,
-            [record],
-            data_status=record.get("data_status"),
-            response_timestamp=record.get("response_timestamp"),
-            db=db,
-        )
-    except Exception:
-        logger.exception("单股集合竞价落库失败 code=%s", stock_code)
+        result = fetch_a_share_auction_snapshot([stock_code], stage=phase)
+        if not result.get("ok"):
+            err = result.get("error") or "auction_failed"
+            if str(err).startswith("http_429") or str(err) == "429":
+                err = "实时接口限流(429)，且库中无当日该股数据；请稍后重试或先全市场采集"
+            with _AUCTION_LIVE_LOCK:
+                _AUCTION_LIVE_NEG_CACHE[sf_key] = (time.monotonic(), str(err))
+            if row:
+                data = _row_to_dict(row)
+                data["source_mode"] = "db"
+                data["live_error"] = result.get("error")
+                return {"success": True, "data": data}
+            return {"success": False, "message": err}
 
-    return {"success": True, "data": record}
+        items = result.get("items") or []
+        if not items:
+            with _AUCTION_LIVE_LOCK:
+                _AUCTION_LIVE_NEG_CACHE[sf_key] = (time.monotonic(), "暂无集合竞价数据")
+            if row:
+                data = _row_to_dict(row)
+                data["source_mode"] = "db"
+                return {"success": True, "data": data}
+            return {"success": False, "message": "暂无集合竞价数据"}
+
+        store_phase = normalize_auction_phase(result.get("auction_phase"), fallback=phase)
+        record = auction_item_to_record(items[0])
+        record.update(
+            {
+                "trade_date": ms_to_sh_date(result.get("timestamp")) or day,
+                "auction_phase": store_phase,
+                "data_status": result.get("data_status"),
+                "response_timestamp": result.get("timestamp"),
+                "source_mode": "fuyao",
+            }
+        )
+
+        try:
+            persist_auction_items(
+                record["trade_date"],
+                store_phase,
+                [record],
+                data_status=record.get("data_status"),
+                response_timestamp=record.get("response_timestamp"),
+                db=db,
+            )
+            from backend_core.analysis.bundle_cache import bump_cache_version
+
+            bump_cache_version(db, scope=f"stock:{stock_code}")
+            db.commit()
+        except Exception:
+            logger.exception("单股集合竞价落库失败 code=%s", stock_code)
+
+        return {"success": True, "data": record}
+    finally:
+        with _AUCTION_LIVE_LOCK:
+            ev = _AUCTION_LIVE_INFLIGHT.pop(sf_key, None)
+            if ev is not None:
+                ev.set()

@@ -642,6 +642,10 @@ app.add_middleware(RequestLoggingMiddleware)
 from backend_api.trash_filter_middleware import TrashStockFilterMiddleware
 app.add_middleware(TrashStockFilterMiddleware)
 
+# GZip 响应压缩（Starlette 后注册位于更外层，确保排雷中间件读取的是未压缩 JSON）
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
+
 # 在任何 include_router 之前注册：避免与其它路由冲突；路径唯一，便于排查（需管理员鉴权）
 @app.get("/api/_debug/orm-stock-code-pg-check")
 async def orm_stock_code_pg_check_early(
@@ -1586,6 +1590,17 @@ async def startup_event():
         except Exception as e:
             logger.warning(f"⚠ PVFRS 后台监控启动失败: {e}")
         
+        # 预热科学计算与关键价位模块，消除首个个股分析请求的冷导入延迟（失败不阻断启动）
+        try:
+            import time as _t
+            _t0 = _t.perf_counter()
+            import numpy as _np  # noqa: F401
+            import scipy.stats as _sc_stats  # noqa: F401
+            from backend_api.stock.stock_analysis import KeyLevels as _KL  # noqa: F401
+            logger.info("个股分析科学计算依赖预热完成: %.1f ms", (_t.perf_counter() - _t0) * 1000.0)
+        except Exception as e:
+            logger.warning("个股分析依赖预热跳过（不影响启动）: %s", e)
+
         # 启动系统监控后台线程
         try:
             from backend_core.monitoring import system_monitor

@@ -209,38 +209,82 @@ async def get_em_daily(
         )
 
 
+def build_em_daily_payload_from_series(code: str, full_series: list, *, days: int = 10) -> dict:
+    """从已查出的升序分档序列截取末 days 条，构造与 GET /em/daily 100% 等价的响应。"""
+    lim = max(1, min(int(days or 10), 250))
+    if not full_series:
+        return {"success": False, "message": EMPTY_MAIN_FORCE_MSG}
+    sliced = list(full_series[-lim:])
+    series_source = _series_sources_from_rows(sliced)
+    return {
+        "success": True,
+        "data": {
+            "code": sliced[0].get("code") or code,
+            "days_requested": lim,
+            "series_source": series_source,
+            "series": sliced,
+            "disclaimer": _main_force_disclaimer(series_source),
+        },
+    }
+
+
 def compute_main_force_entry_response(
-    db: Session, code: str, days: int = 60
+    db: Session,
+    code: str,
+    days: int = 60,
+    *,
+    include_em_daily_days: int = 0,
+    preloaded_quotes: Optional[List[Dict[str, Any]]] = None,
 ) -> dict:
-    """供 API 与 analysis bundle 复用。"""
+    """供 API 与 analysis bundle 复用；可选附带截取后的 10 日 em_daily，避免重复查库。"""
     from backend_core.analysis.main_force_entry import compute_main_force_entry
 
     code_n = normalize_ths_code(code) or normalize_equity_code(code) or str(code).strip()
     days = max(5, min(int(days or 60), 250))
     em_series = _query_em_daily_rows(db, code_n, days=days)
     if not em_series:
-        return {
+        out = {
             "success": False,
             "message": EMPTY_MAIN_FORCE_MSG,
         }
+        if include_em_daily_days > 0:
+            out["_em_daily"] = {"success": False, "message": EMPTY_MAIN_FORCE_MSG}
+        return out
 
     first = em_series[0]["trade_date"]
     last = em_series[-1]["trade_date"]
-    quotes = db.execute(
-        text(
-            """
-            SELECT CAST(date AS VARCHAR(10)) AS trade_date,
-                   open, high, low, close, volume, amount
-            FROM historical_quotes
-            WHERE code = :code
-              AND CAST(date AS VARCHAR(10)) >= :d0
-              AND CAST(date AS VARCHAR(10)) <= :d1
-            ORDER BY date
-            """
-        ),
-        {"code": code_n, "d0": first, "d1": last},
-    ).mappings().all()
-    quote_rows = [dict(r) for r in quotes]
+    if preloaded_quotes is not None:
+        d0_s = str(first)[:10]
+        d1_s = str(last)[:10]
+        quote_rows = [
+            {
+                "trade_date": str(b.get("date") or "")[:10],
+                "open": b.get("open"),
+                "high": b.get("high"),
+                "low": b.get("low"),
+                "close": b.get("close"),
+                "volume": b.get("volume"),
+                "amount": b.get("amount"),
+            }
+            for b in preloaded_quotes
+            if d0_s <= str(b.get("date") or "")[:10] <= d1_s
+        ]
+    else:
+        quotes = db.execute(
+            text(
+                """
+                SELECT date AS trade_date,
+                       open, high, low, close, volume, amount
+                FROM historical_quotes
+                WHERE code = :code
+                  AND date >= :d0
+                  AND date <= :d1
+                ORDER BY date
+                """
+            ),
+            {"code": code_n, "d0": first, "d1": last},
+        ).mappings().all()
+        quote_rows = [dict(r) for r in quotes]
 
     ths_rows = db.execute(
         text(
@@ -260,6 +304,9 @@ def compute_main_force_entry_response(
 
     board_nets = []
     try:
+        from datetime import date as _date_cls
+        d0_dt = _date_cls.fromisoformat(str(first)[:10])
+        d1_dt = _date_cls.fromisoformat(str(last)[:10])
         board_rows = db.execute(
             text(
                 """
@@ -268,14 +315,14 @@ def compute_main_force_entry_response(
                 INNER JOIN industry_board_constituents c
                   ON c.board_code = b.board_code
                  AND c.stock_code = :code
-                WHERE CAST(b.trade_date AS VARCHAR(10)) >= :d0
-                  AND CAST(b.trade_date AS VARCHAR(10)) <= :d1
+                WHERE b.trade_date >= :d0
+                  AND b.trade_date <= :d1
                   AND b.board_kind = 'industry'
                 ORDER BY b.trade_date DESC
                 LIMIT 5
                 """
             ),
-            {"code": code_n, "d0": first, "d1": last},
+            {"code": code_n, "d0": d0_dt, "d1": d1_dt},
         ).mappings().all()
         board_nets = [
             safe_float(r["main_net_inflow"])
@@ -296,7 +343,12 @@ def compute_main_force_entry_response(
     series_source = _series_sources_from_rows(em_series)
     data["series_source"] = series_source
     data["disclaimer"] = _main_force_disclaimer(series_source)
-    return {"success": True, "data": data}
+    out: Dict[str, Any] = {"success": True, "data": data}
+    if include_em_daily_days > 0:
+        out["_em_daily"] = build_em_daily_payload_from_series(
+            code_n, em_series, days=include_em_daily_days
+        )
+    return out
 
 
 @router.get("/main_force_entry")

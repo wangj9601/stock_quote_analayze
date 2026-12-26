@@ -43,11 +43,17 @@ def _parse_types(raw: Optional[str], lst: Optional[List[str]] = None) -> List[st
     return [p.strip() for p in str(raw).replace(";", ",").split(",") if p.strip()]
 
 
+_UNSET = object()
+
+
 def _tactical_enrichment(
     db: Session,
     bars: List[Dict[str, Any]],
     stock_code: str,
     asof: Optional[str],
+    *,
+    include_rpe: bool = True,
+    precomputed_gms: Any = _UNSET,
 ) -> tuple:
     """尽量注入 VP / confluence / RPE / GMS / classic；失败则对应项为 None（grade=base）。"""
     vp = None
@@ -125,55 +131,59 @@ def _tactical_enrichment(
         logger.debug("tactical confluence skip code=%s: %s", stock_code, e)
         confluence = None
 
-    # RPE 快照：轻量、失败忽略（非硬依赖）
-    try:
-        code_n = str(stock_code or "").strip()
-        if code_n.isdigit() and len(code_n) == 6 and asof:
-            from backend_core.analysis.stock_multi_strategy import _eval_rpe
+    # RPE 快照：轻量、失败忽略（非硬依赖）；个股分析页已移除 RPE，传 include_rpe=False 跳过
+    if include_rpe:
+        try:
+            code_n = str(stock_code or "").strip()
+            if code_n.isdigit() and len(code_n) == 6 and asof:
+                from backend_core.analysis.stock_multi_strategy import _eval_rpe
 
-            pack = _eval_rpe(db, code_n, str(asof)[:10])
-            if isinstance(pack, dict):
-                detail = pack.get("detail") if isinstance(pack.get("detail"), dict) else {}
-                z = pack.get("score")
-                if z is None:
-                    for k in ("z_score", "zscore", "relative_z"):
-                        if detail.get(k) is not None:
-                            z = detail.get(k)
-                            break
-                rpe = {
-                    "z_score": z,
-                    "signal_type": detail.get("signal_type") or pack.get("label"),
-                }
-    except Exception as e:
-        logger.debug("tactical RPE skip code=%s: %s", stock_code, e)
-        rpe = None
-
-    # GMS 分数快照：取总分即可（与选股命中解耦）；失败则字段可选
-    try:
-        code_n = str(stock_code or "").strip()
-        if code_n.isdigit() and len(code_n) == 6 and asof:
-            from backend_core.analysis.stock_multi_strategy import _eval_gms
-
-            pack = _eval_gms(db, code_n, str(asof)[:10])
-            if isinstance(pack, dict):
-                detail = pack.get("detail") if isinstance(pack.get("detail"), dict) else {}
-                sc = pack.get("score")
-                if sc is None and isinstance(detail, dict):
-                    for k in ("score_total", "total_score", "score"):
-                        if detail.get(k) is not None:
-                            sc = detail.get(k)
-                            break
-                if sc is not None:
-                    gms = {
-                        "score": sc,
-                        "score_total": sc,
-                        "hit": bool(pack.get("hit")),
-                        "label": pack.get("label"),
-                        "detail": detail or None,
+                pack = _eval_rpe(db, code_n, str(asof)[:10])
+                if isinstance(pack, dict):
+                    detail = pack.get("detail") if isinstance(pack.get("detail"), dict) else {}
+                    z = pack.get("score")
+                    if z is None:
+                        for k in ("z_score", "zscore", "relative_z"):
+                            if detail.get(k) is not None:
+                                z = detail.get(k)
+                                break
+                    rpe = {
+                        "z_score": z,
+                        "signal_type": detail.get("signal_type") or pack.get("label"),
                     }
-    except Exception as e:
-        logger.debug("tactical GMS skip code=%s: %s", stock_code, e)
-        gms = None
+        except Exception as e:
+            logger.debug("tactical RPE skip code=%s: %s", stock_code, e)
+            rpe = None
+
+    # GMS 分数快照：优先复用调用方已计算的同口径 GMS，避免个股分析页重复查库计算
+    if precomputed_gms is not _UNSET:
+        gms = precomputed_gms if isinstance(precomputed_gms, dict) else None
+    else:
+        try:
+            code_n = str(stock_code or "").strip()
+            if code_n.isdigit() and len(code_n) == 6 and asof:
+                from backend_core.analysis.stock_multi_strategy import _eval_gms
+
+                pack = _eval_gms(db, code_n, str(asof)[:10])
+                if isinstance(pack, dict):
+                    detail = pack.get("detail") if isinstance(pack.get("detail"), dict) else {}
+                    sc = pack.get("score")
+                    if sc is None and isinstance(detail, dict):
+                        for k in ("score_total", "total_score", "score"):
+                            if detail.get(k) is not None:
+                                sc = detail.get(k)
+                                break
+                    if sc is not None:
+                        gms = {
+                            "score": sc,
+                            "score_total": sc,
+                            "hit": bool(pack.get("hit")),
+                            "label": pack.get("label"),
+                            "detail": detail or None,
+                        }
+        except Exception as e:
+            logger.debug("tactical GMS skip code=%s: %s", stock_code, e)
+            gms = None
 
     return vp, confluence, rpe, gms, classic_out
 

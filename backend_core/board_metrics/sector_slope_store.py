@@ -626,7 +626,6 @@ def load_board_sector_slopes(
     win = int(window) if window is not None else DEFAULT_SECTOR_SLOPE_WINDOW
     out: Dict[str, Dict[str, Any]] = {}
     try:
-        ensure_board_daily_metrics_table(db, board_kind)
         params: Dict[str, Any] = {"codes": codes, "window": win}
         if asof is not None:
             params["asof"] = asof
@@ -678,7 +677,6 @@ def load_board_sector_slopes_multi(
     asof = _parse_asof(asof_date)
     out: Dict[int, Dict[str, Dict[str, Any]]] = {w: {} for w in wins}
     try:
-        ensure_board_daily_metrics_table(db, board_kind)
         params: Dict[str, Any] = {"codes": codes, "windows": wins}
         if asof is not None:
             params["asof"] = asof
@@ -1057,7 +1055,6 @@ def load_board_sector_slope_series(
     table = _table_for_kind(kind)
     asof = _parse_asof(asof_date)
     try:
-        ensure_board_daily_metrics_table(db, kind)
         params: Dict[str, Any] = {"code": bc, "windows": wins}
         date_clause = ""
         if asof is not None:

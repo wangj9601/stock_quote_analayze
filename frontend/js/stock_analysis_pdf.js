@@ -83,7 +83,7 @@
   function strategyBody(host) {
     const data = host.lastStrategy;
     if (!data) return null;
-    const order = ['rpe', 'sbbr', 'gms', 'urt'];
+    const order = ['urt', 'gms', 'csb', 'sbbr'];
     const byKey = {};
     (data.results || []).forEach((r) => {
       if (r && r.strategy) byKey[r.strategy] = r;

@@ -1233,6 +1233,57 @@ def build_trade_advice(
         if pa_text:
             summary_bits.append(pa_text)
 
+    elif kind == "csb":
+        sig = str(row.get("signal_type") or "").strip().lower()
+        buy_sig = bool(row.get("buy_signal") or row.get("entry_signal"))
+        setup_ok = bool(row.get("setup_ok"))
+        ch_lo = _f(row.get("channel_lower"))
+        ch_hi = _f(row.get("channel_upper"))
+        entry_low = _f(row.get("entry_low"))
+        res_px = _f(row.get("resistance")) or ch_hi or kde_r
+        sup_px = entry_low or ch_lo or kde_s
+        if buy_sig:
+            action = "buy"
+            label_map = {
+                "breakout": "CSB突破买点：放量突破通道上沿确认跟进",
+                "probe": "CSB试探买点：收缩通道内放量试探建仓",
+                "lps": "CSB回踩LPS买点：突破后缩量回踩通道上沿企稳",
+            }
+            buy_zone = _zone(
+                price=ch_hi or close,
+                label=label_map.get(sig, "CSB买点触发：通道上沿附近跟进"),
+                basis=f"csb_{sig}" if sig else "csb_buy",
+            )
+            summary_bits.append(label_map.get(sig, "CSB策略触发买点"))
+            if sup_px is not None:
+                stop_zone = _zone(
+                    price=sup_px,
+                    label="跌破通道下沿/入场防守位离场",
+                    basis="csb_channel_lower" if ch_lo else "kde",
+                )
+        elif setup_ok:
+            action = "watch"
+            buy_zone = _zone(
+                price=ch_hi or close,
+                label="CSB蓄势观察：等待放量突破通道上沿确认",
+                basis="csb_setup",
+            )
+            summary_bits.append("CSB通道收缩蓄势达标，等待放量突破触发买点")
+            if sup_px is not None:
+                stop_zone = _zone(
+                    price=sup_px,
+                    label="跌破通道下沿则蓄势失效",
+                    basis="csb_channel_lower" if ch_lo else "kde",
+                )
+        else:
+            action = "watch"
+            if kde_s is not None:
+                stop_zone = _zone(price=kde_s, label="跌破结构支撑离场", basis="kde")
+        if res_px is not None and (close is None or res_px > close * 1.01):
+            take_profit = {"label": "通道/结构压力位分批止盈", "basis": "csb_resistance", "prices": [round(res_px, 4)]}
+        elif kde_r is not None:
+            take_profit = {"label": "结构压力止盈", "basis": "kde", "prices": [round(kde_r, 4)]}
+
     elif kind == "rpe":
         raw = str(row.get("signal_type") or "").strip()
         sig = raw.lower()
