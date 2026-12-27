@@ -91,17 +91,20 @@ async def market_structure_for_stock(
 
     market = infer_market_type(stock_code) or "CN"
     realtime_meta: Optional[Dict[str, Any]] = None
-    # 日线 lookback；周线需更多日线再聚合（约 5×）
+    # 日线 lookback；周线最多 400 根日线；月线需约 60 根月 K（~1600 根日线）
     daily_fetch = max(int(lookback), min(400, int(lookback) * 5))
+    monthly_daily_fetch = max(daily_fetch, 1600)
     if use_realtime and not asof:
         from backend_core.analysis.realtime_bars import load_bars_with_realtime
 
         bars, realtime_meta, asof_s = load_bars_with_realtime(
-            db, stock_code, lookback=daily_fetch, asof=None, prefer_live=True
+            db, stock_code, lookback=monthly_daily_fetch, asof=None, prefer_live=True
         )
     else:
         asof_s = resolve_effective_trade_date(db, asof, market=market)
-        bars_map = batch_load_ohlc_asc(db, [stock_code], lookback=daily_fetch, asof=asof_s)
+        bars_map = batch_load_ohlc_asc(
+            db, [stock_code], lookback=monthly_daily_fetch, asof=asof_s
+        )
         bars = bars_map.get(stock_code) or []
         if use_realtime:
             from backend_core.analysis.realtime_bars import apply_realtime_to_code_bars
@@ -145,7 +148,8 @@ async def market_structure_for_stock(
     )
     ms["pattern_contrast"] = contrast
 
-    weekly_bars = aggregate_daily_to_weekly(bars, week_label="friday")
+    weekly_src_bars = bars[-daily_fetch:] if len(bars) > daily_fetch else bars
+    weekly_bars = aggregate_daily_to_weekly(weekly_src_bars, week_label="friday")
     weekly_lookback = max(40, min(120, int(lookback) // 2 + 20))
     weekly_ms = analyze_market_structure(
         weekly_bars,
@@ -162,6 +166,126 @@ async def market_structure_for_stock(
         period_zh="周线",
     )
     weekly_ms["pattern_contrast"] = weekly_contrast
+
+    # 月线实时结构（与管理端「SMC 月线看涨 OB/FVG 观察」同口径：仅已收盘月 + 近 60 根月 K）
+    monthly_ms: Optional[Dict[str, Any]] = None
+    try:
+        from datetime import date as _date, timedelta as _timedelta
+
+        from backend_core.analysis.smc_events.batch_engine import (
+            _load_cn_holidays,
+            _load_trading_dates_in_range,
+        )
+        from backend_core.analysis.smc_events.monthly_support import (
+            MONTHLY_LOOKBACK_BARS,
+            MONTHLY_MIN_SWING_BARS,
+            daily_bars_to_monthly_for_smc,
+            resolve_smc_monthly_target_month_end,
+        )
+        from backend_core.analysis.smc_events.monthly_zone_observer import (
+            _is_broken_after_month_end,
+            classify_zone_relation,
+            zones_overlap,
+        )
+
+        eff_asof = str(ms.get("asof") or asof_s or "")[:10]
+        closed_month_end: Optional[str] = None
+        if eff_asof and len(eff_asof) == 10:
+            eff_d = _date.fromisoformat(eff_asof)
+            cal_start = (eff_d - _timedelta(days=120)).isoformat()
+            cal_end = (eff_d + _timedelta(days=40)).isoformat()
+            cal_mkt = "HK" if market == "HK" else "CN"
+            t_dates = _load_trading_dates_in_range(db, cal_start, eff_asof, market_type=cal_mkt)
+            hols = _load_cn_holidays(db, cal_start, cal_end) if cal_mkt == "CN" else None
+            closed_month_end = resolve_smc_monthly_target_month_end(
+                eff_asof, t_dates, holidays=hols
+            )
+
+        monthly_bars = daily_bars_to_monthly_for_smc(
+            bars,
+            through_month_end=closed_month_end,
+            max_bars=MONTHLY_LOOKBACK_BARS,
+        )
+        monthly_ms = analyze_market_structure(
+            monthly_bars,
+            max_bars=MONTHLY_LOOKBACK_BARS,
+            fractal_left=DEFAULT_FRACTAL,
+            fractal_right=DEFAULT_FRACTAL,
+            min_swing_bars=MONTHLY_MIN_SWING_BARS,
+            max_points=max_points,
+            period="monthly",
+        )
+        monthly_ms["closed_month_end"] = closed_month_end
+        monthly_ms["pattern_contrast"] = contrast_with_pattern_bias(
+            str(monthly_ms.get("trend") or ""),
+            pattern_short_bias,
+            period_zh="月线",
+        )
+
+        # 计算当前最新价相对已收盘月线看涨 OB / FVG 的位置提示（口径与月线观察页一致）
+        last_close = ms.get("last_close")
+        m_smc = monthly_ms.get("smc") or {}
+        if last_close is not None and m_smc.get("ok"):
+            post_bars = (
+                [b for b in bars if str(b.get("date") or "")[:10] > closed_month_end]
+                if closed_month_end
+                else []
+            )
+            bull_obs = []
+            for ob in m_smc.get("order_blocks") or []:
+                if ob.get("direction") != "bullish" or ob.get("status") != "active":
+                    continue
+                if _is_broken_after_month_end(post_bars, ob.get("low")):
+                    continue
+                rel, dist, depth = classify_zone_relation(
+                    last_close, ob.get("low"), ob.get("high"), max_near_pct=15.0
+                )
+                if rel:
+                    bull_obs.append(
+                        {
+                            "low": ob.get("low"),
+                            "high": ob.get("high"),
+                            "bar_date": ob.get("bar_date"),
+                            "relation": rel,
+                            "dist_pct": dist,
+                            "depth_pct": depth,
+                        }
+                    )
+            bull_fvgs = []
+            for fvg in m_smc.get("fvgs") or []:
+                if fvg.get("direction") != "bullish" or fvg.get("status") not in ("open", "partial"):
+                    continue
+                if _is_broken_after_month_end(post_bars, fvg.get("low")):
+                    continue
+                rel, dist, depth = classify_zone_relation(
+                    last_close, fvg.get("low"), fvg.get("high"), max_near_pct=15.0
+                )
+                if rel:
+                    bull_fvgs.append(
+                        {
+                            "low": fvg.get("low"),
+                            "high": fvg.get("high"),
+                            "end_date": fvg.get("end_date"),
+                            "relation": rel,
+                            "dist_pct": dist,
+                            "depth_pct": depth,
+                        }
+                    )
+            overlap = any(
+                zones_overlap(o.get("low"), o.get("high"), f.get("low"), f.get("high"))
+                for o in bull_obs
+                for f in bull_fvgs
+            )
+            if bull_obs or bull_fvgs:
+                monthly_ms["bullish_zone_hit"] = {
+                    "last_close": last_close,
+                    "overlap": overlap,
+                    "obs": bull_obs,
+                    "fvgs": bull_fvgs,
+                }
+    except Exception as exc:
+        logger.warning("计算月线实时波段结构失败 code=%s: %s", stock_code, exc)
+        monthly_ms = None
 
     caution = weekly_counter_trend_caution(
         str(weekly_ms.get("trend") or ""),
@@ -193,6 +317,7 @@ async def market_structure_for_stock(
         "price_adjust": price_adjust,
         "market_structure": ms,
         "weekly": weekly_ms,
+        "monthly": monthly_ms,
         "counter_trend_caution": bool(caution),
         "counter_trend_note": (caution or {}).get("text") if caution else None,
         "use_realtime": bool(use_realtime),

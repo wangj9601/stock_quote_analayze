@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_NEAR_THRESHOLD_PCT = 5.0
 MAX_STORED_NEAR_PCT = 15.0
 TABLE_NAME = "smc_monthly_zone_observations"
+SCAN_STATE_TABLE_NAME = "smc_monthly_zone_scan_state"
+ZONE_CACHE_TABLE_NAME = "smc_monthly_zone_cache"
+SCAN_STALE_TIMEOUT_SEC = 1800
 
 
 def _is_postgres(db: Session) -> bool:
@@ -498,6 +501,34 @@ def _is_st_name(name: str) -> bool:
     return ("ST" in u) or ("退" in name)
 
 
+def _normalize_scope(scope: Optional[str]) -> str:
+    s = str(scope or "all").strip().lower()
+    return "watchlist" if s == "watchlist" else "all"
+
+
+def load_system_watchlist_codes(db: Session) -> List[str]:
+    """查询整个系统所有用户的去重自选股代码（规范化去除交易所前缀）。"""
+    try:
+        rows = db.execute(
+            text(
+                "SELECT DISTINCT stock_code FROM watchlist "
+                "WHERE stock_code IS NOT NULL AND TRIM(stock_code) <> ''"
+            )
+        ).fetchall()
+    except Exception as exc:
+        logger.warning("查询系统自选股列表失败: %s", exc)
+        return []
+    out = set()
+    for r in rows:
+        raw = str(r[0] or "").strip().upper()
+        if not raw:
+            continue
+        if raw.startswith(("SH", "SZ", "BJ")) and len(raw) > 2:
+            raw = raw[2:]
+        out.add(raw)
+    return sorted(out)
+
+
 def list_available_observe_dates(db: Session, *, limit: int = 30) -> List[Dict[str, Any]]:
     ensure_monthly_zone_table(db)
     rows = db.execute(
@@ -540,6 +571,7 @@ def _fetch_filtered_rows(
     db: Session,
     *,
     trade_date: Optional[str] = None,
+    scope: str = "all",
     near_threshold_pct: float = DEFAULT_NEAR_THRESHOLD_PCT,
     relation: Optional[str] = None,
     match_type: Optional[str] = None,
@@ -568,9 +600,20 @@ def _fetch_filtered_rows(
     if not resolved_date:
         return None, None, [], empty_summary
 
+    scope_n = _normalize_scope(scope)
+    wl_codes: Optional[List[str]] = None
+    if scope_n == "watchlist":
+        wl_codes = load_system_watchlist_codes(db)
+        if not wl_codes:
+            return resolved_date, None, [], empty_summary
+
     threshold = max(0.0, min(float(near_threshold_pct), MAX_STORED_NEAR_PCT))
     where_parts = ["trade_date = :td"]
     params: Dict[str, Any] = {"td": _date_param(db, resolved_date)}
+
+    if wl_codes is not None:
+        where_parts.append("code IN :wl_codes")
+        params["wl_codes"] = wl_codes
 
     kw = str(code_or_name or "").strip()
     if kw:
@@ -582,26 +625,26 @@ def _fetch_filtered_rows(
         where_parts.append("monthly_trend = :tr")
         params["tr"] = tr
 
-    raw_rows = db.execute(
-        text(
-            f"""
-            SELECT id, trade_date, closed_month_end, code, name, price_adjust,
-                   close, daily_low, daily_high,
-                   monthly_trend, monthly_trend_label, structure_bias,
-                   last_event_key, last_event_date,
-                   has_ob, ob_relation, ob_dist_pct, ob_depth_pct,
-                   ob_low, ob_high, ob_mid, ob_bar_date, ob_source_event,
-                   ob_volume_confirmed, ob_height_pct, ob_count,
-                   has_fvg, fvg_relation, fvg_dist_pct, fvg_depth_pct,
-                   fvg_low, fvg_high, fvg_mid, fvg_status, fvg_end_date, fvg_count,
-                   match_type, best_relation, best_dist_pct, zones_overlap,
-                   updated_at
-            FROM {TABLE_NAME}
-            WHERE {' AND '.join(where_parts)}
-            """
-        ),
-        params,
-    ).mappings().all()
+    sql_stmt = text(
+        f"""
+        SELECT id, trade_date, closed_month_end, code, name, price_adjust,
+               close, daily_low, daily_high,
+               monthly_trend, monthly_trend_label, structure_bias,
+               last_event_key, last_event_date,
+               has_ob, ob_relation, ob_dist_pct, ob_depth_pct,
+               ob_low, ob_high, ob_mid, ob_bar_date, ob_source_event,
+               ob_volume_confirmed, ob_height_pct, ob_count,
+               has_fvg, fvg_relation, fvg_dist_pct, fvg_depth_pct,
+               fvg_low, fvg_high, fvg_mid, fvg_status, fvg_end_date, fvg_count,
+               match_type, best_relation, best_dist_pct, zones_overlap,
+               updated_at
+        FROM {TABLE_NAME}
+        WHERE {' AND '.join(where_parts)}
+        """
+    )
+    if wl_codes is not None:
+        sql_stmt = sql_stmt.bindparams(bindparam("wl_codes", expanding=True))
+    raw_rows = db.execute(sql_stmt, params).mappings().all()
 
     closed_month_end: Optional[str] = None
     candidates: List[Dict[str, Any]] = []
@@ -706,6 +749,7 @@ def query_monthly_zone_observations(
     db: Session,
     *,
     trade_date: Optional[str] = None,
+    scope: str = "all",
     near_threshold_pct: float = DEFAULT_NEAR_THRESHOLD_PCT,
     relation: Optional[str] = None,
     match_type: Optional[str] = None,
@@ -722,6 +766,7 @@ def query_monthly_zone_observations(
     resolved_date, closed_month_end, filtered, summary = _fetch_filtered_rows(
         db,
         trade_date=trade_date,
+        scope=scope,
         near_threshold_pct=near_threshold_pct,
         relation=relation,
         match_type=match_type,
@@ -741,6 +786,7 @@ def query_monthly_zone_observations(
     return {
         "trade_date": resolved_date,
         "closed_month_end": closed_month_end,
+        "scope": _normalize_scope(scope),
         "near_threshold_pct": round(max(0.0, min(float(near_threshold_pct), MAX_STORED_NEAR_PCT)), 2),
         "total": total,
         "page": p,
@@ -754,6 +800,7 @@ def export_monthly_zone_rows(
     db: Session,
     *,
     trade_date: Optional[str] = None,
+    scope: str = "all",
     near_threshold_pct: float = DEFAULT_NEAR_THRESHOLD_PCT,
     relation: Optional[str] = None,
     match_type: Optional[str] = None,
@@ -768,6 +815,7 @@ def export_monthly_zone_rows(
     _, _, filtered, _ = _fetch_filtered_rows(
         db,
         trade_date=trade_date,
+        scope=scope,
         near_threshold_pct=near_threshold_pct,
         relation=relation,
         match_type=match_type,
@@ -791,3 +839,316 @@ def get_monthly_zone_detail(db: Session, record_id: int) -> Optional[Dict[str, A
     if not row:
         return None
     return _row_to_dict(row, include_detail=True)
+
+
+def _default_scan_state() -> Dict[str, Any]:
+    return {
+        "running": False,
+        "started_at": None,
+        "finished_at": None,
+        "trade_date": None,
+        "closed_month_end": None,
+        "scanned": 0,
+        "total": 0,
+        "hits": 0,
+        "resonance": 0,
+        "inside": 0,
+        "near": 0,
+        "elapsed_sec": 0.0,
+        "error": None,
+        "message": "",
+    }
+
+
+def ensure_monthly_zone_scan_state_table(db: Session) -> None:
+    """确保多 worker 共享的扫描状态表存在（兼容 PostgreSQL / SQLite）。"""
+    if _is_postgres(db):
+        ddl = f"""
+        CREATE TABLE IF NOT EXISTS {SCAN_STATE_TABLE_NAME} (
+            id INTEGER PRIMARY KEY,
+            running BOOLEAN NOT NULL DEFAULT FALSE,
+            state_json TEXT NOT NULL DEFAULT '{{}}',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    else:
+        ddl = f"""
+        CREATE TABLE IF NOT EXISTS {SCAN_STATE_TABLE_NAME} (
+            id INTEGER PRIMARY KEY,
+            running INTEGER NOT NULL DEFAULT 0,
+            state_json TEXT NOT NULL DEFAULT '{{}}',
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    db.execute(text(ddl))
+    db.commit()
+
+
+def _parse_updated_at(val: Any) -> Optional[datetime]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=None)
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        try:
+            return datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+
+
+def read_monthly_zone_scan_state(db: Session) -> Dict[str, Any]:
+    """从数据库读取共享扫描状态（多 worker / 调度器跨进程一致）。"""
+    ensure_monthly_zone_scan_state_table(db)
+    row = db.execute(
+        text(f"SELECT running, state_json, updated_at FROM {SCAN_STATE_TABLE_NAME} WHERE id = 1")
+    ).mappings().first()
+    base = _default_scan_state()
+    if not row:
+        return base
+    parsed = _deserialize_detail(row.get("state_json"))
+    base.update(parsed)
+    base["running"] = bool(row.get("running"))
+    if base["running"]:
+        upd = _parse_updated_at(row.get("updated_at"))
+        if upd is not None and (datetime.now() - upd).total_seconds() > SCAN_STALE_TIMEOUT_SEC:
+            base["running"] = False
+            if not base.get("error"):
+                base["error"] = "上次扫描进程意外中断（已超时），请重新触发扫描"
+                base["message"] = "扫描异常中断：进程意外退出，请重新点击扫描"
+    return base
+
+
+def write_monthly_zone_scan_state(db: Session, state: Dict[str, Any]) -> Dict[str, Any]:
+    """写入共享扫描状态到数据库。"""
+    ensure_monthly_zone_scan_state_table(db)
+    merged = _default_scan_state()
+    merged.update(state or {})
+    is_pg = _is_postgres(db)
+    running_val: Any = bool(merged["running"]) if is_pg else (1 if merged["running"] else 0)
+    payload = _serialize_detail(merged)
+    now_ts = datetime.now().replace(microsecond=0)
+    updated_val: Any = now_ts if is_pg else now_ts.strftime("%Y-%m-%d %H:%M:%S")
+    stmt = text(
+        f"""
+        INSERT INTO {SCAN_STATE_TABLE_NAME} (id, running, state_json, updated_at)
+        VALUES (1, :running, :state_json, :updated_at)
+        ON CONFLICT (id) DO UPDATE SET
+            running = EXCLUDED.running,
+            state_json = EXCLUDED.state_json,
+            updated_at = EXCLUDED.updated_at
+        """
+    )
+    db.execute(
+        stmt,
+        {"running": running_val, "state_json": payload, "updated_at": updated_val},
+    )
+    db.commit()
+    return merged
+
+
+def try_acquire_monthly_zone_scan_state(
+    db: Session,
+    initial_state: Dict[str, Any],
+) -> Tuple[bool, Dict[str, Any]]:
+    """原子尝试占用扫描锁并写入初始状态。若已有活跃任务运行则返回 (False, 当前状态)。"""
+    ensure_monthly_zone_scan_state_table(db)
+    is_pg = _is_postgres(db)
+    lock_sql = (
+        f"SELECT running, state_json, updated_at FROM {SCAN_STATE_TABLE_NAME} WHERE id = 1 FOR UPDATE"
+        if is_pg
+        else f"SELECT running, state_json, updated_at FROM {SCAN_STATE_TABLE_NAME} WHERE id = 1"
+    )
+    row = db.execute(text(lock_sql)).mappings().first()
+    if row and bool(row.get("running")):
+        upd = _parse_updated_at(row.get("updated_at"))
+        is_stale = upd is not None and (datetime.now() - upd).total_seconds() > SCAN_STALE_TIMEOUT_SEC
+        if not is_stale:
+            cur = _default_scan_state()
+            cur.update(_deserialize_detail(row.get("state_json")))
+            cur["running"] = True
+            db.commit()
+            return False, cur
+
+    saved = write_monthly_zone_scan_state(db, initial_state)
+    return True, saved
+
+
+def ensure_monthly_zone_cache_table(db: Session) -> None:
+    """确保月线 OB/FVG 缓存表存在（按 closed_month_end + code 缓存，同月复用）。"""
+    if _is_postgres(db):
+        ddl = f"""
+        CREATE TABLE IF NOT EXISTS {ZONE_CACHE_TABLE_NAME} (
+            closed_month_end DATE NOT NULL,
+            code VARCHAR(20) NOT NULL,
+            adj_ref_factor DOUBLE PRECISION,
+            price_adjust VARCHAR(16) DEFAULT 'qfq',
+            monthly_trend VARCHAR(32),
+            monthly_trend_label VARCHAR(64) DEFAULT '',
+            structure_bias VARCHAR(32),
+            structure_bias_label VARCHAR(64) DEFAULT '',
+            last_event_key VARCHAR(64),
+            last_event_date VARCHAR(16),
+            monthly_bar_count INTEGER NOT NULL DEFAULT 0,
+            smc_summary TEXT DEFAULT '',
+            zones_json TEXT NOT NULL DEFAULT '{{}}',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (closed_month_end, code)
+        )
+        """
+    else:
+        ddl = f"""
+        CREATE TABLE IF NOT EXISTS {ZONE_CACHE_TABLE_NAME} (
+            closed_month_end TEXT NOT NULL,
+            code TEXT NOT NULL,
+            adj_ref_factor REAL,
+            price_adjust TEXT DEFAULT 'qfq',
+            monthly_trend TEXT,
+            monthly_trend_label TEXT DEFAULT '',
+            structure_bias TEXT,
+            structure_bias_label TEXT DEFAULT '',
+            last_event_key TEXT,
+            last_event_date TEXT,
+            monthly_bar_count INTEGER NOT NULL DEFAULT 0,
+            smc_summary TEXT DEFAULT '',
+            zones_json TEXT NOT NULL DEFAULT '{{}}',
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (closed_month_end, code)
+        )
+        """
+    db.execute(text(ddl))
+    db.commit()
+
+
+def load_monthly_zone_cache(
+    db: Session,
+    closed_month_end: str,
+    *,
+    stock_codes: Optional[Sequence[str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """读取指定已收盘月末的月线看涨 OB/FVG 缓存，返回 code -> cache_entry。"""
+    ensure_monthly_zone_cache_table(db)
+    cme = _date_param(db, closed_month_end)
+    codes_filter = [str(c).strip() for c in (stock_codes or []) if str(c).strip()]
+    if codes_filter:
+        stmt = text(
+            f"""
+            SELECT code, adj_ref_factor, price_adjust,
+                   monthly_trend, monthly_trend_label, structure_bias, structure_bias_label,
+                   last_event_key, last_event_date, monthly_bar_count, smc_summary, zones_json
+            FROM {ZONE_CACHE_TABLE_NAME}
+            WHERE closed_month_end = :cme AND code IN :codes
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        rows = db.execute(stmt, {"cme": cme, "codes": codes_filter}).mappings().all()
+    else:
+        stmt = text(
+            f"""
+            SELECT code, adj_ref_factor, price_adjust,
+                   monthly_trend, monthly_trend_label, structure_bias, structure_bias_label,
+                   last_event_key, last_event_date, monthly_bar_count, smc_summary, zones_json
+            FROM {ZONE_CACHE_TABLE_NAME}
+            WHERE closed_month_end = :cme
+            """
+        )
+        rows = db.execute(stmt, {"cme": cme}).mappings().all()
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        code = str(r["code"]).strip()
+        zones = _deserialize_detail(r.get("zones_json"))
+        out[code] = {
+            "code": code,
+            "adj_ref_factor": _to_float(r.get("adj_ref_factor")),
+            "price_adjust": str(r.get("price_adjust") or "qfq"),
+            "monthly_trend": r.get("monthly_trend"),
+            "monthly_trend_label": str(r.get("monthly_trend_label") or ""),
+            "structure_bias": r.get("structure_bias"),
+            "structure_bias_label": str(r.get("structure_bias_label") or ""),
+            "last_event_key": r.get("last_event_key"),
+            "last_event_date": r.get("last_event_date"),
+            "monthly_bar_count": int(r.get("monthly_bar_count") or 0),
+            "smc_summary": str(r.get("smc_summary") or ""),
+            "obs": zones.get("obs") or [],
+            "fvgs": zones.get("fvgs") or [],
+            "last_event": zones.get("last_event") or {},
+        }
+    return out
+
+
+def upsert_monthly_zone_cache(
+    db: Session,
+    closed_month_end: str,
+    entries: Sequence[Dict[str, Any]],
+) -> int:
+    """批量写入/更新月线看涨 OB/FVG 缓存。"""
+    if not entries:
+        return 0
+    ensure_monthly_zone_cache_table(db)
+    cme = _date_param(db, closed_month_end)
+    is_pg = _is_postgres(db)
+    now_ts = datetime.now().replace(microsecond=0)
+    updated_val: Any = now_ts if is_pg else now_ts.strftime("%Y-%m-%d %H:%M:%S")
+    stmt = text(
+        f"""
+        INSERT INTO {ZONE_CACHE_TABLE_NAME} (
+            closed_month_end, code, adj_ref_factor, price_adjust,
+            monthly_trend, monthly_trend_label, structure_bias, structure_bias_label,
+            last_event_key, last_event_date, monthly_bar_count, smc_summary,
+            zones_json, updated_at
+        ) VALUES (
+            :cme, :code, :adj_ref_factor, :price_adjust,
+            :monthly_trend, :monthly_trend_label, :structure_bias, :structure_bias_label,
+            :last_event_key, :last_event_date, :monthly_bar_count, :smc_summary,
+            :zones_json, :updated_at
+        )
+        ON CONFLICT (closed_month_end, code) DO UPDATE SET
+            adj_ref_factor = EXCLUDED.adj_ref_factor,
+            price_adjust = EXCLUDED.price_adjust,
+            monthly_trend = EXCLUDED.monthly_trend,
+            monthly_trend_label = EXCLUDED.monthly_trend_label,
+            structure_bias = EXCLUDED.structure_bias,
+            structure_bias_label = EXCLUDED.structure_bias_label,
+            last_event_key = EXCLUDED.last_event_key,
+            last_event_date = EXCLUDED.last_event_date,
+            monthly_bar_count = EXCLUDED.monthly_bar_count,
+            smc_summary = EXCLUDED.smc_summary,
+            zones_json = EXCLUDED.zones_json,
+            updated_at = EXCLUDED.updated_at
+        """
+    )
+    payload: List[Dict[str, Any]] = []
+    for e in entries:
+        payload.append(
+            {
+                "cme": cme,
+                "code": str(e["code"]).strip(),
+                "adj_ref_factor": _to_float(e.get("adj_ref_factor")),
+                "price_adjust": str(e.get("price_adjust") or "qfq"),
+                "monthly_trend": e.get("monthly_trend"),
+                "monthly_trend_label": str(e.get("monthly_trend_label") or ""),
+                "structure_bias": e.get("structure_bias"),
+                "structure_bias_label": str(e.get("structure_bias_label") or ""),
+                "last_event_key": e.get("last_event_key"),
+                "last_event_date": e.get("last_event_date"),
+                "monthly_bar_count": int(e.get("monthly_bar_count") or 0),
+                "smc_summary": str(e.get("smc_summary") or ""),
+                "zones_json": _serialize_detail(
+                    {
+                        "obs": e.get("obs") or [],
+                        "fvgs": e.get("fvgs") or [],
+                        "last_event": e.get("last_event") or {},
+                    }
+                ),
+                "updated_at": updated_val,
+            }
+        )
+    chunk_size = 500
+    for i in range(0, len(payload), chunk_size):
+        db.execute(stmt, payload[i : i + chunk_size])
+    db.commit()
+    return len(payload)

@@ -1112,31 +1112,43 @@ def apply_qfq_to_bars(
     if f_T <= 0:
         raise AdjQuotesError("锚定复权因子无效")
 
+    factors_str = [(fd.isoformat(), float(fv)) for fd, fv in factors_sorted]
+    n_factors = len(factors_str)
     fi = 0
     last_f: Optional[float] = None
-    first_f = float(factors_sorted[0][1])
+    first_f = factors_str[0][1]
 
     out: List[Dict[str, Any]] = []
     for bar in bars:
-        bd = _parse_trade_date(bar.get("date"))
-        if bd is None:
-            out.append(dict(bar))
-            continue
-        while fi < len(factors_sorted) and factors_sorted[fi][0] <= bd:
-            last_f = float(factors_sorted[fi][1])
+        raw_d = bar.get("date")
+        if isinstance(raw_d, str) and len(raw_d) >= 10 and raw_d[4] == "-" and raw_d[7] == "-":
+            ds = raw_d[:10]
+        else:
+            bd = _parse_trade_date(raw_d)
+            if bd is None:
+                out.append(dict(bar))
+                continue
+            ds = bd.isoformat()
+        while fi < n_factors and factors_str[fi][0] <= ds:
+            last_f = factors_str[fi][1]
             fi += 1
         f_t = last_f if last_f is not None else first_f
         if f_t <= 0:
-            raise AdjQuotesError(f"{_bar_date_str(bd)} 复权因子无效")
+            raise AdjQuotesError(f"{ds} 复权因子无效")
         scale = f_t / f_T
         nb = dict(bar)
-        for key in ("open", "high", "low", "close", "pre_close"):
-            if key not in nb or nb[key] is None:
-                continue
-            try:
-                nb[key] = round(float(nb[key]) * scale, 6)
-            except (TypeError, ValueError):
-                pass
+        if abs(scale - 1.0) > 1e-12:
+            for key in ("open", "high", "low", "close", "pre_close"):
+                v = nb.get(key)
+                if v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    nb[key] = round(float(v) * scale, 6)
+                else:
+                    try:
+                        nb[key] = round(float(v) * scale, 6)
+                    except (TypeError, ValueError):
+                        pass
         nb["price_adjust"] = "qfq"
         nb["adj_scale"] = scale
         out.append(nb)

@@ -107,6 +107,7 @@ export interface MonthlyZoneScanStatus {
 
 export interface MonthlyZoneQueryParams {
   trade_date?: string
+  scope?: 'all' | 'watchlist'
   near_threshold_pct?: number
   relation?: string
   match_type?: string
@@ -164,7 +165,12 @@ export const smcMonthlyObserveService = {
     }>
   },
 
-  triggerScan(payload: { trade_date?: string; stock_codes?: string[]; max_near_pct?: number }) {
+  triggerScan(payload: {
+    trade_date?: string
+    scope?: 'all' | 'watchlist'
+    stock_codes?: string[]
+    max_near_pct?: number
+  }) {
     return apiService.post(`${PREFIX}/scan`, payload) as Promise<{
       success: boolean
       started: boolean

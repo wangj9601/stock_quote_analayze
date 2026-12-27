@@ -1,11 +1,28 @@
 import akshare as ak
 import pandas as pd
+import math
 from datetime import datetime
 import logging
 from pathlib import Path
 from backend_core.config.config import DATA_COLLECTORS
 from backend_core.database.db import SessionLocal
 from sqlalchemy import text
+
+
+def _get_amplitude(row):
+    """优先使用数据源提供的振幅；无法计算时返回 NULL，保留该指数行情。"""
+    if '振幅' in row and not pd.isnull(row['振幅']):
+        return row['振幅']
+    try:
+        high = float(row['最高'])
+        low = float(row['最低'])
+        pre_close = float(row['昨收'])
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (high, low, pre_close)) or pre_close <= 0:
+        return None
+    amplitude = (high - low) / pre_close * 100
+    return amplitude if math.isfinite(amplitude) else None
 
 
 class RealtimeIndexSpotAkCollector:
@@ -162,7 +179,7 @@ class RealtimeIndexSpotAkCollector:
                     'volume': row['成交量'],
                     'amount': row['成交额'],
                     # 如果数据来源为新浪，振幅需要系统计算
-                    'amplitude': (row['最高'] - row['最低']) / row['昨收'] * 100 if '振幅' not in row or pd.isnull(row['振幅']) else row['振幅'],
+                    'amplitude': _get_amplitude(row),
                     # 对于新浪数据，量比需要系统自行计算（假设为1，或用合适的算法替代）
                     'volume_ratio': row['量比'] if '量比' in row and not pd.isnull(row['量比']) else 1,  # 如果量比不存在，则设置为1
                     'update_time': row['update_time'],
@@ -199,6 +216,8 @@ class RealtimeIndexSpotAkCollector:
             # 记录错误日志
             try:
                 if 'session' in locals() and session is not None:
+                    # 先撤销本次删除和部分写入，再单独记录错误日志
+                    session.rollback()
                     session.execute(text('''
                         INSERT INTO realtime_collect_operation_logs
                         (operation_type, operation_desc, affected_rows, status, error_message, created_at)

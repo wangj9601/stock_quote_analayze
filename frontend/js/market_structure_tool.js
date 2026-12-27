@@ -914,6 +914,9 @@ const MarketStructureTool = {
         const weekly = (payload && payload.weekly) || o.weekly || null;
         const weeklyTrend = weekly && weekly.trend ? weekly.trend : null;
         const weeklyLabel = (weekly && weekly.trend_label) || weeklyTrend || '';
+        const monthly = (payload && payload.monthly) || o.monthly || null;
+        const monthlyTrend = monthly && monthly.trend ? monthly.trend : null;
+        const monthlyLabel = (monthly && monthly.trend_label) || monthlyTrend || '';
         const caution =
             (payload && payload.counter_trend_note) ||
             (ms && ms.counter_trend_note) ||
@@ -928,6 +931,10 @@ const MarketStructureTool = {
                 ? `<span class="ms-period-tag">周线</span>` +
                   `<span class="ms-trend-badge ${this.trendClass(weeklyTrend)}">${this.esc(weeklyLabel)}</span>`
                 : '<span class="ms-muted">周线：样本不足</span>') +
+            (monthlyTrend
+                ? `<span class="ms-period-tag">月线</span>` +
+                  `<span class="ms-trend-badge ${this.trendClass(monthlyTrend)}">${this.esc(monthlyLabel)}</span>`
+                : '') +
             `</div>`;
         const cautionHtml = caution
             ? `<div class="ms-caution ms-caution--elevated" role="alert">` +
@@ -993,6 +1000,64 @@ const MarketStructureTool = {
                 `</div></details>`;
         }
 
+        let monthlyBlock = '';
+        if (monthly && monthly.ok) {
+            const mPts = monthly.points || monthly.zigzag || [];
+            const mSmc = monthly.smc || null;
+            const mSvg = this.buildZigzagSvg(mPts, {
+                zones: this._smcZonesForSvg(mSmc),
+                lastEvent: mSmc && mSmc.last_event ? mSmc.last_event : null,
+            });
+            const cmeText = monthly.closed_month_end
+                ? ` · 已收盘月 ${monthly.closed_month_end}`
+                : '';
+            let hitHtml = '';
+            const hit = monthly.bullish_zone_hit;
+            if (hit && ((hit.obs && hit.obs.length) || (hit.fvgs && hit.fvgs.length))) {
+                const parts = [];
+                if (hit.obs && hit.obs.length) {
+                    const topOb = hit.obs[0];
+                    const statusTxt =
+                        topOb.relation === 'inside'
+                            ? `已进入（深度 ${Number(topOb.depth_pct || 0).toFixed(1)}%）`
+                            : `距上沿 +${Number(topOb.dist_pct || 0).toFixed(2)}%`;
+                    parts.push(
+                        `看涨 OB [${Number(topOb.low).toFixed(2)}–${Number(topOb.high).toFixed(2)}] ${statusTxt}`
+                    );
+                }
+                if (hit.fvgs && hit.fvgs.length) {
+                    const topFvg = hit.fvgs[0];
+                    const statusTxt =
+                        topFvg.relation === 'inside'
+                            ? `已进入（深度 ${Number(topFvg.depth_pct || 0).toFixed(1)}%）`
+                            : `距上沿 +${Number(topFvg.dist_pct || 0).toFixed(2)}%`;
+                    parts.push(
+                        `看涨 FVG [${Number(topFvg.low).toFixed(2)}–${Number(topFvg.high).toFixed(2)}] ${statusTxt}`
+                    );
+                }
+                const overlapTag = hit.overlap ? '（OB+FVG 区间重叠）' : '';
+                hitHtml =
+                    `<div class="ms-contrast ms-contrast--elevated">` +
+                    `<strong>当前价区提示（现价 ${Number(hit.last_close).toFixed(2)}）${this.esc(overlapTag)}：</strong>` +
+                    `${this.esc(parts.join('；'))}` +
+                    `</div>`;
+            }
+            monthlyBlock =
+                `<details class="ms-weekly-details" open>` +
+                `<summary>月线摆动明细（${this.esc(monthlyLabel || monthlyTrend || '--')}${this.esc(cmeText)}）</summary>` +
+                `<div class="ms-weekly-body">` +
+                hitHtml +
+                (monthly.summary ? `<p class="ms-summary">${this.esc(monthly.summary)}</p>` : '') +
+                (monthly.pattern_contrast
+                    ? `<div class="ms-contrast">${this.esc(monthly.pattern_contrast)}</div>`
+                    : '') +
+                (mSvg
+                    ? `<div class="ms-zigzag-wrap">${mSvg}<p class="ms-muted ms-chart-hint">月线示意折线（基于已收盘月 K，含当前有效 OB/FVG 价区，与月线观察页同口径）</p></div>`
+                    : '') +
+                this.renderSmcSection(mSmc, { includeEventsPanel: false }) +
+                `</div></details>`;
+        }
+
         host.innerHTML =
             `<div class="ms-result-wrap">` +
             `<div class="ms-meta">${this.esc(assetLabel)} ${this.esc(code)} ${this.esc(name)} · 基准日 ${this.esc(asof || '--')}` +
@@ -1010,6 +1075,7 @@ const MarketStructureTool = {
             smcHtml +
             analysisHtml +
             weeklyBlock +
+            monthlyBlock +
             `<details class="ms-weekly-details ms-daily-points-details">` +
             `<summary>近端摆动点（HH/HL/LH/LL）·日线</summary>` +
             `<div class="ms-daily-points-body">${table}</div>` +

@@ -46,8 +46,12 @@ class MonthlyZoneScanRequest(BaseModel):
     trade_date: Optional[str] = Field(
         None, description="扫描基准交易日 YYYY-MM-DD（留空默认最新 A 股行情日）"
     )
+    scope: str = Field(
+        "all",
+        description="扫描范围：all（全A股）| watchlist（系统全部自选股）",
+    )
     stock_codes: Optional[List[str]] = Field(
-        None, description="可选：指定股票代码局部重算"
+        None, description="可选：指定股票代码局部重算（优先级高于 scope）"
     )
     max_near_pct: float = Field(
         MAX_STORED_NEAR_PCT,
@@ -64,6 +68,7 @@ class MonthlyZoneScanRequest(BaseModel):
 @router.get("")
 async def list_monthly_zone_observations(
     trade_date: Optional[str] = Query(None, description="扫描日 YYYY-MM-DD，留空取最新"),
+    scope: str = Query("all", description="数据范围：all（全A股）| watchlist（系统自选股）"),
     near_threshold_pct: float = Query(
         DEFAULT_NEAR_THRESHOLD_PCT,
         ge=0.0,
@@ -92,6 +97,7 @@ async def list_monthly_zone_observations(
     data = query_monthly_zone_observations(
         db,
         trade_date=trade_date,
+        scope=scope,
         near_threshold_pct=near_threshold_pct,
         relation=relation,
         match_type=match_type,
@@ -120,9 +126,10 @@ async def get_available_observe_dates(
 
 @router.get("/scan-status")
 async def get_scan_status(
+    db: Session = Depends(get_db),
     _admin: Admin = Depends(_require_admin),
 ) -> Dict[str, Any]:
-    return {"success": True, "data": get_monthly_zone_scan_status()}
+    return {"success": True, "data": get_monthly_zone_scan_status(db)}
 
 
 @router.post("/scan")
@@ -137,6 +144,7 @@ async def trigger_monthly_zone_scan(
                 db,
                 trade_date=body.trade_date,
                 stock_codes=body.stock_codes,
+                scope=body.scope,
                 max_near_pct=body.max_near_pct,
                 persist=True,
             )
@@ -150,12 +158,14 @@ async def trigger_monthly_zone_scan(
     started, status = launch_monthly_zone_scan_async(
         trade_date=body.trade_date,
         stock_codes=body.stock_codes,
+        scope=body.scope,
         max_near_pct=body.max_near_pct,
     )
+    scope_desc = "系统自选股" if (not body.stock_codes and body.scope == "watchlist") else "全 A 股"
     return {
         "success": True,
         "started": started,
-        "message": "已启动全 A 股月线看涨 OB/FVG 扫描任务"
+        "message": f"已启动{scope_desc}月线看涨 OB/FVG 扫描任务"
         if started
         else "已有扫描任务正在运行中，请稍候",
         "data": status,
@@ -165,6 +175,7 @@ async def trigger_monthly_zone_scan(
 @router.get("/export")
 async def export_monthly_zone_csv(
     trade_date: Optional[str] = Query(None),
+    scope: str = Query("all"),
     near_threshold_pct: float = Query(
         DEFAULT_NEAR_THRESHOLD_PCT, ge=0.0, le=MAX_STORED_NEAR_PCT
     ),
@@ -183,6 +194,7 @@ async def export_monthly_zone_csv(
     rows = export_monthly_zone_rows(
         db,
         trade_date=trade_date,
+        scope=scope,
         near_threshold_pct=near_threshold_pct,
         relation=relation,
         match_type=match_type,

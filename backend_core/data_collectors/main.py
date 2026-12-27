@@ -1097,6 +1097,36 @@ else:
     logging.info('跳过 _register_smc_strategy_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
 
 
+def _register_smc_monthly_observe_jobs():
+    """定时执行全 A 股 SMC 月线看涨 OB/FVG 观察扫描并入库。"""
+    if not _env_bool("ENABLE_SMC_MONTHLY_OBSERVE", True):
+        logging.info("SMC 月线看涨 OB/FVG 观察定时任务已禁用（ENABLE_SMC_MONTHLY_OBSERVE=false）")
+        return
+    try:
+        from backend_core.analysis.smc_events.monthly_zone_observer import (
+            scheduled_smc_monthly_zone_observe_cn,
+        )
+    except Exception as e:
+        logging.error("导入 SMC 月线看涨 OB/FVG 观察定时任务失败，跳过注册: %s", e)
+        return
+
+    scheduler.add_job(
+        scheduled_smc_monthly_zone_observe_cn,
+        "cron",
+        day_of_week=_cron("SCHED_SMC_MONTHLY_OBSERVE_DOW", "mon-fri"),
+        hour=_cron_int("SCHED_SMC_MONTHLY_OBSERVE_HOUR", 20),
+        minute=_cron_int("SCHED_SMC_MONTHLY_OBSERVE_MINUTE", 15),
+        id="smc_monthly_observe_cn",
+    )
+    logging.info("已注册 SMC 月线看涨 OB/FVG 观察定时任务（ENABLE_SMC_MONTHLY_OBSERVE=true）20:15")
+
+
+if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+    _register_smc_monthly_observe_jobs()
+else:
+    logging.info('跳过 _register_smc_monthly_observe_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
+
+
 def _register_sepa_signal_precompute_jobs():
     """定时将 SEPA 买点信号写入 sepa_signal_trace。"""
     if not _env_bool("ENABLE_SEPA_PRECOMPUTE", True):

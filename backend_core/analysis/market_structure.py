@@ -452,32 +452,45 @@ def aggregate_daily_to_monthly(bars: Sequence[Dict[str, Any]]) -> List[Dict[str,
 
     buckets: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
+    decimals = PRICE_DECIMALS
     for b in bars or []:
         if not isinstance(b, dict):
             continue
-        raw = b.get("date") or b.get("trade_date")
+        raw = b.get("date")
         if raw is None:
-            continue
-        try:
-            if hasattr(raw, "date") and callable(raw.date):
-                ds = raw.date()
-            elif isinstance(raw, date):
-                ds = raw
-            else:
-                ds = datetime.strptime(str(raw)[:10], "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            continue
-        ym = f"{ds.year:04d}-{ds.month:02d}"
-        day_s = ds.isoformat()
-        o = _round_price(b.get("open"))
-        h = _round_price(b.get("high"))
-        lo = _round_price(b.get("low"))
-        c = _round_price(b.get("close"))
+            raw = b.get("trade_date")
+            if raw is None:
+                continue
+        if isinstance(raw, str) and len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+            day_s = raw[:10]
+            ym = raw[:7]
+        else:
+            try:
+                if hasattr(raw, "date") and callable(raw.date):
+                    ds = raw.date()
+                elif isinstance(raw, date):
+                    ds = raw
+                else:
+                    ds = datetime.strptime(str(raw)[:10], "%Y-%m-%d").date()
+            except (TypeError, ValueError):
+                continue
+            ym = f"{ds.year:04d}-{ds.month:02d}"
+            day_s = ds.isoformat()
+
+        vo = b.get("open")
+        vh = b.get("high")
+        vl = b.get("low")
+        vc = b.get("close")
+        o = round(float(vo), decimals) if isinstance(vo, (int, float)) else _round_price(vo)
+        h = round(float(vh), decimals) if isinstance(vh, (int, float)) else _round_price(vh)
+        lo = round(float(vl), decimals) if isinstance(vl, (int, float)) else _round_price(vl)
+        c = round(float(vc), decimals) if isinstance(vc, (int, float)) else _round_price(vc)
         if c is None and h is None and lo is None:
             continue
-        if ym not in buckets:
+        w = buckets.get(ym)
+        if w is None:
             order.append(ym)
-            buckets[ym] = {
+            w = {
                 "date": day_s,
                 "open": o if o is not None else c,
                 "high": h if h is not None else c,
@@ -485,25 +498,31 @@ def aggregate_daily_to_monthly(bars: Sequence[Dict[str, Any]]) -> List[Dict[str,
                 "close": c if c is not None else h or lo or o,
                 "volume": 0.0,
             }
-        w = buckets[ym]
-        if day_s >= str(w.get("date") or ""):
-            w["date"] = day_s
-        if o is not None and w.get("open") is None:
-            w["open"] = o
-        if h is not None:
-            prev_h = w.get("high")
-            w["high"] = h if prev_h is None else max(float(prev_h), float(h))
-        if lo is not None:
-            prev_l = w.get("low")
-            w["low"] = lo if prev_l is None else min(float(prev_l), float(lo))
-        if c is not None:
-            w["close"] = c
+            buckets[ym] = w
+        else:
+            if day_s >= w["date"]:
+                w["date"] = day_s
+            if o is not None and w["open"] is None:
+                w["open"] = o
+            if h is not None:
+                prev_h = w["high"]
+                if prev_h is None or h > prev_h:
+                    w["high"] = h
+            if lo is not None:
+                prev_l = w["low"]
+                if prev_l is None or lo < prev_l:
+                    w["low"] = lo
+            if c is not None:
+                w["close"] = c
         vol = b.get("volume")
-        try:
-            if vol is not None:
-                w["volume"] = float(w.get("volume") or 0) + float(vol)
-        except (TypeError, ValueError):
-            pass
+        if vol is not None:
+            if isinstance(vol, (int, float)):
+                w["volume"] += float(vol)
+            else:
+                try:
+                    w["volume"] += float(vol)
+                except (TypeError, ValueError):
+                    pass
     return [buckets[k] for k in order]
 
 

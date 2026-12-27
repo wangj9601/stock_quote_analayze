@@ -215,7 +215,7 @@ function releaseOpsNoticeFocus(track) {
 
 function normalizeOpsNoticeDuration(duration) {
     const raw = String(duration == null ? '' : duration).trim();
-    if (!raw) return '56s';
+    if (!raw) return '84s';
     return /s$/i.test(raw) ? raw : `${raw}s`;
 }
 
@@ -235,7 +235,7 @@ function resumeOpsNoticeMarquee() {
     const currentTime = running && typeof running.currentTime === 'number' ? running.currentTime : 0;
     const duration = getComputedStyle(track).getPropertyValue('--ops-notice-duration').trim()
         || track.style.getPropertyValue('--ops-notice-duration')
-        || '56s';
+        || '84s';
     startOpsNoticeMarquee(track, duration);
     const restarted = track.getAnimations()[0];
     if (restarted && currentTime > 0) {
@@ -262,8 +262,8 @@ function renderOpsNoticeTrack(bar, track, html) {
         if (needScroll) {
             // 复制一份做无缝环形滚动
             track.innerHTML = html + html;
-            // 基准时长 ×2：滚动速度约为原先一半
-            const duration = Math.max(36, Math.min(120, Math.round(track.scrollWidth / 20)));
+            // 在原速基础上降低三分之一（时长 ×1.5，上下限同步调整）
+            const duration = Math.max(54, Math.min(180, Math.round((track.scrollWidth / 20) * 1.5)));
             startOpsNoticeMarquee(track, duration);
         } else {
             track.classList.remove('is-scrolling');

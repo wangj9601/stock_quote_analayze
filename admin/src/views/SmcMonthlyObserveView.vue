@@ -4,7 +4,7 @@
       <div>
         <h2 class="page-title">SMC 月线看涨 OB / FVG 观察</h2>
         <p class="page-sub">
-          全 A 股筛选股价接近或进入已收盘月线看涨 OB / FVG 价区的股票
+          {{ filters.scope === 'watchlist' ? '系统自选股' : '全 A 股' }}筛选股价接近或进入已收盘月线看涨 OB / FVG 价区的股票
           <template v-if="meta.trade_date">
             · 扫描日 <b>{{ meta.trade_date }}</b>
           </template>
@@ -32,7 +32,7 @@
 
     <!-- 扫描进度条 -->
     <el-alert
-      v-if="scanStatus.running || scanStatus.error || (scanBannerVisible && scanStatus.message)"
+      v-if="scanStatus.running || (scanBannerVisible && (scanStatus.error || scanStatus.message))"
       :type="scanStatus.error ? 'error' : scanStatus.running ? 'info' : 'success'"
       :closable="!scanStatus.running"
       class="scan-alert"
@@ -120,6 +120,17 @@
               :label="`${d.trade_date}（${d.total}只 / 进${d.inside_count} 共${d.resonance}）`"
               :value="d.trade_date"
             />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="数据范围">
+          <el-select
+            v-model="filters.scope"
+            style="width: 120px"
+            @change="handleSearch"
+          >
+            <el-option label="全 A 股" value="all" />
+            <el-option label="系统自选股" value="watchlist" />
           </el-select>
         </el-form-item>
 
@@ -362,8 +373,14 @@
     </el-card>
 
     <!-- 扫描弹窗 -->
-    <el-dialog v-model="scanDialogVisible" title="触发全 A 股月线看涨 OB/FVG 扫描" width="460px">
+    <el-dialog v-model="scanDialogVisible" title="触发月线看涨 OB/FVG 扫描" width="480px">
       <el-form :model="scanForm" label-width="110px" size="small">
+        <el-form-item label="扫描范围">
+          <el-radio-group v-model="scanForm.scope">
+            <el-radio label="all">全 A 股</el-radio>
+            <el-radio label="watchlist">仅系统自选股</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="扫描基准日">
           <el-date-picker
             v-model="scanForm.trade_date"
@@ -381,7 +398,7 @@
         <el-form-item label="指定代码">
           <el-input
             v-model="scanForm.codes_text"
-            placeholder="留空扫描全 A 股；可选逗号分隔代码局部重算"
+            placeholder="留空按上方范围扫描；可选逗号分隔代码局部重算"
             clearable
           />
         </el-form-item>
@@ -485,6 +502,7 @@ const summary = reactive<MonthlyZoneSummary>({
 
 const filters = reactive<MonthlyZoneQueryParams>({
   trade_date: undefined,
+  scope: 'all',
   near_threshold_pct: 5,
   relation: undefined,
   match_type: undefined,
@@ -503,6 +521,7 @@ const scanDialogVisible = ref(false)
 const startingScan = ref(false)
 const scanBannerVisible = ref(false)
 const scanForm = reactive({
+  scope: 'all' as 'all' | 'watchlist',
   trade_date: '',
   max_near_pct: 15,
   codes_text: '',
@@ -581,6 +600,7 @@ function handleSearch() {
 }
 
 function resetFilters() {
+  filters.scope = 'all'
   filters.near_threshold_pct = 5
   filters.relation = undefined
   filters.match_type = undefined
@@ -626,6 +646,7 @@ async function handleExportCsv() {
 }
 
 function openScanDialog() {
+  scanForm.scope = filters.scope || 'all'
   scanForm.trade_date = filters.trade_date || ''
   scanForm.max_near_pct = 15
   scanForm.codes_text = ''
@@ -641,6 +662,7 @@ async function submitScan() {
       .filter(Boolean)
     const res = await smcMonthlyObserveService.triggerScan({
       trade_date: scanForm.trade_date || undefined,
+      scope: scanForm.scope,
       max_near_pct: scanForm.max_near_pct,
       stock_codes: codes.length ? codes : undefined,
     })
@@ -667,7 +689,9 @@ async function pollScanStatus() {
       if (wasRunning && !res.data.running) {
         stopPolling()
         scanBannerVisible.value = true
-        if (!res.data.error) {
+        if (res.data.error) {
+          ElMessage.error(res.data.message || `月线看涨 OB/FVG 扫描失败: ${res.data.error}`)
+        } else {
           ElMessage.success('月线看涨 OB/FVG 扫描完成')
           await refreshAll()
         }
@@ -713,8 +737,10 @@ async function refreshAll() {
 onMounted(async () => {
   await refreshAll()
   await pollScanStatus()
-  if (scanStatus.running) {
+  if (scanStatus.running || scanStatus.error) {
     scanBannerVisible.value = true
+  }
+  if (scanStatus.running) {
     startPolling()
   }
 })
