@@ -5361,11 +5361,16 @@ async def get_csb_strategy(
 # 统一垃圾股排雷过滤工具（供本模块内全部选股策略复用）
 # ---------------------------------------------------------------------------
 
-def build_trash_filter_config(overrides: Optional[Dict[str, Any]] = None):
-    """构建垃圾股排雷配置，支持按策略覆盖默认阈值。"""
+def build_trash_filter_config(
+    overrides: Optional[Dict[str, Any]] = None,
+    *,
+    preset: Optional[str] = None,
+):
+    """构建垃圾股排雷配置，支持 standard/strict 预设与按策略覆盖默认阈值。"""
     from backend_core.analysis.trash_stock_filter import TrashStockFilterConfig
 
-    cfg = TrashStockFilterConfig()
+    p = str(preset or "standard").strip().lower()
+    cfg = TrashStockFilterConfig.strict() if p == "strict" else TrashStockFilterConfig.standard()
     if isinstance(overrides, dict):
         for k, v in overrides.items():
             if hasattr(cfg, k) and v is not None:
@@ -5426,8 +5431,9 @@ def apply_trash_filter_to_screening_items(
 
 @router.get("/trash-filter/config")
 async def get_trash_filter_config():
-    """查询垃圾股排雷默认阈值与规则说明。"""
+    """查询垃圾股排雷默认阈值、分板块红线与规则说明。"""
     from dataclasses import asdict
+    from backend_core.analysis.trash_stock_filter import BOARD_RULES
 
     cfg = build_trash_filter_config()
     return JSONResponse(
@@ -5435,6 +5441,8 @@ async def get_trash_filter_config():
             "success": True,
             "default_mode": "hard",
             "supported_modes": ["hard", "shadow", "off"],
+            "supported_presets": ["standard", "strict"],
+            "board_rules": BOARD_RULES,
             "config": asdict(cfg),
         }
     )

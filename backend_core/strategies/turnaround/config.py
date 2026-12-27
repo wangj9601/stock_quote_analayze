@@ -42,7 +42,13 @@ DEFAULT_TURNAROUND_CONFIG: Dict[str, Any] = {
 
     # ---------------- 第一层：基本面硬排雷 ----------------
     "notice_lookback_days": 180,
-    "min_annual_revenue_yuan": 4e8,     # 可选扩展字段：扣除后营收/年营收 >= 4 亿元（给 3 亿退市红线留安全垫）
+    "min_annual_revenue_yuan": 4e8,     # 主板默认安全垫（给 3 亿退市红线留安全垫）
+    "board_min_annual_revenue_yuan": {  # 分板块安全垫（主板4亿 / 双创1.5亿 / 北交0.8亿）
+        "MAIN": 4.0e8,
+        "CYB": 1.5e8,
+        "KCB": 1.5e8,
+        "BJ": 0.8e8,
+    },
     "max_pledge_ratio_pct": 60.0,       # 可选扩展字段：大股东质押率 <= 60%
     "max_goodwill_equity_ratio_pct": 30.0,  # 可选扩展字段：商誉/净资产 <= 30%
     "max_debt_ratio_pct": 65.0,         # 可选扩展字段：资产负债率 <= 65%

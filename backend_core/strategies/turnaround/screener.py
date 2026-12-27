@@ -45,6 +45,7 @@ class TurnaroundScreener:
         """对单只股票执行完整四层评估（纯函数入口，便于回测/单测/外部调用）。"""
         fund = evaluate_turnaround_fundamentals(
             name=name,
+            code=code,
             fina_history=fina_history,
             notices=notices,
             extra_metrics=extra_metrics,

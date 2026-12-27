@@ -19,9 +19,32 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from backend_api.database import SessionLocal
-from backend_core.analysis.trash_stock_filter import apply_trash_stock_filter
+from backend_core.analysis.trash_stock_filter import (
+    TrashStockFilterConfig,
+    apply_trash_stock_filter,
+)
 
 logger = logging.getLogger(__name__)
+
+# 策略路径 → 默认排雷预设映射（未列出路径默认使用 standard；用户显式传 trash_preset 优先覆盖）
+_STRATEGY_PRESET_MAP: Dict[str, str] = {
+    "/api/screening/canslim": "strict",
+    "/api/stock/sepa/screen": "strict",
+}
+
+
+def resolve_trash_preset(path: str, query_params: Any) -> str:
+    """解析排雷预设：用户查询参数 trash_preset > 策略默认映射 > 全局默认 standard。"""
+    raw = query_params.get("trash_preset")
+    if raw is not None:
+        p = str(raw).strip().lower()
+        if p in ("standard", "strict"):
+            return p
+    norm_p = (path or "").rstrip("/")
+    for prefix, preset in _STRATEGY_PRESET_MAP.items():
+        if norm_p == prefix or norm_p.startswith(prefix + "/"):
+            return preset
+    return "standard"
 
 # 不需要拦截的非选股列表子路径
 _SCREENING_EXCLUDED_PREFIXES = (
@@ -251,10 +274,12 @@ class TrashStockFilterMiddleware(BaseHTTPMiddleware):
                 )
 
             asof_date = _extract_asof_date(payload, request.query_params)
+            preset = resolve_trash_preset(request.url.path, request.query_params)
+            cfg = TrashStockFilterConfig.strict() if preset == "strict" else TrashStockFilterConfig.standard()
             db = SessionLocal()
             try:
                 def _apply(items, **kwargs):
-                    return apply_trash_stock_filter(db, items, **kwargs)
+                    return apply_trash_stock_filter(db, items, config=cfg, **kwargs)
 
                 new_payload, stats = apply_trash_filter_to_payload(
                     payload,
@@ -273,11 +298,16 @@ class TrashStockFilterMiddleware(BaseHTTPMiddleware):
                     media_type="application/json",
                 )
 
+            stats["preset"] = preset
             new_bytes = json.dumps(new_payload, ensure_ascii=False, default=str).encode("utf-8")
             headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
             headers["X-Trash-Filter-Mode"] = mode
+            headers["X-Trash-Filter-Preset"] = preset
             headers["X-Trash-Filter-Blocked"] = str(stats.get("blocked_count", 0))
             headers["X-Trash-Filter-Warned"] = str(stats.get("warned_count", 0))
+            comp = stats.get("completeness_breakdown") or {}
+            incomplete_cnt = int(comp.get("partial", 0)) + int(comp.get("minimal", 0)) + int(comp.get("error", 0))
+            headers["X-Trash-Filter-Incomplete"] = str(incomplete_cnt)
             return Response(
                 content=new_bytes,
                 status_code=response.status_code,
@@ -286,4 +316,6 @@ class TrashStockFilterMiddleware(BaseHTTPMiddleware):
             )
         except Exception as e:
             logger.warning("TrashStockFilterMiddleware fail-open on %s: %s", request.url.path, e)
-            return await call_next(request)
+            fallback = await call_next(request)
+            fallback.headers["X-Trash-Filter-Degraded"] = "1"
+            return fallback

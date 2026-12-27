@@ -23,6 +23,10 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 
+from backend_core.analysis.fundamental_flags import cn_board_segment_of as _shared_cn_board_segment_of
+from backend_core.analysis.trash_stock_filter import _MAJOR_NOTICE_SQL_PATTERNS, _visibility_sql
+
+
 def norm_stock_code(code: Any) -> str:
     s = str(code or "").strip()
     if s.isdigit() and len(s) <= 6:
@@ -31,17 +35,8 @@ def norm_stock_code(code: Any) -> str:
 
 
 def cn_board_segment_of(code: str) -> str:
-    """A 股板块归类：MAIN / CYB / SZ_SME / KCB / BJ。"""
-    c = norm_stock_code(code)
-    if c.startswith(("688", "689")):
-        return "KCB"
-    if c.startswith(("300", "301")):
-        return "CYB"
-    if c.startswith("002"):
-        return "SZ_SME"
-    if c.startswith(("8", "4", "920")):
-        return "BJ"
-    return "MAIN"
+    """A 股板块归类：MAIN / CYB / SZ_SME / KCB / BJ（补齐创业板 302 前缀）。"""
+    return _shared_cn_board_segment_of(code)
 
 
 def filter_codes_by_cn_segments(
@@ -232,20 +227,21 @@ class TurnaroundDataLoader:
         asof_date: str,
         periods: int = 4,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """批量加载多期 `stock_fina_indicator`（按报告期倒序）。"""
+        """批量加载多期 `stock_fina_indicator`（按法定可见日 <= asof_date 截断，倒序）。"""
         if not codes:
             return {}
         asof_compact = asof_date[:10].replace("-", "")
+        vis_sql = _visibility_sql("end_date", "ann_date")
         result: Dict[str, List[Dict[str, Any]]] = {}
         try:
             stmt = text(
-                """
+                f"""
                 SELECT code, end_date, ann_date, eps, q_eps, basic_eps_yoy,
                        q_eps_yoy, q_profit_yoy, q_netprofit_yoy,
                        q_sales_yoy, roe, roe_waa
                 FROM stock_fina_indicator
                 WHERE code IN :codes
-                  AND end_date <= :asof_compact
+                  AND ({vis_sql}) <= :asof_compact
                 ORDER BY code, end_date DESC
                 """
             ).bindparams(bindparam("codes", expanding=True))
@@ -270,31 +266,70 @@ class TurnaroundDataLoader:
         codes: Sequence[str],
         asof_date: str,
         lookback_days: int = 180,
+        major_lookback_days: int = 365,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """批量加载近期公告标题用于排雷与积极事件加分。"""
+        """双窗口批量加载公告（365天重大治理先筛选 + 180天常规窗口，严格 <= asof_date）。"""
         if not codes:
             return {}
-        since = (date.fromisoformat(asof_date[:10]) - timedelta(days=int(lookback_days))).isoformat()
+        asof_iso = asof_date[:10]
+        asof_dt = date.fromisoformat(asof_iso)
+        since_reg = (asof_dt - timedelta(days=int(lookback_days))).isoformat()
+        since_major = (asof_dt - timedelta(days=max(int(lookback_days), int(major_lookback_days)))).isoformat()
+        major_like_clause = " OR ".join(f"notice_title LIKE :mp{i}" for i in range(len(_MAJOR_NOTICE_SQL_PATTERNS)))
+        major_like_params = {f"mp{i}": pat for i, pat in enumerate(_MAJOR_NOTICE_SQL_PATTERNS)}
         result: Dict[str, List[Dict[str, Any]]] = {}
         try:
-            stmt = text(
+            major_stmt = text(
+                f"""
+                SELECT code, notice_title, notice_type, publish_date
+                FROM stock_notice_report
+                WHERE code IN :codes
+                  AND SUBSTRING(CAST(publish_date AS TEXT), 1, 10) >= :since_major
+                  AND SUBSTRING(CAST(publish_date AS TEXT), 1, 10) <= :asof_date
+                  AND ({major_like_clause})
+                ORDER BY code, publish_date DESC
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            major_rows = db.execute(
+                major_stmt,
+                {
+                    "codes": list(codes),
+                    "since_major": since_major,
+                    "asof_date": asof_iso,
+                    **major_like_params,
+                },
+            ).mappings().all()
+            seen_per_code: Dict[str, set] = {}
+            for r in major_rows:
+                c = norm_stock_code(r["code"])
+                bucket = result.setdefault(c, [])
+                seen = seen_per_code.setdefault(c, set())
+                t = str(r.get("notice_title") or "").strip()
+                if len(bucket) < 20 and t and t not in seen:
+                    seen.add(t)
+                    bucket.append(dict(r))
+
+            reg_stmt = text(
                 """
                 SELECT code, notice_title, notice_type, publish_date
                 FROM stock_notice_report
                 WHERE code IN :codes
-                  AND publish_date >= :since
-                  AND publish_date <= :asof_date
+                  AND SUBSTRING(CAST(publish_date AS TEXT), 1, 10) >= :since
+                  AND SUBSTRING(CAST(publish_date AS TEXT), 1, 10) <= :asof_date
                 ORDER BY code, publish_date DESC
                 """
             ).bindparams(bindparam("codes", expanding=True))
-            rows = db.execute(
-                stmt,
-                {"codes": list(codes), "since": since, "asof_date": asof_date[:10]},
+            reg_rows = db.execute(
+                reg_stmt,
+                {"codes": list(codes), "since": since_reg, "asof_date": asof_iso},
             ).mappings().all()
-            for r in rows:
+            for r in reg_rows:
                 c = norm_stock_code(r["code"])
                 bucket = result.setdefault(c, [])
-                if len(bucket) < 40:
+                seen = seen_per_code.setdefault(c, set())
+                t = str(r.get("notice_title") or "").strip()
+                if len(bucket) < 60 and t and t not in seen:
+                    seen.add(t)
                     bucket.append(dict(r))
         except Exception as e:
             logger.debug("turnaround notice load skipped: %s", e)
@@ -312,18 +347,16 @@ class TurnaroundDataLoader:
         asof_date: str,
         periods: int = 4,
     ) -> Dict[str, Dict[str, Any]]:
-        """批量加载 `stock_financial_risk_snapshot` 并转换为 `extra_metrics` 字典。
-
-        表不存在或某股票无数据时自动降级跳过，不影响主筛查流程。
-        """
+        """批量加载 `stock_financial_risk_snapshot`（按法定可见日 <= asof_date 截断，且保证 4 期年报）。"""
         if not codes:
             return {}
         asof_compact = asof_date[:10].replace("-", "")
+        vis_sql = _visibility_sql("report_date", "ann_date")
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         try:
             stmt = text(
-                """
-                SELECT code, report_date, report_type,
+                f"""
+                SELECT code, report_date, ann_date, report_type,
                        total_revenue, revenue, deducted_revenue,
                        operating_cost, gross_margin_pct,
                        operating_cash_flow, total_assets, total_liabilities,
@@ -333,7 +366,7 @@ class TurnaroundDataLoader:
                        pledge_ratio, audit_opinion, is_non_standard_audit
                 FROM stock_financial_risk_snapshot
                 WHERE code IN :codes
-                  AND report_date <= :asof_compact
+                  AND ({vis_sql}) <= :asof_compact
                 ORDER BY code, report_date DESC
                 """
             ).bindparams(bindparam("codes", expanding=True))
@@ -341,7 +374,7 @@ class TurnaroundDataLoader:
             for r in rows:
                 c = norm_stock_code(r["code"])
                 bucket = grouped.setdefault(c, [])
-                if len(bucket) < max(4, periods * 2):
+                if len(bucket) < max(12, periods * 3):
                     bucket.append(dict(r))
         except Exception as e:
             logger.debug("turnaround financial risk snapshot load skipped: %s", e)

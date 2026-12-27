@@ -3637,19 +3637,63 @@ class StockFinancialRiskSnapshot(Base):
     debt_to_asset_ratio = Column(Float, nullable=True)
     monetary_funds = Column(Float, nullable=True)
     short_term_debt = Column(Float, nullable=True)
+    non_current_liab_due_1y = Column(Float, nullable=True)
+    short_bond_payable = Column(Float, nullable=True)
+    long_term_debt = Column(Float, nullable=True)
+    interest_bearing_debt = Column(Float, nullable=True)
     accounts_receivable = Column(Float, nullable=True)
+    other_receivables = Column(Float, nullable=True)
+    other_receivables_source = Column(String(24), nullable=True)
     inventory = Column(Float, nullable=True)
     goodwill = Column(Float, nullable=True)
     goodwill_to_net_assets_ratio = Column(Float, nullable=True)
 
+    # 财务费用利息（严格锁定财务费用-利息收入/费用）
+    interest_income = Column(Float, nullable=True)
+    interest_expense = Column(Float, nullable=True)
+
     # 现金流量表（单位：元）
     operating_cash_flow = Column(Float, nullable=True)
 
-    # 治理 / 审计 / 质押
+    # 治理 / 审计 / 质押（审计标记三态：True 非标 / False 标准 / None 未知）
     pledge_ratio = Column(Float, nullable=True)  # %
     audit_opinion = Column(String(64), nullable=True)
-    is_non_standard_audit = Column(Boolean, nullable=True, default=False)
+    is_non_standard_audit = Column(Boolean, nullable=True)
+    internal_control_opinion = Column(String(64), nullable=True)
+    is_non_standard_ic_audit = Column(Boolean, nullable=True)
+    audit_ann_date = Column(String(8), nullable=True)
 
+    update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class StockPledgeRatioHistory(Base):
+    """A 股股权质押比例历史表（中登口径：全公司质押股数占总股本比例）。"""
+
+    __tablename__ = "stock_pledge_ratio_history"
+
+    code = Column(StockCodeTextPK(), primary_key=True, index=True)
+    trade_date = Column(String(8), primary_key=True)  # YYYYMMDD 中登统计交易日
+    pledge_ratio = Column(Float, nullable=True)       # %
+    pledge_count = Column(Integer, nullable=True)
+    pledge_shares = Column(Float, nullable=True)
+    update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class StockEarningsForecast(Base):
+    """A 股业绩预告历史表（保留公告日与多次修正记录，支撑 1 月/4 月日历效应排雷）。"""
+
+    __tablename__ = "stock_earnings_forecast"
+
+    code = Column(StockCodeTextPK(), primary_key=True, index=True)
+    report_date = Column(String(8), primary_key=True)
+    ann_date = Column(String(8), primary_key=True)
+    forecast_type = Column(String(32), primary_key=True, default="")
+    predict_indicator = Column(String(64), primary_key=True, default="")
+    change_pct_min = Column(Float, nullable=True)
+    change_pct_max = Column(Float, nullable=True)
+    predict_amount_min = Column(Float, nullable=True)
+    predict_amount_max = Column(Float, nullable=True)
+    summary = Column(Text, nullable=True)
     update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 

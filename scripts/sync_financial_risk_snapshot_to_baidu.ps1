@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # 一键将阿里云 stock_financial_risk_snapshot 表数据同步到百度云 PostgreSQL（幂等 upsert，不触发外部 API）
 # 用法（仓库根目录）：
 #   powershell -ExecutionPolicy Bypass -File .\scripts\sync_financial_risk_snapshot_to_baidu.ps1
@@ -31,9 +31,13 @@ cols = [
     "total_revenue", "revenue", "deducted_revenue", "operating_cost", "gross_margin_pct",
     "total_profit", "net_profit", "deducted_net_profit",
     "total_assets", "total_liabilities", "net_assets", "debt_to_asset_ratio",
-    "monetary_funds", "short_term_debt", "accounts_receivable", "inventory",
-    "goodwill", "goodwill_to_net_assets_ratio", "operating_cash_flow",
+    "monetary_funds", "short_term_debt",
+    "non_current_liab_due_1y", "short_bond_payable", "long_term_debt", "interest_bearing_debt",
+    "accounts_receivable", "other_receivables", "other_receivables_source", "inventory",
+    "goodwill", "goodwill_to_net_assets_ratio",
+    "interest_income", "interest_expense", "operating_cash_flow",
     "pledge_ratio", "audit_opinion", "is_non_standard_audit",
+    "internal_control_opinion", "is_non_standard_ic_audit", "audit_ann_date",
 ]
 db = SessionLocal()
 rows = db.execute(text(f"SELECT {', '.join(cols)} FROM stock_financial_risk_snapshot ORDER BY code, report_date")).fetchall()
@@ -66,16 +70,23 @@ cols = [
     "total_revenue", "revenue", "deducted_revenue", "operating_cost", "gross_margin_pct",
     "total_profit", "net_profit", "deducted_net_profit",
     "total_assets", "total_liabilities", "net_assets", "debt_to_asset_ratio",
-    "monetary_funds", "short_term_debt", "accounts_receivable", "inventory",
-    "goodwill", "goodwill_to_net_assets_ratio", "operating_cash_flow",
+    "monetary_funds", "short_term_debt",
+    "non_current_liab_due_1y", "short_bond_payable", "long_term_debt", "interest_bearing_debt",
+    "accounts_receivable", "other_receivables", "other_receivables_source", "inventory",
+    "goodwill", "goodwill_to_net_assets_ratio",
+    "interest_income", "interest_expense", "operating_cash_flow",
     "pledge_ratio", "audit_opinion", "is_non_standard_audit",
+    "internal_control_opinion", "is_non_standard_ic_audit", "audit_ann_date",
 ]
 float_cols = {
     "total_revenue", "revenue", "deducted_revenue", "operating_cost", "gross_margin_pct",
     "total_profit", "net_profit", "deducted_net_profit",
     "total_assets", "total_liabilities", "net_assets", "debt_to_asset_ratio",
-    "monetary_funds", "short_term_debt", "accounts_receivable", "inventory",
-    "goodwill", "goodwill_to_net_assets_ratio", "operating_cash_flow", "pledge_ratio",
+    "monetary_funds", "short_term_debt",
+    "non_current_liab_due_1y", "short_bond_payable", "long_term_debt", "interest_bearing_debt",
+    "accounts_receivable", "other_receivables", "inventory",
+    "goodwill", "goodwill_to_net_assets_ratio",
+    "interest_income", "interest_expense", "operating_cash_flow", "pledge_ratio",
 }
 upsert_sql = text(f"""
     INSERT INTO stock_financial_risk_snapshot ({', '.join(cols)}, update_time)

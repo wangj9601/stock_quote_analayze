@@ -113,6 +113,12 @@
         const rawCode = row.code || row.stock_code || row.symbol || row.ts_code || '';
         const code = normalizeCode(rawCode);
         if (!code) return null;
+        const cov = row.trash_data_coverage && typeof row.trash_data_coverage === 'object'
+            ? row.trash_data_coverage
+            : null;
+        const completeness = String(
+            row.trash_data_completeness || (cov && cov.completeness) || (cov && cov.has_risk_snapshot ? 'partial' : 'minimal')
+        ).toLowerCase();
         return {
             code,
             name: String(row.name || row.stock_name || row.sec_name || '').trim(),
@@ -122,9 +128,8 @@
             trash_hard_blocked: Boolean(row.trash_hard_blocked),
             trash_block_reasons: Array.isArray(row.trash_block_reasons) ? row.trash_block_reasons : [],
             trash_risk_flags: Array.isArray(row.trash_risk_flags) ? row.trash_risk_flags : [],
-            trash_data_coverage: row.trash_data_coverage && typeof row.trash_data_coverage === 'object'
-                ? row.trash_data_coverage
-                : null,
+            trash_data_completeness: completeness,
+            trash_data_coverage: cov,
         };
     }
 
@@ -184,6 +189,11 @@
         const hardBlocked = Boolean(row && row.trash_hard_blocked);
         const flags = Array.isArray(row && row.trash_risk_flags) ? row.trash_risk_flags : [];
         const blockReasons = Array.isArray(row && row.trash_block_reasons) ? row.trash_block_reasons : [];
+        const cov = (row && row.trash_data_coverage && typeof row.trash_data_coverage === 'object')
+            ? row.trash_data_coverage
+            : {};
+        const comp = String((row && row.trash_data_completeness) || cov.completeness || 'full').toLowerCase();
+        const isIncomplete = comp !== 'full';
 
         let text = '✓ 排雷通过';
         let levelCls = 'none';
@@ -196,13 +206,25 @@
         } else if (lv === 'low') {
             text = 'ℹ 风险提示';
             levelCls = 'low';
+        } else if (isIncomplete) {
+            text = comp === 'error' ? '? 排雷降级' : '? 数据待补';
+            levelCls = 'incomplete';
+        }
+        if (lv !== 'none' && isIncomplete) {
+            text += ' · 数据不全';
         }
 
         const tipLines = [];
         const label = (row && row.trash_risk_label) || (
             lv === 'high' ? '高风险' : lv === 'medium' ? '中度风险' : lv === 'low' ? '低风险提示' : '无显著排雷信号'
         );
-        tipLines.push(`排雷评级：${label}${score > 0 ? `（风险分 ${score}）` : ''}`);
+        const compLabel = comp === 'full' ? '完整' : comp === 'partial' ? '部分缺失' : comp === 'error' ? '查询降级' : '仅盘面/公告初筛';
+        tipLines.push(`排雷评级：${label}${score > 0 ? `（风险分 ${score}）` : ''} · 数据完整度：${compLabel}`);
+        if (cov.board_label) {
+            const mvTxt = cov.total_mv_yuan != null ? ` · 总市值 ${(cov.total_mv_yuan / 1e8).toFixed(1)}亿` : '';
+            const amtTxt = cov.avg_amount_20d_yuan != null ? ` · 20日均额 ${(cov.avg_amount_20d_yuan / 1e4).toFixed(0)}万` : '';
+            tipLines.push(`板块：${cov.board_label}${mvTxt}${amtTxt}`);
+        }
         if (blockReasons.length) {
             tipLines.push(`红线原因：${blockReasons.join('；')}`);
         }
@@ -215,12 +237,14 @@
                 tipLines.push(`… 共 ${flags.length} 项风险提示，点击查看全部`);
             }
         } else if (lv === 'none') {
-            tipLines.push('未触发 ST/连亏/高负债/高商誉/退市红线等垃圾股信号');
+            tipLines.push(isIncomplete
+                ? '暂未触发已覆盖项风险，但财务快照/审计/市值等部分数据待补齐'
+                : '未触发 ST/退市红线/连亏/高负债/高商誉/非标审计等垃圾股信号');
         }
         tipLines.push('点击查看该股排雷明细');
 
         const code = normalizeCode(row && (row.code || row.stock_code || row.symbol));
-        const sig = `${code}|${levelCls}|${score}|${flags.length}|${hardBlocked ? 1 : 0}`;
+        const sig = `${code}|${levelCls}|${comp}|${score}|${flags.length}|${hardBlocked ? 1 : 0}`;
         return { text, levelCls, tip: tipLines.join('\n'), code, sig };
     }
 
@@ -265,7 +289,7 @@
         const hint = document.getElementById('trashFilterHint');
         if (hint) {
             if (mode === 'hard') {
-                hint.textContent = '默认开启：硬剔除 ST/退市红线/连亏/高负债(>80%)/高商誉(>30%)，每只保留标的同步标注排雷状态';
+                hint.textContent = '默认开启：分板块硬剔除 ST/面值/市值/营收退市红线与高危财务雷，同步标注风险等级与数据完整度';
             } else if (mode === 'shadow') {
                 hint.textContent = '仅风险打标：保留全部结果并在每只股票旁标注垃圾股风险等级，不直接剔除';
             } else {
@@ -432,6 +456,17 @@
                 color: #047857;
                 border-color: rgba(16, 185, 129, 0.28);
                 font-weight: 500;
+            }
+            .trash-risk-badge--incomplete {
+                background: #f1f5f9;
+                color: #475569;
+                border-color: rgba(100, 116, 139, 0.35);
+                font-weight: 500;
+            }
+            body.ops-map .trash-risk-badge--incomplete {
+                background: rgba(148, 163, 184, 0.16);
+                color: #cbd5e1;
+                border-color: rgba(148, 163, 184, 0.38);
             }
             body.ops-map .trash-risk-badge--high {
                 background: rgba(239, 68, 68, 0.20);
@@ -611,12 +646,20 @@
         if (!rec) return;
         const meta = buildBadgeMeta(rec);
         const cov = rec.trash_data_coverage || {};
+        const comp = String(rec.trash_data_completeness || cov.completeness || 'minimal').toLowerCase();
+        const compLabel = comp === 'full' ? '完整' : comp === 'partial' ? '部分缺失' : comp === 'error' ? '查询降级' : '仅盘面/公告初筛';
         const covTags = [
-            cov.has_risk_snapshot ? '财报快照:有' : '财报快照:缺',
+            `完整度:${compLabel}`,
+            cov.board_label ? `板块:${cov.board_label}` : null,
+            cov.total_mv_yuan != null ? `总市值:${(cov.total_mv_yuan / 1e8).toFixed(2)}亿` : '总市值:缺',
+            cov.avg_amount_20d_yuan != null ? `20日均额:${(cov.avg_amount_20d_yuan / 1e4).toFixed(0)}万` : '20日均额:缺',
+            cov.has_risk_snapshot ? `财报快照:有(${cov.annual_snapshot_years || 0}期年报)` : '财报快照:缺',
             cov.has_fina_indicator ? '财务指标:有' : '财务指标:缺',
             cov.has_notice_risk ? '公告风险:有' : '公告风险:无异常',
-            cov.has_quote ? '行情:有' : '行情:缺',
-        ];
+        ].filter(Boolean);
+        const missingList = Array.isArray(cov.missing_items) && cov.missing_items.length
+            ? `<div class="trash-modal-empty">缺失项：${escHtml(cov.missing_items.join('、'))}</div>`
+            : '';
 
         const flagsHtml = rec.trash_risk_flags.length
             ? `<ul class="trash-modal-list">${rec.trash_risk_flags.map(f => {
@@ -631,7 +674,9 @@
                     </div>
                 </li>`;
             }).join('')}</ul>`
-            : `<div class="trash-modal-empty">未触发任何垃圾股排雷风险项（ST / 退市红线 / 连续亏损 / 高负债 / 高商誉 / 负净资产等均正常）。</div>`;
+            : `<div class="trash-modal-empty">${comp === 'full'
+                ? '未触发任何垃圾股排雷风险项（ST / 退市红线 / 连续亏损 / 高负债 / 高商誉 / 负净资产 / 审计意见等均正常）。'
+                : '当前已覆盖维度未触发风险项，但部分财务/治理数据缺失，请谨慎核查。'}</div>`;
 
         const blockHtml = rec.trash_block_reasons.length
             ? `<div class="trash-modal-section">
@@ -656,6 +701,7 @@
             <div class="trash-modal-section">
                 <h4>排雷数据覆盖情况</h4>
                 <div class="trash-modal-kv">${covTags.map(t => `<span>${escHtml(t)}</span>`).join('')}</div>
+                ${missingList}
             </div>
         `;
         openModal(`${rec.code} ${rec.name || ''} · 垃圾股排雷提示`, bodyHtml);

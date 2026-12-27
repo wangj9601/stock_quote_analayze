@@ -37,11 +37,11 @@ def is_st_name(name: Optional[str]) -> bool:
 
 
 def cn_board_segment_of(code: str) -> str:
-    """A 股板块归类：MAIN / CYB / SZ_SME / KCB / BJ。"""
+    """A 股板块归类：MAIN / CYB / SZ_SME / KCB / BJ（补齐创业板 302 前缀）。"""
     c = norm_stock_code(code)
     if c.startswith(("688", "689")):
         return "KCB"
-    if c.startswith(("300", "301")):
+    if c.startswith(("300", "301", "302")):
         return "CYB"
     if c.startswith("002"):
         return "SZ_SME"

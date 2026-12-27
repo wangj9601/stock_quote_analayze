@@ -13,6 +13,20 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+from backend_core.analysis.fundamental_flags import (
+    detect_cn_board,
+    scan_notice_risks,
+    strip_notice_stock_prefix,
+)
+
+# 各板块困境反转营收安全垫默认配置（在法定红线上留安全余量）
+_BOARD_TURNAROUND_MIN_REV_YUAN: Dict[str, float] = {
+    "MAIN": 4.0e8,
+    "CYB": 1.5e8,
+    "KCB": 1.5e8,
+    "BJ": 0.8e8,
+}
+
 # 高风险公告关键词（一票否决）
 HIGH_RISK_NOTICE_KEYWORDS = (
     "立案",
@@ -99,43 +113,57 @@ def _is_st_name(name: Optional[str]) -> bool:
 
 
 def _scan_notices(notices: Sequence[Dict[str, Any]]) -> Dict[str, List[Dict[str, str]]]:
+    """复用统一防误杀公告扫描器（去简称前缀 + 单关键词精准豁免），同时识别审计变更与积极反转公告。"""
     high_risks: List[Dict[str, str]] = []
     audit_switches: List[Dict[str, str]] = []
     medium_risks: List[Dict[str, str]] = []
     positives: List[Dict[str, str]] = []
-    seen = set()
+    seen_pos = set()
+    seen_audit = set()
 
+    # 1. 复用共享防误杀扫描器识别高危与中度风险（解决反向误杀与复合公告漏报）
+    scanned = scan_notice_risks(notices or [], max_items=16)
+    for item in scanned:
+        sev = str(item.get("severity") or "").lower()
+        etype = str(item.get("event_type") or "")
+        entry = {
+            "keyword": str(item.get("keyword") or ""),
+            "title": str(item.get("title") or ""),
+            "publish_date": str(item.get("publish_date") or ""),
+        }
+        if etype == "audit_change":
+            body = strip_notice_stock_prefix(entry["title"])
+            if any(k in body for k in AUDIT_SWITCH_KEYWORDS):
+                seen_audit.add(entry["title"])
+                audit_switches.append(entry)
+                continue
+        if sev == "high":
+            high_risks.append(entry)
+        elif sev == "medium":
+            medium_risks.append(entry)
+
+    # 2. 独立扫描审计变更精确词与积极反转加分公告
     for row in notices or []:
         title = str(row.get("notice_title") or row.get("title") or "").strip()
-        if not title or title in seen:
+        if not title:
             continue
+        body = strip_notice_stock_prefix(title)
         pdate = str(row.get("publish_date") or "")[:10]
 
-        kw = next((k for k in HIGH_RISK_NOTICE_KEYWORDS if k in title), None)
-        if kw:
-            seen.add(title)
-            high_risks.append({"keyword": kw, "title": title, "publish_date": pdate})
-            continue
+        if title not in seen_audit:
+            kw = next((k for k in AUDIT_SWITCH_KEYWORDS if k in body), None)
+            if kw:
+                seen_audit.add(title)
+                audit_switches.append({"keyword": kw, "title": title, "publish_date": pdate})
 
-        kw = next((k for k in AUDIT_SWITCH_KEYWORDS if k in title), None)
-        if kw:
-            seen.add(title)
-            audit_switches.append({"keyword": kw, "title": title, "publish_date": pdate})
-            continue
-
-        kw = next((k for k in POSITIVE_NOTICE_KEYWORDS if k in title), None)
-        if kw:
-            seen.add(title)
-            positives.append({"keyword": kw, "title": title, "publish_date": pdate})
-            continue
-
-        kw = next((k for k in MEDIUM_RISK_NOTICE_KEYWORDS if k in title), None)
-        if kw:
-            seen.add(title)
-            medium_risks.append({"keyword": kw, "title": title, "publish_date": pdate})
+        if title not in seen_pos:
+            kw = next((k for k in POSITIVE_NOTICE_KEYWORDS if k in body), None)
+            if kw:
+                seen_pos.add(title)
+                positives.append({"keyword": kw, "title": title, "publish_date": pdate})
 
     return {
-        "high_risks": high_risks[:6],
+        "high_risks": high_risks[:8],
         "audit_switches": audit_switches[:4],
         "medium_risks": medium_risks[:6],
         "positives": positives[:6],
@@ -161,6 +189,7 @@ def _extract_roe(row: Dict[str, Any]) -> Optional[float]:
 def evaluate_turnaround_fundamentals(
     *,
     name: str,
+    code: str = "",
     fina_history: Optional[Sequence[Dict[str, Any]]] = None,
     notices: Optional[Sequence[Dict[str, Any]]] = None,
     extra_metrics: Optional[Dict[str, Any]] = None,
@@ -214,7 +243,13 @@ def evaluate_turnaround_fundamentals(
     if rev is None:
         rev = _to_float(ext.get("annual_revenue_yuan"))
     if rev is not None:
-        min_rev = float(cfg.get("min_annual_revenue_yuan", 4e8))
+        board = detect_cn_board(code) if code else "MAIN"
+        board_rev_map = cfg.get("board_min_annual_revenue_yuan") or _BOARD_TURNAROUND_MIN_REV_YUAN
+        cfg_min_rev = cfg.get("min_annual_revenue_yuan")
+        if code and board in board_rev_map and (cfg_min_rev is None or float(cfg_min_rev) == 4e8):
+            min_rev = float(board_rev_map[board])
+        else:
+            min_rev = float(cfg_min_rev if cfg_min_rev is not None else 4e8)
         if rev < min_rev:
             veto_reasons.append(f"营收逼近退市红线（{rev / 1e8:.2f}亿 < {min_rev / 1e8:.1f}亿）")
         else:
