@@ -49,6 +49,50 @@ export interface VetoListResp {
   items: VetoStockItem[]
 }
 
+export interface RiskSnapshotSummaryResp {
+  success: boolean
+  total_stocks: number
+  non_standard_audit_count: number
+  high_pledge_count: number
+  high_other_rece_count: number
+  severe_cash_debt_count: number
+  high_goodwill_count: number
+  neg_net_assets_count: number
+  latest_annual_report_date?: string | null
+  pledge_latest_date?: string | null
+  opinion_breakdown: Array<{ opinion: string; count: number }>
+}
+
+export interface RiskSnapshotItem {
+  code: string
+  name: string
+  industry: string
+  board_segment: string
+  annual_report_date?: string | null
+  audit_opinion?: string | null
+  is_non_standard_audit?: boolean | null
+  audit_ann_date?: string | null
+  latest_report_date?: string | null
+  revenue_yi?: number | null
+  deducted_net_profit_yi?: number | null
+  net_assets_yi?: number | null
+  debt_to_asset_ratio?: number | null
+  ib_debt_ratio?: number | null
+  cash_to_short_debt?: number | null
+  goodwill_to_net_assets_ratio?: number | null
+  other_rece_ratio?: number | null
+  pledge_ratio?: number | null
+  pledge_trade_date?: string | null
+}
+
+export interface RiskSnapshotListResp {
+  success: boolean
+  total: number
+  page: number
+  page_size: number
+  items: RiskSnapshotItem[]
+}
+
 export const turnaroundApi = {
   getStatus() {
     return apiService.get<any>(`${PREFIX}/status`)
@@ -67,6 +111,20 @@ export const turnaroundApi = {
     page_size?: number
   }) {
     return apiService.get<VetoListResp>(`${PREFIX}/veto-stocks`, { params })
+  },
+  getRiskSnapshotSummary() {
+    return apiService.get<RiskSnapshotSummaryResp>(`${PREFIX}/risk-snapshot-summary`)
+  },
+  listRiskSnapshots(params: {
+    only_non_standard_audit?: boolean
+    audit_opinion?: string
+    risk_filter?: string
+    board_segments?: string
+    keyword?: string
+    page?: number
+    page_size?: number
+  }) {
+    return apiService.get<RiskSnapshotListResp>(`${PREFIX}/risk-snapshots`, { params })
   },
   triggerPrecompute(body?: {
     asof_date?: string
