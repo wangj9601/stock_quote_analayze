@@ -213,6 +213,11 @@ const routes = [
         component: () => import('@/views/MonitoringView.vue')
       },
       {
+        path: 'scheduled-jobs',
+        name: 'ScheduledJobs',
+        component: () => import('@/views/ScheduledJobsView.vue')
+      },
+      {
         path: 'models',
         name: 'Models',
         component: () => import('@/views/ModelsView.vue')
