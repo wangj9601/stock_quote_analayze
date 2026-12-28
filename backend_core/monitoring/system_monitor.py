@@ -243,10 +243,31 @@ class SystemMonitor:
                 # 5. 更新服务状态
                 self._update_service_status()
 
+                try:
+                    from backend_core.job_manager import heartbeat
+
+                    heartbeat.report_daemon_status(
+                        ["system_monitor", "pvfrs_monitor"],
+                        "completed",
+                        f"采样完成，共记录 {len(batch)} 项指标",
+                    )
+                except Exception:
+                    pass
+
                 self._sleep_interruptible(_MONITOR_INTERVAL_SEC)
 
             except Exception as e:
                 logger.error(f"监控循环异常: {e}")
+                try:
+                    from backend_core.job_manager import heartbeat
+
+                    heartbeat.report_daemon_status(
+                        ["system_monitor", "pvfrs_monitor"],
+                        "failed",
+                        f"采样异常: {e}",
+                    )
+                except Exception:
+                    pass
                 time.sleep(10)
 
     def _collect_system_metrics(self) -> Dict[str, float]:

@@ -381,6 +381,33 @@ def execute_run(
         db.close()
 
 
+def execute_external(
+    run_id: str,
+    fn: Callable[[], Any],
+    session_factory: Optional[Callable] = None,
+) -> str:
+    """执行由所属进程提供的外部可调用对象（如 notify 的推送），无子进程/强杀。"""
+    if session_factory is None:
+        from backend_core.database.db import SessionLocal as session_factory
+    db = session_factory()
+    try:
+        if not claim_run(db, run_id):
+            cur = db.get(ScheduledJobRun, run_id)
+            return cur.status if cur else "missing"
+        run = db.get(ScheduledJobRun, run_id)
+        job = db.get(ScheduledJob, run.job_id)
+        try:
+            result = fn()
+        except Exception:
+            err = traceback.format_exc()
+            status = _finish(db, run, job, "failed", error=err[-2000:])
+            _alert(db, run, job)
+            return status
+        return _finish(db, run, job, "completed", summary="" if result is None else str(result)[:2000] or "执行完成")
+    finally:
+        db.close()
+
+
 def _alert(db, run, job) -> None:
     try:
         from backend_core.job_manager.alert import send_failure_alert

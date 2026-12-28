@@ -758,6 +758,18 @@ def _env_bool(k: str, default: bool = True) -> bool:
     return v in ("1", "true", "yes", "y", "on")
 
 
+def _legacy_cron_enabled() -> bool:
+    """JOB_MANAGER_ENABLED=true（默认）时由 job_manager 接管独立定时任务，不再硬编码注册。"""
+    try:
+        from backend_core.job_manager import job_manager_enabled
+
+        if job_manager_enabled():
+            return False
+    except Exception:
+        pass
+    return _env_bool("ENABLE_LEGACY_COLLECTION_CRON", True)
+
+
 def _resolve_optional_project_path(rel_or_abs: str) -> str:
     """相对路径相对于项目根目录（与 load_dotenv 同一根目录）解析。"""
     p = (rel_or_abs or "").strip()
@@ -926,7 +938,7 @@ def _register_gms_signal_precompute_jobs():
     )
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_gms_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_gms_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -968,7 +980,7 @@ def _register_urt_signal_precompute_jobs():
     )
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_urt_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_urt_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -996,7 +1008,7 @@ def _register_sbbr_signal_precompute_jobs():
     logging.info("已注册 SBBR 信号预计算任务（ENABLE_SBBR_PRECOMPUTE=true）19:30")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_sbbr_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_sbbr_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1035,7 +1047,7 @@ def _register_rpe_signal_precompute_jobs():
     logging.info("已注册 RPE 信号预计算任务（ENABLE_RPE_PRECOMPUTE=true）19:40")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_rpe_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_rpe_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1063,7 +1075,7 @@ def _register_csb_signal_precompute_jobs():
     logging.info("已注册 CSB 信号预计算任务（ENABLE_CSB_PRECOMPUTE=true）19:50")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_csb_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_csb_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1091,7 +1103,7 @@ def _register_smc_strategy_signal_precompute_jobs():
     logging.info("已注册 SMC 策略信号预计算任务（ENABLE_SMC_STRATEGY_PRECOMPUTE=true）19:58")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_smc_strategy_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_smc_strategy_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1121,7 +1133,7 @@ def _register_smc_monthly_observe_jobs():
     logging.info("已注册 SMC 月线看涨 OB/FVG 观察定时任务（ENABLE_SMC_MONTHLY_OBSERVE=true）20:15")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_smc_monthly_observe_jobs()
 else:
     logging.info('跳过 _register_smc_monthly_observe_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1149,12 +1161,12 @@ def _register_sepa_signal_precompute_jobs():
     logging.info("已注册 SEPA 信号预计算任务（ENABLE_SEPA_PRECOMPUTE=true）20:05")
 
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     _register_sepa_signal_precompute_jobs()
 else:
     logging.info('跳过 _register_sepa_signal_precompute_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
 
-if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+if _legacy_cron_enabled():
     scheduler.add_job(collect_akshare_realtime, 'cron',
         day_of_week=_cron('SCHED_AKSHARE_REALTIME_DOW', 'mon-fri'),
         hour=_cron('SCHED_AKSHARE_REALTIME_HOUR', '15'),
@@ -1198,7 +1210,7 @@ if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
         )
 
 
-    if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+    if _legacy_cron_enabled():
         _register_triple_volume_observe_jobs()
     else:
         logging.info('跳过 _register_triple_volume_observe_jobs()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1223,7 +1235,7 @@ if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
         minute=_cron_int('SCHED_CN_BOARD_HISTORICAL_MINUTE', 10),
         id='cn_board_historical')
     # 晚间 20:30 板块历史补拉已迁移至采集流程「同花顺板块历史晚间补拉」（cn_board_historical 节点）统一调度
-    if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+    if _legacy_cron_enabled():
         _register_industry_board_constituents_job()
     else:
         logging.info('跳过 _register_industry_board_constituents_job()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1236,7 +1248,7 @@ if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
             id='akshare_turnover_rate')
     else:
         logging.info("AKShare 历史换手率定时采集未注册（默认关闭，需设置 SCHED_AKSHARE_TURNOVER_ENABLED=true 启用）")
-    if _env_bool('ENABLE_LEGACY_COLLECTION_CRON', True):
+    if _legacy_cron_enabled():
         _register_stock_shares_job()
     else:
         logging.info('跳过 _register_stock_shares_job()（ENABLE_LEGACY_COLLECTION_CRON=false）')
@@ -1447,6 +1459,18 @@ if __name__ == "__main__":
         sys.exit(0)
 
     _resume_workflow_from_env()
+    try:
+        from backend_core.job_manager import job_manager_enabled
+
+        if job_manager_enabled():
+            from backend_core.job_manager.sync import start_core_job_manager
+
+            start_core_job_manager(scheduler)
+            logging.info("已启用 job_manager 独立定时任务管理与热同步")
+        else:
+            logging.info("JOB_MANAGER_ENABLED=false，使用旧版硬编码定时任务注册")
+    except Exception as e:
+        logging.error("初始化 job_manager 失败: %s", e, exc_info=True)
     logging.info("启动定时采集任务...")
     try:
         scheduler.start()

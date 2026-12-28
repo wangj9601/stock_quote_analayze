@@ -128,3 +128,20 @@ def seed_daemon_and_notify_jobs(db: Session, env: Optional[Mapping[str, str]] = 
         added += 1
     db.commit()
     return added
+
+def ensure_tables_and_seed(seed_builtin: bool = True) -> None:
+    """建表并幂等 seed；多进程并发首次 seed 的唯一键冲突会被吞掉（对方已写入）。"""
+    from sqlalchemy.exc import IntegrityError
+
+    from backend_core.database.db import SessionLocal, engine
+    from backend_core.models.scheduled_job import create_tables
+
+    create_tables(engine)
+    for fn in ((seed_builtin_jobs, seed_daemon_and_notify_jobs) if seed_builtin else (seed_daemon_and_notify_jobs,)):
+        db = SessionLocal()
+        try:
+            fn(db)
+        except IntegrityError:
+            db.rollback()
+        finally:
+            db.close()

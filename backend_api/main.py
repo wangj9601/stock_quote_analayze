@@ -1608,6 +1608,18 @@ async def startup_event():
             logger.info("系统监控后台线程已启动")
         except Exception as e:
             logger.warning(f"⚠ 系统监控后台线程启动失败: {e}")
+
+        # 初始化定时任务与节点管理表、幂等 seed 并启动 api-daemon 心跳
+        try:
+            from backend_core.job_manager import heartbeat as _jm_hb
+            from backend_core.job_manager.seed import ensure_tables_and_seed
+            from backend_core.models.scheduled_job import NODE_API
+
+            ensure_tables_and_seed(seed_builtin=True)
+            _jm_hb.start_heartbeat_thread(NODE_API)
+            logger.info("定时任务与节点管理（api-daemon 心跳）已启动")
+        except Exception as e:
+            logger.warning(f"⚠ 定时任务与节点管理初始化失败（不影响 API 启动）: {e}")
             
     except Exception as e:
         logger.error(f"数据库初始化失败: {str(e)}")

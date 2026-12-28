@@ -107,6 +107,8 @@ class PushScheduler:
                 self.refresh_interval_minutes,
             )
 
+            self._install_job_manager_bridge()
+
             logger.info(f"调度器启动完成，已调度 {len(self.get_scheduled_jobs())} 个任务")
             
         except Exception as e:
@@ -145,6 +147,64 @@ class PushScheduler:
                 logger.info("自动刷新：添加推送任务 %s", push_time)
             except Exception as e:
                 logger.warning("自动刷新：添加任务失败 %s: %s", push_time, e)
+
+        try:
+            from backend_core.database.db import SessionLocal
+            from backend_core.job_manager.sync import sync_external_push_jobs
+
+            _db = SessionLocal()
+            try:
+                sync_external_push_jobs(_db, sorted(desired_times), weekend=self.enable_weekend_push)
+            finally:
+                _db.close()
+        except Exception as e:
+            logger.debug("同步推送时间点到定时任务表失败（不影响推送）: %s", e)
+
+    def _install_job_manager_bridge(self) -> None:
+        """向定时任务与节点管理模块上报 notify-scheduler 心跳，并响应管理端手动触发。"""
+        try:
+            from backend_core.job_manager import heartbeat
+            from backend_core.job_manager.seed import ensure_tables_and_seed
+            from backend_core.job_manager.sync import JobSyncer, POLL_INTERVAL
+            from backend_core.models.scheduled_job import NODE_NOTIFY
+
+            ensure_tables_and_seed(seed_builtin=False)
+
+            def _external_runner(job_key: str):
+                if job_key == "push_config_refresh":
+                    return lambda: (self._refresh_push_jobs_from_config() or "推送配置已刷新")
+                if job_key.startswith("push_job_") and len(job_key) == 13:
+                    hhmm = job_key[9:]
+                    push_time = f"{hhmm[:2]}:{hhmm[2:]}"
+                    return lambda: (self._execute_push_job(push_time) or f"已触发推送 {push_time}")
+                return None
+
+            syncer = JobSyncer(self.scheduler, NODE_NOTIFY, external_runner=_external_runner)
+            self._job_syncer = syncer
+            self.scheduler.add_job(
+                syncer.poll_commands,
+                trigger=IntervalTrigger(seconds=POLL_INTERVAL, timezone="Asia/Shanghai"),
+                id="job_manager_notify_poll",
+                name="定时任务手动指令轮询(notify)",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            self.scheduler.add_job(
+                lambda: heartbeat.beat(
+                    NODE_NOTIFY,
+                    meta={"scheduled_push_jobs": len(self.get_scheduled_jobs())},
+                ),
+                trigger=IntervalTrigger(seconds=heartbeat.HEARTBEAT_INTERVAL, timezone="Asia/Shanghai"),
+                id="job_manager_notify_heartbeat",
+                name="调度节点心跳上报(notify)",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            heartbeat.beat(NODE_NOTIFY, meta={"scheduled_push_jobs": len(self.get_scheduled_jobs())})
+        except Exception as e:
+            logger.warning("挂载 notify job_manager 桥接失败（不影响推送）: %s", e)
     
     def stop(self):
         """
