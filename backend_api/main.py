@@ -448,6 +448,13 @@ except ImportError as e:
     print(f"collection_workflow_router 导入失败: {e}")
     collection_workflow_router = None
 
+try:
+    from .admin.scheduled_jobs_routes import router as scheduled_jobs_router
+    print("scheduled_jobs_router 导入成功")
+except ImportError as e:
+    print(f"scheduled_jobs_router 导入失败: {e}")
+    scheduled_jobs_router = None
+
 # 尝试导入股票分析路由
 try:
     from .stock.stock_analysis_routes import router as stock_analysis_router
@@ -874,6 +881,7 @@ _include_router(app, news_router, "新闻")
 _include_router(app, stock_news_router, "个股资讯")
 _include_router(app, data_collection_router, "数据采集")
 _include_router(app, collection_workflow_router, "采集流程")
+_include_router(app, scheduled_jobs_router, "定时任务与节点管理")
 _include_router(app, stock_analysis_router, "股票分析")
 _include_router(app, board_analysis_router, "板块分析")
 _include_router(app, index_analysis_router, "指数分析")
