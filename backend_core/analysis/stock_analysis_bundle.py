@@ -987,7 +987,20 @@ def _build_trade_plan(
         "market_context": market_context if isinstance(market_context, dict) else None,
         "fundamental_flags": fundamental_flags if isinstance(fundamental_flags, dict) else None,
         "odds_profile": odds_profile,
+        "trash_filter": None,
     }
+    try:
+        from backend_core.analysis.trash_stock_filter import evaluate_stock_trash_detail
+
+        ctx["trash_filter"] = evaluate_stock_trash_detail(
+            db,
+            code=code,
+            name=name or "",
+            asof_date=trade_date or (strategy_pack or {}).get("trade_date"),
+        )
+    except Exception as e:
+        logger.debug("evaluate_stock_trash_detail skip code=%s: %s", code, e)
+        ctx["trash_filter"] = None
     plan = build_integrated_trade_plan(ctx)
     return {
         "ok": True,

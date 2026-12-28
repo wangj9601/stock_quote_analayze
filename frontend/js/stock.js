@@ -1439,7 +1439,7 @@ const StockPage = {
         if (!this.stockCode) return;
         try {
             if (typeof StockAnalysisPanel === 'undefined') {
-                await this._loadScriptOnce('js/stock_analysis_panel.js?v=20261023-flowtip');
+                await this._loadScriptOnce('js/stock_analysis_panel.js?v=20261228-trash-detail');
             }
             if (!window.StockAnalysisPanel) {
                 throw new Error('StockAnalysisPanel 未加载');

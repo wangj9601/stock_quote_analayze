@@ -14,8 +14,8 @@
     <link rel="stylesheet" href="css/ops-responsive.css">
     <link rel="stylesheet" href="css/stock.css?v=20261031-margin-read">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
-    <link rel="stylesheet" href="css/analysis.css?v=20261213-monthly-smc">
-    <link rel="stylesheet" href="css/stock-ops.css?v=20261113-auction-polish">
+    <link rel="stylesheet" href="css/analysis.css?v=20261228-trash-detail">
+    <link rel="stylesheet" href="css/stock-ops.css?v=20261228-trash-detail">
     <script>
         (function () {
             try {
@@ -26,7 +26,7 @@
         })();
     </script>
     <!-- ECharts 改为页面脚本按需加载（ensureEchartsLoaded），避免阻塞首屏 HTML -->
-    <link rel="stylesheet" href="css/ops-surfaces.css?v=20261031-margin-read">
+    <link rel="stylesheet" href="css/ops-surfaces.css?v=20261228-trash-detail">
 </head>
 
 <body class="ops-map" data-channel="quotes">
@@ -503,7 +503,7 @@
 
                     // 动态加载JS文件
                     const script = document.createElement('script');
-                    script.src = jsFile + '?v=20261113-auction-polish';
+                    script.src = jsFile + '?v=20261228-trash-detail';
                     script.onload = function () {
                         console.log(`${jsFile} 加载完成`);
                         // JS文件加载完成后，初始化StockPage
@@ -520,7 +520,7 @@
                     console.error('判断股票类型失败:', result.message);
                     // 默认加载A股JS
                     const script = document.createElement('script');
-                    script.src = 'js/stock.js?v=20261113-auction-polish';
+                    script.src = 'js/stock.js?v=20261228-trash-detail';
                     script.onload = function () {
                         if (typeof StockPage !== 'undefined' && StockPage.init) {
                             StockPage.init();
@@ -532,7 +532,7 @@
                 console.error('判断股票类型异常:', error);
                 // 异常时默认加载A股JS
                 const script = document.createElement('script');
-                script.src = 'js/stock.js?v=20261031-margin-read';
+                script.src = 'js/stock.js?v=20261228-trash-detail';
                 script.onload = function () {
                     if (typeof StockPage !== 'undefined' && StockPage.init) {
                         StockPage.init();

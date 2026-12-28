@@ -1840,3 +1840,51 @@ def filter_codes_exclude_trash(
         else:
             kept.append(raw)
     return kept, blocked_map
+
+
+_TRASH_DETAIL_KEYS = (
+    "code",
+    "trash_risk_level",
+    "trash_risk_label",
+    "trash_risk_score",
+    "trash_hard_blocked",
+    "trash_block_reasons",
+    "trash_risk_flags",
+    "trash_data_completeness",
+    "trash_data_coverage",
+)
+
+
+def evaluate_stock_trash_detail(
+    db: Session,
+    *,
+    code: str,
+    name: str = "",
+    asof_date: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """个股详情用：按选股页同一套垃圾股排雷引擎打标，不剔除标的。"""
+    code_s = str(code or "").strip().upper()
+    if code_s.endswith((".SH", ".SZ", ".BJ")):
+        code_s = code_s[:-3]
+    for prefix in ("SH", "SZ", "BJ"):
+        if code_s.startswith(prefix) and len(code_s) > len(prefix):
+            code_s = code_s[len(prefix):]
+            break
+    if not code_s or not is_cn_a_share_code(code_s):
+        return None
+    try:
+        rows, _stats = apply_trash_stock_filter(
+            db,
+            [{"code": code_s, "name": name or ""}],
+            mode="shadow",
+            asof_date=asof_date,
+        )
+    except Exception as exc:
+        logger.warning("evaluate_stock_trash_detail failed code=%s: %s", code_s, exc)
+        return None
+    if not rows:
+        return None
+    row = rows[0] if isinstance(rows[0], dict) else {}
+    if not row.get("trash_risk_level") and not row.get("trash_risk_flags"):
+        return None
+    return {k: row.get(k) for k in _TRASH_DETAIL_KEYS}

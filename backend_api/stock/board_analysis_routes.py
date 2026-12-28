@@ -700,7 +700,32 @@ def post_stock_integrated_trade_plan(
             "pattern": snapshots.get("pattern"),
             "swing": snapshots.get("swing"),
             "gann": snapshots.get("gann"),
+            "fundamental_flags": None,
+            "trash_filter": None,
         }
+        try:
+            from backend_core.analysis.fundamental_flags import compute_fundamental_flags
+
+            ctx["fundamental_flags"] = compute_fundamental_flags(
+                db,
+                code=code_n,
+                name=resolved.get("name") or "",
+                market="CN",
+                asof=trade_date,
+            )
+        except Exception:
+            logger.debug("trade-plan fundamental enrich skip code=%s", code_n)
+        try:
+            from backend_core.analysis.trash_stock_filter import evaluate_stock_trash_detail
+
+            ctx["trash_filter"] = evaluate_stock_trash_detail(
+                db,
+                code=code_n,
+                name=resolved.get("name") or "",
+                asof_date=trade_date,
+            )
+        except Exception:
+            logger.debug("trade-plan trash enrich skip code=%s", code_n)
         plan = build_integrated_trade_plan(ctx)
         return {
             "success": True,

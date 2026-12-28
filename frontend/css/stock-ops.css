@@ -382,6 +382,22 @@ body.ops-map .ssa-plan-list--exit {
     color: var(--ops-gold) !important;
 }
 
+body.ops-map .ssa-plan-risk-block {
+    border-top-color: rgba(217, 226, 236, 0.12) !important;
+}
+body.ops-map .ssa-plan-risk-head,
+body.ops-map .ssa-plan-risk-flags {
+    color: var(--ops-ink) !important;
+}
+body.ops-map .ssa-plan-risk-meta,
+body.ops-map .ssa-plan-risk-block-reason,
+body.ops-map .ssa-plan-risk-sev {
+    color: var(--ops-ink-muted) !important;
+}
+body.ops-map .ssa-plan-risk-sev--high { color: var(--color-rise) !important; }
+body.ops-map .ssa-plan-risk-sev--medium { color: var(--ops-gold) !important; }
+body.ops-map .ssa-plan-risk-sev--positive { color: var(--color-fall) !important; }
+
 body.ops-map .ssa-plan-badge {
     border-radius: 1px !important;
     background: rgba(217, 226, 236, 0.06) !important;

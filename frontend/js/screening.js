@@ -95,7 +95,7 @@ const ScreeningPage = {
         urt: ['js/urt_score_detail.js', 'js/board_roles_panel.js'],
         rpe: ['js/rpe_score_detail.js', 'js/rpe_screening.js?v=20261123-no-fallback', 'js/board_roles_panel.js'],
         sbbr: ['js/sbbr_score_detail.js', 'js/sbbr_screening.js?v=20261129-single-calc', 'js/board_roles_panel.js'],
-        csb: ['js/csb_score_detail.js?v=20261007-csb', 'js/csb_screening.js?v=20261017-lazy-panels', 'js/board_roles_panel.js'],
+        csb: ['js/csb_score_detail.js?v=20261007-csb', 'js/csb_screening.js?v=20261228-csb-rebind', 'js/board_roles_panel.js'],
         smc: ['js/smc_score_detail.js?v=20261216-pattern-zh', 'js/smc_screening.js?v=20261217-cfgname', 'js/board_roles_panel.js'],
         sepa: ['js/sepa_screening.js?v=20261031-sepa'],
         cupb: ['js/cupb_screening.js?v=20261115-cupb-nolimit'],
@@ -186,7 +186,11 @@ const ScreeningPage = {
         if (document.getElementById(`${strategy}-content`)) return;
         const host = document.getElementById('strategy-panel-host');
         if (!host) throw new Error('选股面板容器不存在');
-        host.textContent = '';
+        // 只清加载占位，保留已挂载策略面板。独立脚本（CSB 等）只在首次加载时 bind，
+        // 若切走时拆掉面板，切回来脚本不会重跑，刷新筛选会变成没反应。
+        if (!host.querySelector('.strategy-content')) {
+            host.textContent = '';
+        }
         const res = await fetch(`partials/screening/${strategy}.html`);
         if (!res.ok) throw new Error('策略面板加载失败');
         const html = await res.text();
@@ -235,6 +239,9 @@ const ScreeningPage = {
         }
         if (strategy === 'turnaround' && window.TurnaroundScreening && typeof window.TurnaroundScreening.init === 'function') {
             window.TurnaroundScreening.init();
+        }
+        if (strategy === 'csb' && window.CsbScreening && typeof window.CsbScreening.init === 'function') {
+            window.CsbScreening.init();
         }
         if (strategy === 'one-yang-three-lines' && !this._oneYangWidgetsReady) {
             this._oneYangWidgetsReady = true;

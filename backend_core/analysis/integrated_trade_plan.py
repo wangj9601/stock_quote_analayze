@@ -1391,6 +1391,7 @@ def build_integrated_trade_plan(ctx: Dict[str, Any]) -> Dict[str, Any]:
         "signal_checks": signal_checks,
         "market_context": market_context_summary,
         "fundamental_flags": fundamental_summary,
+        "trash_filter": ctx.get("trash_filter") if isinstance(ctx.get("trash_filter"), dict) else None,
         "odds_profile": odds_profile,
         "conflicts": conflicts,
         "evidence": evidence,

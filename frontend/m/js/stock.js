@@ -5,6 +5,52 @@
     'use strict';
 
     var esc = function (s) { return win.MFormat.escapeHtml(s); };
+
+    function renderPlanRiskHtml(plan) {
+        if (!plan || typeof plan !== 'object') return '';
+        var parts = [];
+        var tf = plan.trash_filter && typeof plan.trash_filter === 'object' ? plan.trash_filter : null;
+        var ff = plan.fundamental_flags && typeof plan.fundamental_flags === 'object' ? plan.fundamental_flags : null;
+        if (tf) {
+            var flags = Array.isArray(tf.trash_risk_flags) ? tf.trash_risk_flags : [];
+            var flagTxt = flags.map(function (f) { return (f && f.label) || ''; }).filter(Boolean).join('；');
+            var cov = tf.trash_data_coverage && typeof tf.trash_data_coverage === 'object' ? tf.trash_data_coverage : {};
+            var comp = String(tf.trash_data_completeness || cov.completeness || '').toLowerCase();
+            var compLabel = comp === 'full' ? '完整' : comp === 'partial' ? '部分缺失' : comp === 'error' ? '查询降级' : '仅盘面/公告初筛';
+            var missing = Array.isArray(cov.missing_items) ? cov.missing_items.filter(Boolean) : [];
+            parts.push('<div class="m-pa-note"><strong>垃圾股排雷：</strong>' +
+                esc(tf.trash_risk_label || tf.trash_risk_level || '--') +
+                ' · 风险分 ' + esc(tf.trash_risk_score != null ? tf.trash_risk_score : '--') +
+                ' · 完整度 ' + esc(compLabel) +
+                (cov.board_label ? ' · ' + esc(cov.board_label) : '') +
+                (tf.trash_hard_blocked ? ' · 命中硬过滤红线' : '') +
+                (flagTxt ? '<br>' + esc(flagTxt) : '') +
+                (Array.isArray(tf.trash_block_reasons) && tf.trash_block_reasons.length
+                    ? '<br>硬过滤红线：' + esc(tf.trash_block_reasons.join('；'))
+                    : '') +
+                (missing.length ? '<br>缺失项：' + esc(missing.join('、')) : '') +
+                '</div>');
+        }
+        if (ff) {
+            var ffFlags = Array.isArray(ff.flags) ? ff.flags : [];
+            var ffTxt = ffFlags.map(function (f) { return (f && f.label) || ''; }).filter(Boolean).join('；');
+            var fina = ff.fina && typeof ff.fina === 'object' ? ff.fina : null;
+            var finaTxt = '';
+            if (fina) {
+                var bits = [];
+                if (fina.end_date) bits.push('报告期 ' + fina.end_date);
+                if (fina.roe != null) bits.push('ROE ' + Number(fina.roe).toFixed(1) + '%');
+                if (fina.q_profit_yoy != null) bits.push('净利同比 ' + Number(fina.q_profit_yoy).toFixed(1) + '%');
+                finaTxt = bits.join(' · ');
+            }
+            parts.push('<div class="m-pa-note"><strong>基本面排雷：</strong>' +
+                esc(ff.risk_label || ff.risk_level || '--') +
+                (finaTxt ? ' · ' + esc(finaTxt) : '') +
+                (ffTxt ? '<br>' + esc(ffTxt) : '') +
+                '</div>');
+        }
+        return parts.join('');
+    }
     var params = new URLSearchParams(win.location.search || '');
     var stockCode = (params.get('code') || params.get('symbol') || '').trim();
     var stockName = (params.get('name') || '').trim();
@@ -471,6 +517,7 @@
                     '<div class="m-kv-item"><span class="m-kv-key">信心</span><span class="m-kv-val">' + esc(plan.confidence || '--') + '</span></div>' +
                 '</div>' +
                 (notes.length ? '<div class="m-pa-note">' + notes.map(function (n) { return esc(n); }).join('<br>') + '</div>' : '') +
+                renderPlanRiskHtml(plan) +
                 '<p class="m-pa-note">' + esc(plan.disclaimer || '规则模板，非投资建议。') + '</p></div>';
         } else {
             html += '<div class="m-card" style="padding:12px;margin-bottom:10px;"><div class="m-card-title">综合交易计划</div><div class="m-state-desc">' + esc((tp && tp.error) || '暂无综合交易计划') + '</div></div>';

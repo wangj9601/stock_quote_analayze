@@ -513,8 +513,41 @@
     }
     const ff = plan.fundamental_flags && typeof plan.fundamental_flags === 'object' ? plan.fundamental_flags : null;
     if (ff) {
-      const fl = (Array.isArray(ff.flags) ? ff.flags : []).slice(0, 3).map((x) => x.label).filter(Boolean).join('；');
-      rows.push(['基本面排雷', cell(ff.risk_label || ff.risk_level), fl]);
+      const flags = Array.isArray(ff.flags) ? ff.flags : [];
+      const fl = flags.map((x) => {
+        const label = x && x.label ? String(x.label) : '';
+        const sev = x && x.severity ? String(x.severity) : '';
+        return label ? (sev ? `${label}[${sev}]` : label) : '';
+      }).filter(Boolean).join('；');
+      const fina = ff.fina && typeof ff.fina === 'object' ? ff.fina : null;
+      const finaTxt = fina
+        ? [
+            fina.end_date ? `报告期 ${fina.end_date}` : '',
+            fina.roe != null ? `ROE ${Number(fina.roe).toFixed(1)}%` : '',
+            fina.q_profit_yoy != null ? `净利同比 ${Number(fina.q_profit_yoy).toFixed(1)}%` : '',
+            fina.q_sales_yoy != null ? `营收同比 ${Number(fina.q_sales_yoy).toFixed(1)}%` : '',
+          ].filter(Boolean).join(' · ')
+        : '';
+      rows.push(['基本面排雷', cell(ff.risk_label || ff.risk_level), [fl, finaTxt].filter(Boolean).join('；')]);
+    }
+    const tf = plan.trash_filter && typeof plan.trash_filter === 'object' ? plan.trash_filter : null;
+    if (tf) {
+      const flags = Array.isArray(tf.trash_risk_flags) ? tf.trash_risk_flags : [];
+      const fl = flags.map((x) => (x && x.label ? String(x.label) : '')).filter(Boolean).join('；');
+      const cov = tf.trash_data_coverage && typeof tf.trash_data_coverage === 'object' ? tf.trash_data_coverage : {};
+      const extra = [
+        tf.trash_risk_score != null ? `风险分 ${tf.trash_risk_score}` : '',
+        tf.trash_data_completeness
+          ? `完整度 ${
+              ({ full: '完整', partial: '部分缺失', error: '查询降级' }[String(tf.trash_data_completeness)] || '仅盘面/公告初筛')
+            }`
+          : '',
+        cov.board_label ? `板块 ${cov.board_label}` : '',
+        Array.isArray(tf.trash_block_reasons) && tf.trash_block_reasons.length
+          ? `红线 ${tf.trash_block_reasons.join('；')}`
+          : '',
+      ].filter(Boolean).join(' · ');
+      rows.push(['垃圾股排雷', cell(tf.trash_risk_label || tf.trash_risk_level), [fl, extra].filter(Boolean).join('；')]);
     }
     const odds = plan.odds_profile && typeof plan.odds_profile === 'object' ? plan.odds_profile : null;
     if (odds && odds.available) {

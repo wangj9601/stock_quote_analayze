@@ -520,3 +520,37 @@ def test_p2_fundamental_flags_and_odds_profile():
     assert plan["confidence"] == "low"
     assert any("排雷" in c for c in plan["conflicts"])
     assert plan["odds_profile"]["source"] == "pending_backtest"
+
+
+def test_trade_plan_keeps_trash_filter_detail():
+    trash = {
+        "trash_risk_level": "low",
+        "trash_risk_label": "低风险提示",
+        "trash_risk_score": 10,
+        "trash_hard_blocked": False,
+        "trash_block_reasons": [],
+        "trash_risk_flags": [
+            {"code": "negative_roe", "severity": "low", "label": "ROE 为负（-2.2%）", "score": 10}
+        ],
+        "trash_data_completeness": "full",
+        "trash_data_coverage": {
+            "board_label": "主板",
+            "completeness": "full",
+            "has_risk_snapshot": True,
+            "annual_snapshot_years": 3,
+            "has_fina_indicator": True,
+            "has_notice_risk": False,
+            "total_mv_yuan": 1.2e10,
+            "avg_amount_20d_yuan": 3.5e7,
+            "missing_items": [],
+        },
+    }
+    plan = build_integrated_trade_plan(
+        {
+            "strategy_pack": _base_pack(),
+            "trash_filter": trash,
+        }
+    )
+    assert plan["trash_filter"]["trash_risk_score"] == 10
+    assert plan["trash_filter"]["trash_risk_flags"][0]["label"].startswith("ROE 为负")
+    assert plan["trash_filter"]["trash_data_coverage"]["board_label"] == "主板"

@@ -52,6 +52,113 @@ const StockTradePlan = {
         return 'ssa-plan-badge--conf-mid';
     },
 
+    severityLabel(sev) {
+        const s = String(sev || '').toLowerCase();
+        if (s === 'high') return '高风险';
+        if (s === 'medium') return '中度风险';
+        if (s === 'positive') return '偏正面';
+        if (s === 'low') return '提示';
+        return '提示';
+    },
+
+    completenessLabel(comp) {
+        const c = String(comp || '').toLowerCase();
+        if (c === 'full') return '完整';
+        if (c === 'partial') return '部分缺失';
+        if (c === 'error') return '查询降级';
+        return '仅盘面/公告初筛';
+    },
+
+    missingItemLabel(key) {
+        const map = {
+            financial_risk_snapshot: '财报快照',
+            annual_reports_3y: '近3年年报',
+            audit_opinion: '审计意见',
+            deducted_revenue: '扣非营收',
+            total_mv: '总市值',
+            pledge_ratio: '质押比例',
+            industry: '行业',
+        };
+        return map[key] || String(key || '');
+    },
+
+    renderFlagList(flags) {
+        const list = Array.isArray(flags) ? flags : [];
+        if (!list.length) return '';
+        return `<ul class="ssa-plan-risk-flags">${list.map((f) => {
+            const item = (f && typeof f === 'object') ? f : { label: f };
+            const label = item.label || '';
+            if (!label) return '';
+            const sev = String(item.severity || 'low').toLowerCase();
+            const score = item.score != null && Number.isFinite(Number(item.score))
+                ? `（+${Number(item.score)}分）`
+                : '';
+            return `<li><span class="ssa-plan-risk-sev ssa-plan-risk-sev--${this.esc(sev)}">${this.esc(this.severityLabel(sev))}</span> ${this.esc(label)}${this.esc(score)}</li>`;
+        }).join('')}</ul>`;
+    },
+
+    renderFundamentalDetail(ff) {
+        if (!ff || typeof ff !== 'object') return '';
+        const flagsHtml = this.renderFlagList(ff.flags);
+        const fina = ff.fina && typeof ff.fina === 'object' ? ff.fina : null;
+        const finaParts = [];
+        if (fina) {
+            if (fina.end_date) finaParts.push(`报告期 ${fina.end_date}`);
+            if (fina.roe != null) finaParts.push(`ROE ${Number(fina.roe).toFixed(1)}%`);
+            if (fina.q_profit_yoy != null) finaParts.push(`单季净利同比 ${Number(fina.q_profit_yoy).toFixed(1)}%`);
+            if (fina.q_sales_yoy != null) finaParts.push(`单季营收同比 ${Number(fina.q_sales_yoy).toFixed(1)}%`);
+            if (fina.basic_eps_yoy != null) finaParts.push(`EPS同比 ${Number(fina.basic_eps_yoy).toFixed(1)}%`);
+        }
+        const emptyHint = flagsHtml
+            ? ''
+            : '<p class="ssa-plan-muted">未触发 ST/退市、业绩大幅下滑、ROE 异常或重大风险公告。</p>';
+        return `<div class="ssa-plan-risk-block">` +
+            `<div class="ssa-plan-risk-head"><strong>基本面排雷：</strong>${this.esc(ff.risk_label || ff.risk_level || '--')}</div>` +
+            (finaParts.length ? `<p class="ssa-plan-risk-meta">${this.esc(finaParts.join(' · '))}</p>` : '') +
+            (flagsHtml || emptyHint) +
+            `</div>`;
+    },
+
+    renderTrashDetail(tf) {
+        if (!tf || typeof tf !== 'object') return '';
+        const cov = tf.trash_data_coverage && typeof tf.trash_data_coverage === 'object' ? tf.trash_data_coverage : {};
+        const comp = tf.trash_data_completeness || cov.completeness || '';
+        const score = tf.trash_risk_score != null ? tf.trash_risk_score : '--';
+        const hard = tf.trash_hard_blocked ? ' · 命中硬过滤红线' : '';
+        const meta = [];
+        if (cov.board_label) meta.push(`板块 ${cov.board_label}`);
+        if (cov.total_mv_yuan != null) meta.push(`总市值 ${(Number(cov.total_mv_yuan) / 1e8).toFixed(2)}亿`);
+        if (cov.avg_amount_20d_yuan != null) meta.push(`20日均额 ${(Number(cov.avg_amount_20d_yuan) / 1e4).toFixed(0)}万`);
+        const covTags = [
+            `完整度 ${this.completenessLabel(comp)}`,
+            cov.board_label ? `板块 ${cov.board_label}` : null,
+            cov.total_mv_yuan != null ? `总市值 ${(Number(cov.total_mv_yuan) / 1e8).toFixed(2)}亿` : '总市值 缺',
+            cov.avg_amount_20d_yuan != null ? `20日均额 ${(Number(cov.avg_amount_20d_yuan) / 1e4).toFixed(0)}万` : '20日均额 缺',
+            cov.has_risk_snapshot ? `财报快照 有（${cov.annual_snapshot_years || 0}期年报）` : '财报快照 缺',
+            cov.has_fina_indicator ? '财务指标 有' : '财务指标 缺',
+            cov.has_notice_risk ? '公告风险 有' : '公告风险 无异常',
+        ].filter(Boolean);
+        const missing = Array.isArray(cov.missing_items) ? cov.missing_items.filter(Boolean) : [];
+        const reasons = Array.isArray(tf.trash_block_reasons) ? tf.trash_block_reasons.filter(Boolean) : [];
+        const flags = Array.isArray(tf.trash_risk_flags) ? tf.trash_risk_flags : [];
+        const flagsHtml = this.renderFlagList(flags);
+        const emptyHint = flagsHtml
+            ? ''
+            : `<p class="ssa-plan-muted">${this.completenessLabel(comp) === '完整'
+                ? '未触发 ST / 退市红线 / 连续亏损 / 高负债 / 高商誉 / 负净资产 / 审计意见等风险项。'
+                : '当前已覆盖维度未触发风险项，但部分财务或治理数据缺失，请谨慎核查。'}</p>`;
+        return `<div class="ssa-plan-risk-block">` +
+            `<div class="ssa-plan-risk-head"><strong>垃圾股排雷：</strong>${this.esc(tf.trash_risk_label || tf.trash_risk_level || '--')}` +
+            ` · 风险分 ${this.esc(score)} / 100 · 数据完整度 ${this.esc(this.completenessLabel(comp))}${this.esc(hard)}</div>` +
+            (meta.length ? `<p class="ssa-plan-risk-meta">${this.esc(meta.join(' · '))}</p>` : '') +
+            (reasons.length ? `<p class="ssa-plan-risk-block-reason"><strong>硬过滤红线：</strong>${this.esc(reasons.join('；'))}</p>` : '') +
+            `<p class="ssa-plan-risk-meta">触发的风险明细（${this.esc(flags.length)} 项）</p>` +
+            (flagsHtml || emptyHint) +
+            `<p class="ssa-plan-risk-meta">${this.esc(covTags.join(' · '))}</p>` +
+            (missing.length ? `<p class="ssa-plan-muted">缺失项：${this.esc(missing.map((k) => this.missingItemLabel(k)).join('、'))}</p>` : '') +
+            `</div>`;
+    },
+
     render(host, pack) {
         if (!host) return;
         const plan = (pack && pack.plan) || pack;
@@ -119,6 +226,7 @@ const StockTradePlan = {
         const sc = plan.signal_checks && typeof plan.signal_checks === 'object' ? plan.signal_checks : {};
         const mc = plan.market_context && typeof plan.market_context === 'object' ? plan.market_context : {};
         const ff = plan.fundamental_flags && typeof plan.fundamental_flags === 'object' ? plan.fundamental_flags : null;
+        const tf = plan.trash_filter && typeof plan.trash_filter === 'object' ? plan.trash_filter : null;
         const gateItems = [];
         if (sc.rs && sc.rs.ok) {
             gateItems.push(`<li><strong>RS 强度：</strong>${this.esc(sc.rs.rs_rating)}（${this.esc(sc.rs.label || sc.rs.status)}）</li>`);
@@ -139,18 +247,8 @@ const StockTradePlan = {
         if (mc.sector && mc.sector.ok) {
             gateItems.push(`<li><strong>行业板块：</strong>${this.esc(mc.sector.board_name || '板块')} · ${this.esc(mc.sector.strength_label || mc.sector.strength)}</li>`);
         }
-        if (ff) {
-            const flagLabels = (Array.isArray(ff.flags) ? ff.flags : [])
-                .slice(0, 3)
-                .map((x) => x.label)
-                .filter(Boolean)
-                .join('；');
-            gateItems.push(
-                `<li><strong>基本面排雷：</strong>${this.esc(ff.risk_label || ff.risk_level || '--')}` +
-                (flagLabels ? `（${this.esc(flagLabels)}）` : '') +
-                `</li>`
-            );
-        }
+        const trashDetailHtml = this.renderTrashDetail(tf);
+        const fundDetailHtml = this.renderFundamentalDetail(ff);
         const odds = plan.odds_profile && typeof plan.odds_profile === 'object' ? plan.odds_profile : null;
         if (odds && odds.available) {
             const oParts = [];
@@ -164,8 +262,12 @@ const StockTradePlan = {
                 gateItems.push(`<li><strong>策略回测参考：</strong>${this.esc(oParts.join(' · '))}</li>`);
             }
         }
-        const gateHtml = gateItems.length
-            ? `<div class="ssa-plan-smc-notes"><div class="ssa-plan-smc-title">环境、资金与排雷校验</div><ul class="ssa-plan-list">${gateItems.join('')}</ul></div>`
+        const gateHtml = (gateItems.length || trashDetailHtml || fundDetailHtml)
+            ? `<div class="ssa-plan-smc-notes"><div class="ssa-plan-smc-title">环境、资金与排雷校验</div>` +
+              (gateItems.length ? `<ul class="ssa-plan-list">${gateItems.join('')}</ul>` : '') +
+              trashDetailHtml +
+              fundDetailHtml +
+              `</div>`
             : '';
 
         const maParts = [];

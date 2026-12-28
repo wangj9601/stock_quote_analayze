@@ -633,6 +633,41 @@ def test_phase3_earnings_forecast_and_calendar_window_weighting():
     assert r_jul["trash_risk_score"] == 35
 
 
+def test_evaluate_stock_trash_detail_uses_shadow_mode(monkeypatch):
+    from backend_core.analysis import trash_stock_filter as tsf
+
+    captured = {}
+
+    def fake_apply(db, items, **kwargs):
+        captured["mode"] = kwargs.get("mode")
+        captured["code"] = items[0]["code"]
+        row = dict(items[0])
+        row.update(
+            {
+                "trash_risk_level": "low",
+                "trash_risk_label": "低风险提示",
+                "trash_risk_score": 10,
+                "trash_hard_blocked": False,
+                "trash_block_reasons": [],
+                "trash_risk_flags": [
+                    {"severity": "low", "label": "ROE 为负（-2.2%）", "score": 10}
+                ],
+                "trash_data_completeness": "full",
+                "trash_data_coverage": {"board_label": "创业板", "missing_items": []},
+            }
+        )
+        return [row], {}
+
+    monkeypatch.setattr(tsf, "apply_trash_stock_filter", fake_apply)
+    out = tsf.evaluate_stock_trash_detail(None, code="SZ300750", name="示例")
+    assert captured["mode"] == "shadow"
+    assert captured["code"] == "300750"
+    assert out["trash_risk_score"] == 10
+    assert out["trash_risk_flags"][0]["label"].startswith("ROE 为负")
+    assert out["trash_data_coverage"]["board_label"] == "创业板"
+    assert tsf.evaluate_stock_trash_detail(None, code="00700") is None
+
+
 def test_phase3_middleware_strategy_preset_resolution():
     from backend_api.trash_filter_middleware import resolve_trash_preset
 

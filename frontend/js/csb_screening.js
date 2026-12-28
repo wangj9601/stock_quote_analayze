@@ -618,7 +618,8 @@
 
   function bind() {
     const root = document.getElementById('csb-content');
-    if (!root) return;
+    if (!root || root.dataset.csbBound === '1') return;
+    root.dataset.csbBound = '1';
 
     syncScopeUI();
     void loadObserveCodes();
@@ -675,6 +676,11 @@
       toggleDetail(rowIndex, detailBtn);
     });
   }
+
+  window.CsbScreening = {
+    init: bind,
+    refreshSignals,
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bind);

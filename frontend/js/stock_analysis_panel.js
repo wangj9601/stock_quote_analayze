@@ -2,7 +2,7 @@
  * 个股详情 · 嵌入式交易分析面板（复用 analysis 页 StockMultiStrategy 模块）
  */
 (function (global) {
-    const PANEL_ASSET_V = '20261226-p1';
+    const PANEL_ASSET_V = '20261228-trash-detail';
     const CORE_SCRIPT_DEPS = [
         'js/kde_levels_tool.js',
         'js/pattern_tool.js',

@@ -2403,6 +2403,41 @@ a.ba-stock-code-link:focus {
     padding: 0;
     border: none;
 }
+.ssa-plan-risk-block {
+    margin-top: 0.55rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid #e2e8f0;
+}
+.ssa-plan-risk-head {
+    font-size: 0.82rem;
+    color: #1e293b;
+    line-height: 1.45;
+}
+.ssa-plan-risk-meta,
+.ssa-plan-risk-block-reason {
+    margin: 0.25rem 0 0;
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.45;
+}
+.ssa-plan-risk-flags {
+    margin: 0.3rem 0 0 1.05rem;
+    padding: 0;
+    font-size: 0.8rem;
+    color: #334155;
+    line-height: 1.45;
+}
+.ssa-plan-risk-sev {
+    display: inline-block;
+    margin-right: 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #64748b;
+}
+.ssa-plan-risk-sev--high { color: #b91c1c; }
+.ssa-plan-risk-sev--medium { color: #b45309; }
+.ssa-plan-risk-sev--positive { color: #047857; }
 .ssa-plan-smc-item + .ssa-plan-smc-item {
     margin-top: 0.35rem;
     padding-top: 0.35rem;
