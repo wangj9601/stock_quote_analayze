@@ -1,8 +1,9 @@
 # backend_api/market_routes.py
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 from datetime import datetime
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 import logging
 import math
 import random
@@ -36,7 +37,23 @@ from backend_api.utils.industry_board_query import (
     fetch_industry_board_list_with_metrics,
     get_stock_membership_boards,
 )
-from backend_core.board_roles.service import fetch_board_roles_payload, extract_leader_mid_from_payload
+from backend_core.board_roles.service import (
+    fetch_board_roles_payload,
+    fetch_boards_roles_batch,
+    extract_leader_mid_from_payload,
+)
+
+MAX_BOARD_ROLES_BATCH = 200
+
+
+class BoardRolesBatchRequest(BaseModel):
+    board_codes: List[str] = Field(default_factory=list, description="板块代码列表")
+    board_code_source: str = Field(
+        DEFAULT_BOARD_CODE_SOURCE, description="板块代码来源，默认 tonghuashun"
+    )
+    board_names: Optional[dict] = Field(
+        None, description="可选：{board_code: board_name}，用于同花顺同名映射"
+    )
 
 
 
@@ -1562,6 +1579,67 @@ def _board_top_stocks_response(
             },
         }
     )
+
+
+@router.post("/industry_board/roles/batch")
+def post_industry_board_roles_batch(
+    body: BoardRolesBatchRequest = Body(...),
+    db: Session = Depends(get_db),
+):
+    """批量获取行业板龙头/中军摘要（上限 200 板，解析失败进入 missing_codes）。"""
+    return _handle_board_roles_batch("industry", body, db)
+
+
+@router.post("/concept_board/roles/batch")
+def post_concept_board_roles_batch(
+    body: BoardRolesBatchRequest = Body(...),
+    db: Session = Depends(get_db),
+):
+    """批量获取概念板龙头/中军摘要（上限 200 板，解析失败进入 missing_codes）。"""
+    return _handle_board_roles_batch("concept", body, db)
+
+
+def _handle_board_roles_batch(
+    board_type: str,
+    body: BoardRolesBatchRequest,
+    db: Session,
+):
+    raw_codes = [str(c or "").strip() for c in (body.board_codes or []) if str(c or "").strip()]
+    uniq_codes = list(dict.fromkeys(raw_codes))
+    if not uniq_codes:
+        return JSONResponse(
+            {"success": False, "message": "请提供至少一个板块代码"},
+            status_code=400,
+        )
+    if len(uniq_codes) > MAX_BOARD_ROLES_BATCH:
+        return JSONResponse(
+            {
+                "success": False,
+                "message": f"单次最多查询 {MAX_BOARD_ROLES_BATCH} 个板块，当前 {len(uniq_codes)} 个",
+            },
+            status_code=400,
+        )
+    try:
+        data = fetch_boards_roles_batch(
+            db,
+            board_type=board_type,
+            board_codes=uniq_codes,
+            board_code_source=body.board_code_source or DEFAULT_BOARD_CODE_SOURCE,
+            board_names=body.board_names if isinstance(body.board_names, dict) else None,
+        )
+        return JSONResponse({"success": True, "data": data})
+    except Exception as e:
+        tb = traceback.format_exc()
+        label = "概念板" if board_type == "concept" else "行业板"
+        return JSONResponse(
+            {
+                "success": False,
+                "message": f"批量获取{label}龙头/中军失败",
+                "error": str(e),
+                "traceback": tb,
+            },
+            status_code=500,
+        )
 
 
 @router.get("/industry_board/{board_code}/roles")

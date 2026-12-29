@@ -161,10 +161,10 @@ async def liquidity_pools(
     prd = str(period or "daily").strip().lower() or "daily"
 
     if src == "snapshot":
-        if mkt != "CN" or prd != "daily":
+        if mkt not in ("CN", "WATCHLIST") or prd != "daily":
             raise HTTPException(
                 400,
-                "读库快照一期仅支持 A股个股日线（market_type=CN, period=daily）；"
+                "读库快照一期仅支持 A股个股/系统自选股日线（market_type=CN|WATCHLIST, period=daily）；"
                 "其它市场/周期请改用 source=live 现算",
             )
         try:

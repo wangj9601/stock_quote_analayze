@@ -438,3 +438,127 @@ def test_smc_events_list_returns_up_to_3_active_obs_and_open_fvgs():
         assert it2["open_fvgs"][0]["low"] == 10.5
     finally:
         db.close()
+
+
+def test_smc_events_watchlist_market_type_filter():
+    from sqlalchemy import text
+
+    db = _make_sqlite_session()
+    db.execute(
+        text(
+            """
+            CREATE TABLE watchlist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                stock_code VARCHAR(32)
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "INSERT INTO watchlist (user_id, stock_code) VALUES "
+            "(1, 'SH600519'), (2, '600519'), (1, '00700.HK')"
+        )
+    )
+    upsert_smc_events(
+        db,
+        [
+            {
+                "code": "600519",
+                "name": "贵州茅台",
+                "market_type": "CN",
+                "period": "daily",
+                "trade_date": "2026-12-28",
+                "event_type": "choch",
+                "direction": "bullish",
+                "event_key": "choch_bullish",
+                "close": 1540.0,
+                "price_adjust": "qfq",
+            },
+            {
+                "code": "000001",
+                "name": "平安银行",
+                "market_type": "CN",
+                "period": "daily",
+                "trade_date": "2026-12-28",
+                "event_type": "bos",
+                "direction": "bearish",
+                "event_key": "bos_bearish",
+                "close": 10.5,
+                "price_adjust": "qfq",
+            },
+            {
+                "code": "00700",
+                "name": "腾讯控股",
+                "market_type": "HK",
+                "period": "daily",
+                "trade_date": "2026-12-28",
+                "event_type": "bos",
+                "direction": "bullish",
+                "event_key": "bos_bullish",
+                "close": 410.0,
+                "price_adjust": "qfq",
+            },
+            {
+                "code": "600519",
+                "name": "同名指数占位",
+                "market_type": "CN_IDX",
+                "period": "daily",
+                "trade_date": "2026-12-28",
+                "event_type": "bos",
+                "direction": "bearish",
+                "event_key": "bos_bearish",
+                "close": 3000.0,
+                "price_adjust": "none",
+            },
+        ],
+    )
+    db.commit()
+
+    app = FastAPI()
+    app.include_router(smc_router)
+    app.dependency_overrides[_require_admin] = lambda: object()
+
+    def _override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    client = TestClient(app)
+
+    try:
+        r_list = client.get("/api/admin/smc-events?market_type=WATCHLIST&period=daily")
+        assert r_list.status_code == 200
+        data = r_list.json()["data"]
+        assert data["total"] == 2
+        assert {it["code"] for it in data["items"]} == {"600519", "00700"}
+        assert {it["market_type"] for it in data["items"]} == {"CN", "HK"}
+        assert data["summary"]["total"] == 2
+        assert data["summary"]["bullish"] == 2
+
+        r_dates = client.get("/api/admin/smc-events/dates?market_type=WATCHLIST&period=daily")
+        assert r_dates.status_code == 200
+        dates = r_dates.json()["data"]["items"]
+        assert len(dates) == 1
+        assert dates[0]["trade_date"] == "2026-12-28"
+        assert dates[0]["total"] == 2
+
+        r_csv = client.get("/api/admin/smc-events/export?market_type=WATCHLIST&period=daily")
+        assert r_csv.status_code == 200
+        assert "600519" in r_csv.text
+        assert "00700" in r_csv.text
+        assert "000001" not in r_csv.text
+        assert "同名指数占位" not in r_csv.text
+
+        # 清空自选股后，安全返回空列表和空日期
+        db.execute(text("DELETE FROM watchlist"))
+        db.commit()
+        r_empty = client.get("/api/admin/smc-events?market_type=WATCHLIST&period=daily")
+        assert r_empty.status_code == 200
+        assert r_empty.json()["data"]["total"] == 0
+        assert r_empty.json()["data"]["items"] == []
+        r_empty_dates = client.get("/api/admin/smc-events/dates?market_type=WATCHLIST&period=daily")
+        assert r_empty_dates.status_code == 200
+        assert r_empty_dates.json()["data"]["items"] == []
+    finally:
+        db.close()

@@ -55,6 +55,12 @@ _GMS_WATCHLIST_PERMS = (
     "channel.analyze.tab.leader_mid.btn.gms_watchlist",
     # 兼容已有「加入交易观察」权限（交易观察侧已会同步策略观察股）
     "channel.analyze.tab.board.btn.observe",
+    "channel.analyze.tab.leader_mid.btn.observe",
+)
+
+_BOARD_OBSERVE_PERMS = (
+    "channel.analyze.tab.board.btn.observe",
+    "channel.analyze.tab.leader_mid.btn.observe",
 )
 
 
@@ -67,6 +73,48 @@ def _require_gms_strategy_watchlist_perm(db: Session, user: User) -> None:
             status_code=403,
             detail="无权限加入 GMS 策略观察股",
         )
+
+
+def _require_board_observe_perm(db: Session, user: User) -> None:
+    from backend_api.permissions import get_effective_permission_codes
+
+    codes = set(get_effective_permission_codes(db, user))
+    if not codes.intersection(_BOARD_OBSERVE_PERMS):
+        raise HTTPException(
+            status_code=403,
+            detail="无权限加入交易观察",
+        )
+
+
+class BoardSignalsPostRequest(BaseModel):
+    board_kind: str = Field(..., description="industry | concept")
+    board_code: Optional[str] = Field(None, description="单板代码")
+    board_codes: Optional[List[str]] = Field(None, description="多板代码列表（上限 200）")
+    board_code_source: str = Field("tonghuashun")
+    board_name: Optional[str] = None
+    strategies: Optional[List[str]] = Field(
+        None, description="策略列表：gms/urt/sbbr/rpe；空则默认全部"
+    )
+    include_gates: bool = Field(True, description="是否附带所选板块最新入场闸门快照")
+
+
+class LeaderMidSignalsPostRequest(BaseModel):
+    board_kind: str = Field(..., description="industry | concept")
+    board_code: Optional[str] = Field(None, description="单板代码或 all")
+    board_codes: Optional[List[str]] = Field(None, description="多板代码列表")
+    board_code_source: str = Field("tonghuashun")
+    board_name: Optional[str] = None
+    strategies: Optional[List[str]] = Field(
+        None, description="策略列表：gms/urt/sbbr/rpe；空则默认全部"
+    )
+    include_gates: bool = Field(True, description="是否附带所选板块最新入场闸门快照")
+    include_levels: bool = Field(True, description="是否同步计算 KDE/参考价位")
+    role_mode: str = Field("today", description="today（当日短线）| recent_5d（近5日主线回溯）")
+
+
+class LeaderMidLevelsPostRequest(BaseModel):
+    codes: List[str] = Field(default_factory=list, description="股票代码列表（上限 500）")
+    asof: Optional[str] = None
 
 
 def _parse_strategies(raw: Optional[str]) -> List[str]:
@@ -142,7 +190,10 @@ def get_board_signals(
             status_code=400,
         )
     try:
-        from backend_core.analysis.board_signals import collect_board_signals
+        from backend_core.analysis.board_signals import (
+            BoardSignalsLimitError,
+            collect_board_signals,
+        )
 
         data = collect_board_signals(
             db,
@@ -154,8 +205,65 @@ def get_board_signals(
             strategies=_parse_strategies(strategies),
         )
         return {"success": True, "data": data}
+    except BoardSignalsLimitError as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=400)
     except Exception as e:
         logger.exception("board-signals failed")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return JSONResponse(
+            {"success": False, "message": f"板块分析失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.post("/board-signals")
+def post_board_signals(
+    body: BoardSignalsPostRequest = Body(...),
+    db: Session = Depends(get_db),
+    _user: Optional[User] = Depends(get_current_user_optional),
+):
+    """POST 版板块多策略信号聚合（支持多板 JSON 传参、200 板与 3000 成分护栏）。"""
+    kind = (body.board_kind or "").strip().lower()
+    if kind not in ("industry", "concept"):
+        return JSONResponse(
+            {"success": False, "message": "board_kind 须为 industry 或 concept"},
+            status_code=400,
+        )
+    codes_list = [
+        str(c or "").strip() for c in (body.board_codes or []) if str(c or "").strip()
+    ]
+    codes_list = list(dict.fromkeys(codes_list))
+    single = (body.board_code or "").strip()
+    if not codes_list and not single:
+        return JSONResponse(
+            {"success": False, "message": "请提供 board_code 或 board_codes"},
+            status_code=400,
+        )
+    raw_strats = ",".join(body.strategies) if body.strategies else None
+    try:
+        from backend_core.analysis.board_signals import (
+            BoardSignalsLimitError,
+            collect_board_signals,
+        )
+
+        data = collect_board_signals(
+            db,
+            board_kind=kind,
+            board_code="" if codes_list else single,
+            board_codes=codes_list or None,
+            board_code_source=body.board_code_source or "tonghuashun",
+            board_name=body.board_name,
+            strategies=_parse_strategies(raw_strats),
+            include_gates=bool(body.include_gates),
+        )
+        return {"success": True, "data": data}
+    except BoardSignalsLimitError as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=400)
+    except Exception as e:
+        logger.exception("post board-signals failed")
         try:
             db.rollback()
         except Exception:
@@ -761,6 +869,7 @@ def get_leader_mid_signals(
     strategies: Optional[str] = Query(
         None, description="逗号分隔：gms,urt,sbbr,rpe；默认全部"
     ),
+    role_mode: str = Query("today", description="today（当日短线）| recent_5d（近5日主线回溯）"),
     db: Session = Depends(get_db),
     _user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -796,6 +905,7 @@ def get_leader_mid_signals(
             board_code_source=board_code_source,
             board_name=board_name,
             strategies=_parse_strategies(strategies),
+            role_mode=role_mode,
         )
         return {"success": True, "data": data}
     except Exception as e:
@@ -810,14 +920,117 @@ def get_leader_mid_signals(
         )
 
 
+@router.post("/leader-mid-signals")
+def post_leader_mid_signals(
+    body: LeaderMidSignalsPostRequest = Body(...),
+    db: Session = Depends(get_db),
+    _user: Optional[User] = Depends(get_current_user_optional),
+):
+    """POST 版龙头中军四策略命中查询（支持大批量板码、按需策略、可选两段式 levels）。"""
+    kind = (body.board_kind or "").strip().lower()
+    if kind not in ("industry", "concept"):
+        return JSONResponse(
+            {"success": False, "message": "board_kind 须为 industry 或 concept"},
+            status_code=400,
+        )
+    codes_list = [
+        str(c or "").strip() for c in (body.board_codes or []) if str(c or "").strip()
+    ]
+    codes_list = list(dict.fromkeys(codes_list))
+    single = (body.board_code or "").strip()
+    if not codes_list and not single:
+        return JSONResponse(
+            {"success": False, "message": "请提供 board_code 或 board_codes"},
+            status_code=400,
+        )
+    if len(codes_list) > 200:
+        return JSONResponse(
+            {"success": False, "message": f"单次最多查询 200 个板块，当前 {len(codes_list)} 个"},
+            status_code=400,
+        )
+    raw_strats = ",".join(body.strategies) if body.strategies else None
+    try:
+        from backend_core.analysis.board_signals import collect_leader_mid_strategy_hits
+
+        data = collect_leader_mid_strategy_hits(
+            db,
+            board_kind=kind,
+            board_code="" if codes_list else single,
+            board_codes=codes_list or None,
+            board_code_source=body.board_code_source or "tonghuashun",
+            board_name=body.board_name,
+            strategies=_parse_strategies(raw_strats),
+            include_levels=bool(body.include_levels),
+            role_mode=body.role_mode or "today",
+        )
+        return {"success": True, "data": data}
+    except Exception as e:
+        logger.exception("post leader-mid-signals failed")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return JSONResponse(
+            {"success": False, "message": f"龙头中军分析失败: {e}"},
+            status_code=500,
+        )
+
+
+@router.post("/leader-mid-levels")
+def post_leader_mid_levels(
+    body: LeaderMidLevelsPostRequest = Body(...),
+    db: Session = Depends(get_db),
+    _user: Optional[User] = Depends(get_current_user_optional),
+):
+    """按股票代码列表批量获取 KDE 与参考价位（供两段式按需回填）。"""
+    uniq = list(dict.fromkeys(_norm_code(c) for c in (body.codes or []) if _norm_code(c)))
+    if not uniq:
+        return JSONResponse({"success": False, "message": "请提供股票代码"}, status_code=400)
+    if len(uniq) > 500:
+        return JSONResponse(
+            {"success": False, "message": f"单次最多查询 500 只股票，当前 {len(uniq)} 只"},
+            status_code=400,
+        )
+    try:
+        from backend_core.analysis.board_signals import (
+            _compute_nearest_level_metrics,
+            _levels_for_codes,
+        )
+
+        levels_map = _levels_for_codes(db, uniq)
+        items = {}
+        for c, lv in levels_map.items():
+            lc = lv.get("last_close")
+            metrics = _compute_nearest_level_metrics(
+                lc, lv.get("kde_support"), lv.get("kde_resistance"), lv.get("reference_levels")
+            )
+            items[c] = {
+                **lv,
+                "price_for_distance": lc,
+                "price_source": "daily_close" if lc is not None else None,
+                **metrics,
+            }
+        return {"success": True, "data": {"asof": body.asof, "items": items}}
+    except Exception as e:
+        logger.exception("post leader-mid-levels failed")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return JSONResponse(
+            {"success": False, "message": f"参考价位计算失败: {e}"},
+            status_code=500,
+        )
+
+
 @router.post("/board-signals/observe")
 def add_board_signal_observe(
     body: BoardObserveRequest = Body(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _perm: None = Depends(require_permission("channel.analyze.tab.board.btn.observe")),
 ):
-    """一键加入对应策略交易观察池。"""
+    """一键加入对应策略交易观察池（板块分析/龙头中军共用权限）。"""
+    _require_board_observe_perm(db, user)
     strategy = (body.strategy or "").strip().lower()
     code = _norm_code(body.code)
     if not code:

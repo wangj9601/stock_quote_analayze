@@ -10,6 +10,12 @@ from typing import Any, Dict, List, Optional, Sequence
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from backend_core.analysis.smc_events.storage import (
+    _WATCHLIST_BASE_MARKETS,
+    _is_watchlist_market,
+    _load_system_watchlist_codes,
+)
+
 
 def _is_postgres(db: Session) -> bool:
     try:
@@ -257,8 +263,30 @@ def query_liquidity_sweeps(
     page_size: int = 50,
 ) -> Dict[str, Any]:
     is_pg = _is_postgres(db)
-    where = ["market_type = :mkt", "period = :prd"]
-    params: Dict[str, Any] = {"mkt": market_type, "prd": period}
+    where = ["period = :prd"]
+    params: Dict[str, Any] = {"prd": period}
+    expanding_binds: List[Any] = []
+
+    if _is_watchlist_market(market_type):
+        wl_codes = _load_system_watchlist_codes(db)
+        if not wl_codes:
+            return {
+                "items": [],
+                "total": 0,
+                "page": int(page),
+                "page_size": int(page_size),
+                "summary": {"total": 0, "bullish": 0, "bearish": 0},
+            }
+        where.append("market_type IN :wl_mkts")
+        where.append("code IN :wl_codes")
+        params["wl_mkts"] = list(_WATCHLIST_BASE_MARKETS)
+        params["wl_codes"] = wl_codes
+        expanding_binds.append(bindparam("wl_mkts", expanding=True))
+        expanding_binds.append(bindparam("wl_codes", expanding=True))
+    else:
+        where.append("market_type = :mkt")
+        params["mkt"] = market_type
+
     if trade_date:
         where.append("trade_date = :td")
         params["td"] = _as_date_obj(trade_date) if is_pg else _as_iso_date(trade_date)
@@ -279,29 +307,35 @@ def query_liquidity_sweeps(
         where.append("(code LIKE :kw OR name LIKE :kw)")
         params["kw"] = f"%{code_or_name.strip()}%"
     clause = " AND ".join(where)
-    total = db.execute(text(f"SELECT COUNT(*) FROM smc_liquidity_sweeps WHERE {clause}"), params).scalar()
+
+    count_stmt = text(f"SELECT COUNT(*) FROM smc_liquidity_sweeps WHERE {clause}")
+    list_stmt = text(
+        f"""
+        SELECT {_COLUMNS}
+        FROM smc_liquidity_sweeps
+        WHERE {clause}
+        ORDER BY trade_date DESC, code ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    bull_stmt = text(
+        f"""
+        SELECT COUNT(*) FROM smc_liquidity_sweeps
+        WHERE {clause} AND direction = 'bullish'
+        """
+    )
+    if expanding_binds:
+        count_stmt = count_stmt.bindparams(*expanding_binds)
+        list_stmt = list_stmt.bindparams(*expanding_binds)
+        bull_stmt = bull_stmt.bindparams(*expanding_binds)
+
+    total = db.execute(count_stmt, params).scalar()
     offset = max(0, (int(page) - 1) * int(page_size))
     rows = db.execute(
-        text(
-            f"""
-            SELECT {_COLUMNS}
-            FROM smc_liquidity_sweeps
-            WHERE {clause}
-            ORDER BY trade_date DESC, code ASC
-            LIMIT :limit OFFSET :offset
-            """
-        ),
+        list_stmt,
         {**params, "limit": int(page_size), "offset": offset},
     ).fetchall()
-    bullish = db.execute(
-        text(
-            f"""
-            SELECT COUNT(*) FROM smc_liquidity_sweeps
-            WHERE {clause} AND direction = 'bullish'
-            """
-        ),
-        params,
-    ).scalar()
+    bullish = db.execute(bull_stmt, params).scalar()
     return {
         "items": [_row_to_item(r) for r in rows],
         "total": int(total or 0),
@@ -338,20 +372,50 @@ def list_sweep_dates(
     period: str = "daily",
     limit: int = 60,
 ) -> List[Dict[str, Any]]:
-    rows = db.execute(
-        text(
+    if _is_watchlist_market(market_type):
+        wl_codes = _load_system_watchlist_codes(db)
+        if not wl_codes:
+            return []
+        stmt = text(
             """
             SELECT trade_date, COUNT(*) AS total,
                    SUM(CASE WHEN direction = 'bullish' THEN 1 ELSE 0 END) AS bullish
             FROM smc_liquidity_sweeps
-            WHERE market_type = :mkt AND period = :prd
+            WHERE market_type IN :wl_mkts
+              AND period = :prd
+              AND code IN :wl_codes
             GROUP BY trade_date
             ORDER BY trade_date DESC
             LIMIT :limit
             """
-        ),
-        {"mkt": market_type, "prd": period, "limit": int(limit)},
-    ).fetchall()
+        ).bindparams(
+            bindparam("wl_mkts", expanding=True),
+            bindparam("wl_codes", expanding=True),
+        )
+        rows = db.execute(
+            stmt,
+            {
+                "wl_mkts": list(_WATCHLIST_BASE_MARKETS),
+                "prd": period,
+                "wl_codes": wl_codes,
+                "limit": int(limit),
+            },
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT trade_date, COUNT(*) AS total,
+                       SUM(CASE WHEN direction = 'bullish' THEN 1 ELSE 0 END) AS bullish
+                FROM smc_liquidity_sweeps
+                WHERE market_type = :mkt AND period = :prd
+                GROUP BY trade_date
+                ORDER BY trade_date DESC
+                LIMIT :limit
+                """
+            ),
+            {"mkt": market_type, "prd": period, "limit": int(limit)},
+        ).fetchall()
     out = []
     for trade_date, total, bullish in rows:
         out.append(

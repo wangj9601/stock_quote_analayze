@@ -44,6 +44,7 @@ const byPath: Record<string, ArchiveRecord> = {
   '/models': { code: '审-03', group: 'audit' },
   '/logs': { code: '审-04', group: 'audit' },
   '/report-management': { code: '审-05', group: 'audit' },
+  '/watchlist-management': { code: '审-06', group: 'audit' },
 }
 
 export function archiveForPath(path: string): ArchiveRecord {

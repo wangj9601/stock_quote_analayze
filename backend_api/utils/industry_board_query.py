@@ -222,6 +222,66 @@ def list_board_constituent_codes(
     ]
 
 
+def list_boards_constituent_codes_batch(
+    db: Session, board_type: str, board_codes: Sequence[str]
+) -> Dict[str, List[Dict[str, str]]]:
+    """按已解析的规范板码批量取成分股（行业/概念/指数），不含来源混用。"""
+    btype = str(board_type or "").strip().lower()
+    uniq: List[str] = []
+    seen: set = set()
+    for bc in board_codes or []:
+        c = str(bc or "").strip()
+        if c and c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    if not uniq or btype not in ("industry", "concept", "index"):
+        return {}
+
+    grouped: Dict[str, List[Dict[str, str]]] = {c: [] for c in uniq}
+    if btype == "industry":
+        rows = (
+            db.query(IndustryBoardConstituent)
+            .filter(IndustryBoardConstituent.board_code.in_(uniq))
+            .all()
+        )
+        for c in rows:
+            bc = str(c.board_code or "").strip()
+            if bc in grouped and c.stock_code:
+                grouped[bc].append(
+                    {
+                        "code": _normalize_code(c.stock_code),
+                        "name": str(c.stock_name or "").strip(),
+                    }
+                )
+        return grouped
+
+    from sqlalchemy import bindparam
+
+    table = (
+        "index_board_constituents"
+        if btype == "index"
+        else "concept_board_constituents"
+    )
+    sql = text(
+        f"""
+        SELECT board_code, stock_code, stock_name
+        FROM {table}
+        WHERE board_code IN :codes
+        """
+    ).bindparams(bindparam("codes", expanding=True))
+    rows = db.execute(sql, {"codes": uniq}).fetchall()
+    for r in rows:
+        bc = str(r[0] or "").strip()
+        if bc in grouped and r[1]:
+            grouped[bc].append(
+                {
+                    "code": _normalize_code(r[1]),
+                    "name": str(r[2] or "").strip(),
+                }
+            )
+    return grouped
+
+
 def fetch_board_recent_limit_up_stocks(
     db: Session,
     board_type: str,

@@ -8,6 +8,7 @@ import './archive-theme.css'
 
 import App from './App.vue'
 import router from './router'
+import { setupAutoVersionRefresh } from './utils/versionCheck'
 
 const app = createApp(App)
 
@@ -16,5 +17,7 @@ const app = createApp(App)
 app.use(createPinia())
 app.use(router)
 app.use(ElementPlus)
+
+setupAutoVersionRefresh(router)
 
 app.mount('#app')

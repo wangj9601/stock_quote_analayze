@@ -10,6 +10,13 @@ from typing import Any, Dict, List, Optional, Sequence
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from backend_core.analysis.smc_events.storage import (
+    _WATCHLIST_BASE_MARKETS,
+    _is_watchlist_market,
+    _load_system_watchlist_codes,
+    _normalize_watchlist_code,
+)
+
 
 def _is_postgres(db: Session) -> bool:
     try:
@@ -212,7 +219,30 @@ def _latest_snapshot_date(
     *,
     market_type: str = "CN",
     period: str = "daily",
+    watchlist_codes: Optional[Sequence[str]] = None,
 ) -> Optional[str]:
+    if _is_watchlist_market(market_type):
+        wl = list(watchlist_codes) if watchlist_codes is not None else _load_system_watchlist_codes(db)
+        if not wl:
+            return None
+        stmt = text(
+            """
+            SELECT MAX(trade_date)
+            FROM smc_liquidity_pool_snapshots
+            WHERE market_type IN :wl_mkts
+              AND period = :prd
+              AND code IN :wl_codes
+            """
+        ).bindparams(
+            bindparam("wl_mkts", expanding=True),
+            bindparam("wl_codes", expanding=True),
+        )
+        val = db.execute(
+            stmt,
+            {"wl_mkts": list(_WATCHLIST_BASE_MARKETS), "prd": period, "wl_codes": wl},
+        ).scalar()
+        return _as_iso_date(val)
+
     val = db.execute(
         text(
             """
@@ -265,7 +295,32 @@ def query_liquidity_pool_snapshots(
     prd = (period or "daily").strip().lower() or "daily"
     page_n = max(1, int(page or 1))
     size = max(1, min(int(page_size or 20), 200))
-    td = _as_iso_date(trade_date) or _latest_snapshot_date(db, market_type=mkt, period=prd)
+    is_wl = _is_watchlist_market(mkt)
+    wl_codes: Optional[List[str]] = _load_system_watchlist_codes(db) if is_wl else None
+
+    if is_wl and not wl_codes:
+        return {
+            "ok": True,
+            "mode": "list",
+            "source": "snapshot",
+            "error": None,
+            "asof": _as_iso_date(trade_date),
+            "trade_date": _as_iso_date(trade_date),
+            "market_type": mkt,
+            "period": prd,
+            "page": page_n,
+            "page_size": size,
+            "total": 0,
+            "items": [],
+            "summary": {"symbols": 0, "open": 0, "swept": 0, "broken": 0},
+        }
+
+    td = _as_iso_date(trade_date) or _latest_snapshot_date(
+        db,
+        market_type=mkt,
+        period=prd,
+        watchlist_codes=wl_codes,
+    )
 
     empty = {
         "ok": True,
@@ -289,56 +344,66 @@ def query_liquidity_pool_snapshots(
     is_pg = _is_postgres(db)
     td_val: Any = _as_date_obj(td) if is_pg else td
     clauses = [
-        "market_type = :mkt",
         "period = :prd",
         "trade_date = :td",
     ]
-    params: Dict[str, Any] = {"mkt": mkt, "prd": prd, "td": td_val}
+    params: Dict[str, Any] = {"prd": prd, "td": td_val}
+    expanding_binds: List[Any] = []
+    if is_wl:
+        clauses.append("market_type IN :wl_mkts")
+        clauses.append("code IN :wl_codes")
+        params["wl_mkts"] = list(_WATCHLIST_BASE_MARKETS)
+        params["wl_codes"] = wl_codes
+        expanding_binds.append(bindparam("wl_mkts", expanding=True))
+        expanding_binds.append(bindparam("wl_codes", expanding=True))
+    else:
+        clauses.append("market_type = :mkt")
+        params["mkt"] = mkt
+
     q = (code_or_name or "").strip()
     if q:
         clauses.append("(code ILIKE :q OR name ILIKE :q)" if is_pg else "(code LIKE :q OR name LIKE :q)")
         params["q"] = f"%{q}%"
 
     where_sql = " AND ".join(clauses)
-    total = int(
-        db.execute(
-            text(f"SELECT COUNT(*) FROM smc_liquidity_pool_snapshots WHERE {where_sql}"),
-            params,
-        ).scalar()
-        or 0
+    count_stmt = text(f"SELECT COUNT(*) FROM smc_liquidity_pool_snapshots WHERE {where_sql}")
+    sum_stmt = text(
+        f"""
+        SELECT
+            COALESCE(SUM(open_count), 0),
+            COALESCE(SUM(swept_count), 0),
+            COALESCE(SUM(broken_count), 0)
+        FROM smc_liquidity_pool_snapshots
+        WHERE {where_sql}
+        """
     )
-    summary_row = db.execute(
-        text(
-            f"""
-            SELECT
-                COALESCE(SUM(open_count), 0),
-                COALESCE(SUM(swept_count), 0),
-                COALESCE(SUM(broken_count), 0)
-            FROM smc_liquidity_pool_snapshots
-            WHERE {where_sql}
-            """
-        ),
-        params,
-    ).fetchone()
-    open_n = int(summary_row[0] or 0) if summary_row else 0
-    swept_n = int(summary_row[1] or 0) if summary_row else 0
-    broken_n = int(summary_row[2] or 0) if summary_row else 0
-
     cols = """
         id, code, name, market_type, period, trade_date,
         price_adjust, last_close, open_count, swept_count, broken_count,
         pools, answers
     """
+    list_stmt = text(
+        f"""
+        SELECT {cols}
+        FROM smc_liquidity_pool_snapshots
+        WHERE {where_sql}
+        ORDER BY code ASC
+        LIMIT :lim OFFSET :off
+        """
+    )
+    if expanding_binds:
+        count_stmt = count_stmt.bindparams(*expanding_binds)
+        sum_stmt = sum_stmt.bindparams(*expanding_binds)
+        list_stmt = list_stmt.bindparams(*expanding_binds)
+
+    total = int(db.execute(count_stmt, params).scalar() or 0)
+    summary_row = db.execute(sum_stmt, params).fetchone()
+    open_n = int(summary_row[0] or 0) if summary_row else 0
+    swept_n = int(summary_row[1] or 0) if summary_row else 0
+    broken_n = int(summary_row[2] or 0) if summary_row else 0
+
     rows = db.execute(
-        text(
-            f"""
-            SELECT {cols}
-            FROM smc_liquidity_pool_snapshots
-            WHERE {where_sql}
-            ORDER BY code ASC
-            LIMIT :lim OFFSET :off
-            """
-        ),
+        list_stmt,
         {**params, "lim": size, "off": (page_n - 1) * size},
     ).fetchall()
 
@@ -379,13 +444,27 @@ def get_liquidity_pool_snapshot(
         return None
     mkt = (market_type or "CN").strip().upper() or "CN"
     prd = (period or "daily").strip().lower() or "daily"
-    td = _as_iso_date(trade_date) or _latest_snapshot_date(db, market_type=mkt, period=prd)
+    is_wl = _is_watchlist_market(mkt)
+    wl_codes: Optional[List[str]] = None
+    if is_wl:
+        wl_codes = _load_system_watchlist_codes(db)
+        norm_sym = _normalize_watchlist_code(symbol)
+        if not wl_codes or (symbol.upper() not in wl_codes and norm_sym not in wl_codes):
+            return None
+        symbol = norm_sym or symbol
+
+    td = _as_iso_date(trade_date) or _latest_snapshot_date(
+        db,
+        market_type=mkt,
+        period=prd,
+        watchlist_codes=wl_codes,
+    )
     if not td:
         return None
     is_pg = _is_postgres(db)
     td_val: Any = _as_date_obj(td) if is_pg else td
-    row = db.execute(
-        text(
+    if is_wl:
+        stmt = text(
             """
             SELECT
                 id, code, name, market_type, period, trade_date,
@@ -394,13 +473,38 @@ def get_liquidity_pool_snapshot(
             FROM smc_liquidity_pool_snapshots
             WHERE code = :code
               AND trade_date = :td
-              AND market_type = :mkt
+              AND market_type IN :wl_mkts
               AND period = :prd
             LIMIT 1
             """
-        ),
-        {"code": symbol, "td": td_val, "mkt": mkt, "prd": prd},
-    ).fetchone()
+        ).bindparams(bindparam("wl_mkts", expanding=True))
+        row = db.execute(
+            stmt,
+            {
+                "code": symbol,
+                "td": td_val,
+                "wl_mkts": list(_WATCHLIST_BASE_MARKETS),
+                "prd": prd,
+            },
+        ).fetchone()
+    else:
+        row = db.execute(
+            text(
+                """
+                SELECT
+                    id, code, name, market_type, period, trade_date,
+                    price_adjust, last_close, open_count, swept_count, broken_count,
+                    pools, answers
+                FROM smc_liquidity_pool_snapshots
+                WHERE code = :code
+                  AND trade_date = :td
+                  AND market_type = :mkt
+                  AND period = :prd
+                LIMIT 1
+                """
+            ),
+            {"code": symbol, "td": td_val, "mkt": mkt, "prd": prd},
+        ).fetchone()
     if not row:
         return None
     item = _row_to_item(row, include_answers=True)
@@ -415,26 +519,57 @@ def list_pool_snapshot_dates(
     period: str = "daily",
     limit: int = 60,
 ) -> List[Dict[str, Any]]:
-    rows = db.execute(
-        text(
+    mkt = (market_type or "CN").strip().upper() or "CN"
+    prd = (period or "daily").strip().lower() or "daily"
+    lim = max(1, min(365, int(limit)))
+    if _is_watchlist_market(mkt):
+        wl_codes = _load_system_watchlist_codes(db)
+        if not wl_codes:
+            return []
+        stmt = text(
             """
             SELECT trade_date, COUNT(*) AS total,
                    COALESCE(SUM(open_count), 0) AS open_n,
                    COALESCE(SUM(swept_count), 0) AS swept_n,
                    COALESCE(SUM(broken_count), 0) AS broken_n
             FROM smc_liquidity_pool_snapshots
-            WHERE market_type = :mkt AND period = :prd
+            WHERE market_type IN :wl_mkts
+              AND period = :prd
+              AND code IN :wl_codes
             GROUP BY trade_date
             ORDER BY trade_date DESC
             LIMIT :lim
             """
-        ),
-        {
-            "mkt": (market_type or "CN").strip().upper() or "CN",
-            "prd": (period or "daily").strip().lower() or "daily",
-            "lim": max(1, min(365, int(limit))),
-        },
-    ).fetchall()
+        ).bindparams(
+            bindparam("wl_mkts", expanding=True),
+            bindparam("wl_codes", expanding=True),
+        )
+        rows = db.execute(
+            stmt,
+            {
+                "wl_mkts": list(_WATCHLIST_BASE_MARKETS),
+                "prd": prd,
+                "wl_codes": wl_codes,
+                "lim": lim,
+            },
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT trade_date, COUNT(*) AS total,
+                       COALESCE(SUM(open_count), 0) AS open_n,
+                       COALESCE(SUM(swept_count), 0) AS swept_n,
+                       COALESCE(SUM(broken_count), 0) AS broken_n
+                FROM smc_liquidity_pool_snapshots
+                WHERE market_type = :mkt AND period = :prd
+                GROUP BY trade_date
+                ORDER BY trade_date DESC
+                LIMIT :lim
+                """
+            ),
+            {"mkt": mkt, "prd": prd, "lim": lim},
+        ).fetchall()
     return [
         {
             "trade_date": _as_iso_date(r[0]),

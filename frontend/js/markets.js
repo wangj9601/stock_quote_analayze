@@ -411,7 +411,14 @@ const MarketsPage = {
         try {
             console.log('加载指数数据...');
             const response = await fetch(`${this.API_BASE_URL}/api/market/indices`);
-            const result = await response.json();
+            if (!response.ok) {
+                throw new Error('API返回错误状态: ' + response.status);
+            }
+            const raw = await response.text();
+            if (!raw || !String(raw).trim()) {
+                throw new Error('API返回空响应');
+            }
+            const result = JSON.parse(raw);
 
             if (result.success && result.data) {
                 this.updateIndexDisplay(result.data);
@@ -421,15 +428,9 @@ const MarketsPage = {
             }
         } catch (error) {
             console.error('指数数据加载失败:', error);
-            // 使用模拟数据作为后备
-            const fallbackData = [
-                { code: '000001', name: '上证指数', current: 3234.56, change: 12.34, change_percent: 0.38, volume: 12456789 },
-                { code: '399001', name: '深证成指', current: 11456.78, change: -23.45, change_percent: -0.20, volume: 8567123 },
-                { code: '399006', name: '创业板指', current: 2345.67, change: 5.67, change_percent: 0.24, volume: 5678901 },
-                { code: '000300', name: '沪深300', current: 4567.89, change: -8.90, change_percent: -0.19, volume: 9876543 }
-            ];
-            this.updateIndexDisplay(fallbackData);
-            console.log('使用模拟指数数据');
+            document.querySelectorAll('.market-indices .index-card .index-value').forEach(function (el) {
+                el.textContent = '--';
+            });
         }
     },
 
@@ -504,21 +505,24 @@ const MarketsPage = {
                 const changePercentEl = card.querySelector('.change-percent');
 
                 if (valueEl) {
-                    valueEl.textContent = (typeof index.current === 'number' && !isNaN(index.current)) ? index.current.toFixed(2) : '--';
+                    const current = Number(index.current);
+                    valueEl.textContent = Number.isFinite(current) ? current.toFixed(2) : '--';
                 }
 
                 if (changeEl && changeValueEl && changePercentEl) {
-                    const change = (typeof index.change === 'number' && !isNaN(index.change)) ? index.change : 0;
-                    const change_percent = (typeof index.change_percent === 'number' && !isNaN(index.change_percent)) ? index.change_percent : 0;
+                    const change = Number(index.change);
+                    const change_percent = Number(index.change_percent);
+                    const changeNum = Number.isFinite(change) ? change : 0;
+                    const pctNum = Number.isFinite(change_percent) ? change_percent : 0;
 
-                    const changeStr = change >= 0 ? '+' + change.toFixed(2) : change.toFixed(2);
-                    const percentStr = change_percent >= 0 ? '+' + change_percent.toFixed(2) + '%' : change_percent.toFixed(2) + '%';
+                    const changeStr = changeNum >= 0 ? '+' + changeNum.toFixed(2) : changeNum.toFixed(2);
+                    const percentStr = pctNum >= 0 ? '+' + pctNum.toFixed(2) + '%' : pctNum.toFixed(2) + '%';
 
                     changeValueEl.textContent = changeStr;
                     changePercentEl.textContent = percentStr;
 
                     // 设置颜色类
-                    changeEl.className = 'index-change ' + (change > 0 ? 'positive' : change < 0 ? 'negative' : '');
+                    changeEl.className = 'index-change ' + (changeNum > 0 ? 'positive' : changeNum < 0 ? 'negative' : '');
                 }
             }
         });

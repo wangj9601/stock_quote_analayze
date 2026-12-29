@@ -357,12 +357,87 @@ def delete_stale_smc_events(
     return int(res.rowcount or 0)
 
 
+_WATCHLIST_MARKET_TYPE = "WATCHLIST"
+_WATCHLIST_BASE_MARKETS = ("CN", "HK")
+
+
+def _is_watchlist_market(market_type: Optional[str]) -> bool:
+    return str(market_type or "").strip().upper() == _WATCHLIST_MARKET_TYPE
+
+
+def _normalize_watchlist_code(raw: Any) -> str:
+    s = str(raw or "").strip().upper()
+    if not s:
+        return ""
+    if "." in s:
+        head, tail = s.rsplit(".", 1)
+        if tail in ("SH", "SZ", "BJ", "HK") and head:
+            s = head
+    if s.startswith(("SH", "SZ", "BJ", "HK")) and len(s) > 2:
+        rest = s[2:]
+        if rest.isdigit():
+            s = rest
+    return s
+
+
+def _load_system_watchlist_codes(db: Session) -> List[str]:
+    """查询系统全部用户的去重自选股代码（兼容前缀/后缀格式）。"""
+    try:
+        rows = db.execute(
+            text(
+                "SELECT DISTINCT stock_code FROM watchlist "
+                "WHERE stock_code IS NOT NULL AND TRIM(stock_code) <> ''"
+            )
+        ).fetchall()
+    except Exception as exc:
+        logger.warning("查询系统自选股代码失败: %s", exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return []
+    codes = set()
+    for r in rows:
+        raw = str(r[0] or "").strip().upper()
+        if not raw:
+            continue
+        norm = _normalize_watchlist_code(raw)
+        if norm:
+            codes.add(norm)
+        if raw != norm:
+            codes.add(raw)
+    return sorted(codes)
+
+
 def _latest_event_date(
     db: Session,
     *,
     market_type: str = "CN",
     period: str = "daily",
+    watchlist_codes: Optional[Sequence[str]] = None,
 ) -> Optional[str]:
+    if _is_watchlist_market(market_type):
+        wl = list(watchlist_codes) if watchlist_codes is not None else _load_system_watchlist_codes(db)
+        if not wl:
+            return None
+        stmt = text(
+            """
+            SELECT MAX(trade_date)
+            FROM smc_structure_events
+            WHERE market_type IN :mkts
+              AND period = :prd
+              AND code IN :wl_codes
+            """
+        ).bindparams(
+            bindparam("mkts", expanding=True),
+            bindparam("wl_codes", expanding=True),
+        )
+        val = db.execute(
+            stmt,
+            {"mkts": list(_WATCHLIST_BASE_MARKETS), "prd": period, "wl_codes": wl},
+        ).scalar()
+        return _as_iso_date(val)
+
     val = db.execute(
         text(
             """
@@ -394,10 +469,26 @@ def _build_where_clause(
     min_abs_excess_pct: Optional[float] = None,
     include_bos_continuation: bool = False,
     only_grade_s: bool = False,
+    watchlist_codes: Optional[Sequence[str]] = None,
 ) -> Tuple[str, Dict[str, Any], List[Any]]:
-    clauses: List[str] = ["market_type = :mkt", "period = :prd"]
-    params: Dict[str, Any] = {"mkt": market_type, "prd": period}
+    clauses: List[str] = ["period = :prd"]
+    params: Dict[str, Any] = {"prd": period}
     expanding_binds: List[Any] = []
+
+    if _is_watchlist_market(market_type):
+        wl = [str(c).strip() for c in (watchlist_codes or []) if str(c).strip()]
+        if not wl:
+            clauses.append("1 = 0")
+        else:
+            clauses.append("market_type IN :wl_mkts")
+            clauses.append("code IN :wl_codes")
+            params["wl_mkts"] = list(_WATCHLIST_BASE_MARKETS)
+            params["wl_codes"] = wl
+            expanding_binds.append(bindparam("wl_mkts", expanding=True))
+            expanding_binds.append(bindparam("wl_codes", expanding=True))
+    else:
+        clauses.append("market_type = :mkt")
+        params["mkt"] = market_type
 
     if start_date:
         clauses.append("trade_date >= :start_date")
@@ -496,29 +587,43 @@ def _attach_prior_sweeps_for_items(
     d0 = min(valid_dates) - timedelta(days=lookback)
     d1 = max(valid_dates)
     try:
+        is_wl = _is_watchlist_market(market_type)
+        mkt_clause = "market_type IN :mkts" if is_wl else "market_type = :mkt"
         stmt = text(
-            """
+            f"""
             SELECT code, trade_date, direction, pool_side, pool_kind,
                    pool_price, pool_date, penetration_pct
             FROM smc_liquidity_sweeps
-            WHERE market_type = :mkt
+            WHERE {mkt_clause}
               AND period = :prd
               AND code IN :codes
               AND trade_date >= :d0
               AND trade_date <= :d1
             ORDER BY trade_date DESC
             """
-        ).bindparams(bindparam("codes", expanding=True))
-        rows = db.execute(
-            stmt,
-            {
+        )
+        if is_wl:
+            stmt = stmt.bindparams(
+                bindparam("mkts", expanding=True),
+                bindparam("codes", expanding=True),
+            )
+            exec_params: Dict[str, Any] = {
+                "mkts": list(_WATCHLIST_BASE_MARKETS),
+                "prd": period,
+                "codes": codes,
+                "d0": d0 if is_pg else d0.isoformat(),
+                "d1": d1 if is_pg else d1.isoformat(),
+            }
+        else:
+            stmt = stmt.bindparams(bindparam("codes", expanding=True))
+            exec_params = {
                 "mkt": market_type,
                 "prd": period,
                 "codes": codes,
                 "d0": d0 if is_pg else d0.isoformat(),
                 "d1": d1 if is_pg else d1.isoformat(),
-            },
-        ).fetchall()
+            }
+        rows = db.execute(stmt, exec_params).fetchall()
     except Exception as exc:
         logger.debug("加载前置扫单失败，跳过 S 级共振关联: %s", exc)
         try:
@@ -697,7 +802,15 @@ def query_smc_events(
 ) -> Dict[str, Any]:
     """分页查询事件列表，并返回同口径（不含 event_key 单项切换）的分布统计。"""
     is_pg = _is_postgres(db)
-    latest_date = _latest_event_date(db, market_type=market_type, period=period)
+    wl_codes: Optional[List[str]] = (
+        _load_system_watchlist_codes(db) if _is_watchlist_market(market_type) else None
+    )
+    latest_date = _latest_event_date(
+        db,
+        market_type=market_type,
+        period=period,
+        watchlist_codes=wl_codes,
+    )
 
     eff_start = _as_iso_date(start_date)
     eff_end = _as_iso_date(end_date)
@@ -726,6 +839,7 @@ def query_smc_events(
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
         only_grade_s=only_grade_s,
+        watchlist_codes=wl_codes,
     )
 
     # 概览统计：忽略 event_keys 本身过滤，以便用户在管理端点击胶囊切换时仍能看到 5 类总数
@@ -747,6 +861,7 @@ def query_smc_events(
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
         only_grade_s=only_grade_s,
+        watchlist_codes=wl_codes,
     )
 
     count_stmt = text(f"SELECT COUNT(*) FROM smc_structure_events WHERE {where_sql}")
@@ -1004,8 +1119,12 @@ def list_available_event_dates(
     period: str = "daily",
     limit: int = 60,
 ) -> List[Dict[str, Any]]:
-    rows = db.execute(
-        text(
+    lim = max(1, min(365, int(limit)))
+    if _is_watchlist_market(market_type):
+        wl_codes = _load_system_watchlist_codes(db)
+        if not wl_codes:
+            return []
+        stmt = text(
             """
             SELECT trade_date,
                    COUNT(*) AS total,
@@ -1013,14 +1132,44 @@ def list_available_event_dates(
                    SUM(CASE WHEN direction = 'bearish' THEN 1 ELSE 0 END) AS bearish,
                    SUM(CASE WHEN event_type = 'choch' THEN 1 ELSE 0 END) AS choch
             FROM smc_structure_events
-            WHERE market_type = :mkt AND period = :prd
+            WHERE market_type IN :mkts
+              AND period = :prd
+              AND code IN :wl_codes
             GROUP BY trade_date
             ORDER BY trade_date DESC
             LIMIT :lim
             """
-        ),
-        {"mkt": market_type, "prd": period, "lim": max(1, min(365, int(limit)))},
-    ).fetchall()
+        ).bindparams(
+            bindparam("mkts", expanding=True),
+            bindparam("wl_codes", expanding=True),
+        )
+        rows = db.execute(
+            stmt,
+            {
+                "mkts": list(_WATCHLIST_BASE_MARKETS),
+                "prd": period,
+                "wl_codes": wl_codes,
+                "lim": lim,
+            },
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT trade_date,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN direction = 'bullish' THEN 1 ELSE 0 END) AS bullish,
+                       SUM(CASE WHEN direction = 'bearish' THEN 1 ELSE 0 END) AS bearish,
+                       SUM(CASE WHEN event_type = 'choch' THEN 1 ELSE 0 END) AS choch
+                FROM smc_structure_events
+                WHERE market_type = :mkt AND period = :prd
+                GROUP BY trade_date
+                ORDER BY trade_date DESC
+                LIMIT :lim
+                """
+            ),
+            {"mkt": market_type, "prd": period, "lim": lim},
+        ).fetchall()
     return [
         {
             "trade_date": _as_iso_date(r[0]),
@@ -1056,7 +1205,15 @@ def export_smc_events_rows(
     limit: int = 10000,
 ) -> List[Dict[str, Any]]:
     is_pg = _is_postgres(db)
-    latest_date = _latest_event_date(db, market_type=market_type, period=period)
+    wl_codes: Optional[List[str]] = (
+        _load_system_watchlist_codes(db) if _is_watchlist_market(market_type) else None
+    )
+    latest_date = _latest_event_date(
+        db,
+        market_type=market_type,
+        period=period,
+        watchlist_codes=wl_codes,
+    )
     eff_start = _as_iso_date(start_date)
     eff_end = _as_iso_date(end_date)
     td = _as_iso_date(trade_date)
@@ -1084,6 +1241,7 @@ def export_smc_events_rows(
         min_abs_excess_pct=min_abs_excess_pct,
         include_bos_continuation=include_bos_continuation,
         only_grade_s=only_grade_s,
+        watchlist_codes=wl_codes,
     )
     detail_col = ", detail" if include_detail else ""
     stmt = text(

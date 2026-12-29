@@ -50,20 +50,77 @@ async function loadRealData() {
     }
 }
 
+function toFiniteNumber(value) {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : null;
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+    }
+    return null;
+}
+
+function formatIndexQuoteTime(timestamp) {
+    if (!timestamp) return '--';
+    const raw = String(timestamp).trim();
+    const normalized = raw.indexOf('T') >= 0 ? raw : raw.replace(' ', 'T');
+    const dt = new Date(normalized);
+    if (Number.isNaN(dt.getTime())) return raw;
+    return dt.toLocaleTimeString();
+}
+
+function showIndexUnavailable(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    container.querySelectorAll('.index-card').forEach(function(card) {
+        const valueEl = card.querySelector('.index-value');
+        const changeEl = card.querySelector('.index-change');
+        const volumeEl = card.querySelector('.index-volume');
+        const timeEl = card.querySelector('.index-time');
+        if (valueEl) valueEl.textContent = '--';
+        if (changeEl) {
+            changeEl.textContent = '行情加载失败';
+            changeEl.className = 'index-change';
+        }
+        if (volumeEl) volumeEl.textContent = '成交量: --';
+        if (timeEl) timeEl.textContent = '更新时间: --';
+    });
+}
+
+async function fetchIndexJson(url) {
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+            const response = await authFetch(url);
+            console.log('API响应状态:', response.status, response.statusText);
+            if (!response.ok) {
+                throw new Error('API返回错误状态: ' + response.status);
+            }
+            const raw = await response.text();
+            if (!raw || !String(raw).trim()) {
+                throw new Error('API返回空响应');
+            }
+            return JSON.parse(raw);
+        } catch (error) {
+            lastError = error;
+            if (attempt < 2) {
+                await new Promise(function(resolve) {
+                    setTimeout(resolve, 200 * (attempt + 1));
+                });
+            }
+        }
+    }
+    throw lastError;
+}
+
 // 加载市场指数数据（A股）
 async function loadMarketIndices() {
     try {
         console.log('加载A股指数数据，API地址:', `${API_BASE_URL}/api/market/indices`);
-        const response = await authFetch(`${API_BASE_URL}/api/market/indices`);
-        console.log('API响应状态:', response.status, response.statusText);
-        
-        if (!response.ok) {
-            throw new Error(`API返回错误状态: ${response.status}`);
-        }
-        
-        const result = await response.json();
+        const result = await fetchIndexJson(`${API_BASE_URL}/api/market/indices`);
         console.log('API返回结果:', result);
-        
+
         if (result.success && result.data && result.data.length > 0) {
             console.log('成功获取A股指数数据，数量:', result.data.length);
             updateIndexDisplay(result.data, 'a-stock-content');
@@ -74,15 +131,7 @@ async function loadMarketIndices() {
         }
     } catch (error) {
         console.error('A股指数数据加载失败:', error);
-        // 使用模拟数据作为后备
-        const fallbackData = [
-            { code: '000001', name: '上证指数', current: 3234.56, change: 12.34, change_percent: 0.38, volume: 12456789, timestamp: new Date().toISOString() },
-            { code: '399001', name: '深证成指', current: 11456.78, change: -23.45, change_percent: -0.20, volume: 8567123, timestamp: new Date().toISOString() },
-            { code: '399006', name: '创业板指', current: 2345.67, change: 5.67, change_percent: 0.24, volume: 5678901, timestamp: new Date().toISOString() },
-            { code: '000300', name: '沪深300', current: 4567.89, change: -8.90, change_percent: -0.19, volume: 9876543, timestamp: new Date().toISOString() }
-        ];
-        console.log('使用模拟A股指数数据作为后备');
-        updateIndexDisplay(fallbackData, 'a-stock-content');
+        showIndexUnavailable('a-stock-content');
     }
 }
 
@@ -90,16 +139,9 @@ async function loadMarketIndices() {
 async function loadHKMarketIndices() {
     try {
         console.log('加载港股指数数据，API地址:', `${API_BASE_URL}/api/market/hk-indices`);
-        const response = await authFetch(`${API_BASE_URL}/api/market/hk-indices`);
-        console.log('API响应状态:', response.status, response.statusText);
-        
-        if (!response.ok) {
-            throw new Error(`API返回错误状态: ${response.status}`);
-        }
-        
-        const result = await response.json();
+        const result = await fetchIndexJson(`${API_BASE_URL}/api/market/hk-indices`);
         console.log('API返回结果:', result);
-        
+
         if (result.success && result.data && result.data.length > 0) {
             console.log('成功获取港股指数数据，数量:', result.data.length);
             updateIndexDisplay(result.data, 'hk-stock-content');
@@ -110,15 +152,7 @@ async function loadHKMarketIndices() {
         }
     } catch (error) {
         console.error('港股指数数据加载失败:', error);
-        // 使用模拟数据作为后备
-        const fallbackData = [
-            { code: 'HSI', name: '恒生指数', current: 18000.00, change: 100.00, change_percent: 0.56, volume: 0, timestamp: new Date().toISOString() },
-            { code: 'HSTECH', name: '恒生科技指数', current: 4000.00, change: 50.00, change_percent: 1.27, volume: 0, timestamp: new Date().toISOString() },
-            { code: 'HSCI', name: '恒生综合指数', current: 5000.00, change: -20.00, change_percent: -0.40, volume: 0, timestamp: new Date().toISOString() },
-            { code: 'HSCEI', name: '恒生中国企业指数', current: 6000.00, change: 30.00, change_percent: 0.50, volume: 0, timestamp: new Date().toISOString() }
-        ];
-        console.log('使用模拟港股指数数据作为后备');
-        updateIndexDisplay(fallbackData, 'hk-stock-content');
+        showIndexUnavailable('hk-stock-content');
     }
 }
 
@@ -142,44 +176,50 @@ function updateIndexDisplay(indicesData, containerId) {
             const timeEl = card.querySelector('.index-time');
             
             if (valueEl) {
-                valueEl.textContent = (typeof index.current === 'number' && !isNaN(index.current)) ? index.current.toFixed(2) : '--';
+                const current = toFiniteNumber(index.current);
+                valueEl.textContent = current == null ? '--' : current.toFixed(2);
                 console.log('更新指数值:', index.code, index.current);
             } else {
                 console.warn('未找到指数值元素:', index.code);
             }
             
             if (changeEl) {
-                const change = (typeof index.change === 'number' && !isNaN(index.change)) ? index.change : 0;
-                const change_percent = (typeof index.change_percent === 'number' && !isNaN(index.change_percent)) ? index.change_percent : 0;
-                const changeStr = change >= 0 ? '+' + change.toFixed(2) : change.toFixed(2);
-                const percentStr = change_percent >= 0 ? '+' + change_percent.toFixed(2) + '%' : change_percent.toFixed(2) + '%';
-                changeEl.innerHTML = changeStr + ' (' + percentStr + ')';
-                changeEl.className = 'index-change ' + (change > 0 ? 'positive' : change < 0 ? 'negative' : '');
+                const change = toFiniteNumber(index.change);
+                const change_percent = toFiniteNumber(index.change_percent);
+                if (change == null || change_percent == null) {
+                    changeEl.textContent = '--';
+                    changeEl.className = 'index-change';
+                } else {
+                    const changeStr = change >= 0 ? '+' + change.toFixed(2) : change.toFixed(2);
+                    const percentStr = change_percent >= 0 ? '+' + change_percent.toFixed(2) + '%' : change_percent.toFixed(2) + '%';
+                    changeEl.innerHTML = changeStr + ' (' + percentStr + ')';
+                    changeEl.className = 'index-change ' + (change > 0 ? 'positive' : change < 0 ? 'negative' : '');
+                }
                 console.log('更新涨跌幅:', index.code, change, change_percent);
             } else {
                 console.warn('未找到涨跌幅元素:', index.code);
             }
             
             if (volumeEl) {
-                const volume = (typeof index.volume === 'number' && !isNaN(index.volume)) ? index.volume : 0;
-                if (volume > 0) {
-                    if (volume >= 1e8) {
-                        volumeEl.textContent = '成交量: ' + (volume / 1e8).toFixed(2) + '亿';
+                const volume = toFiniteNumber(index.volume);
+                const volumeNum = volume == null ? 0 : volume;
+                if (volumeNum > 0) {
+                    if (volumeNum >= 1e8) {
+                        volumeEl.textContent = '成交量: ' + (volumeNum / 1e8).toFixed(2) + '亿';
                     } else {
-                        volumeEl.textContent = '成交量: ' + (volume / 1e4).toFixed(2) + '万';
+                        volumeEl.textContent = '成交量: ' + (volumeNum / 1e4).toFixed(2) + '万';
                     }
                 } else {
                     volumeEl.textContent = '成交量: --';
                 }
-                console.log('更新成交量:', index.code, volume);
+                console.log('更新成交量:', index.code, volumeNum);
             } else {
                 console.warn('未找到成交量元素:', index.code);
             }
             
             if (timeEl) {
-                const updateTime = index.timestamp ? new Date(index.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
-                timeEl.textContent = '更新时间: ' + updateTime;
-                console.log('更新更新时间:', index.code, updateTime);
+                timeEl.textContent = '更新时间: ' + formatIndexQuoteTime(index.timestamp);
+                console.log('更新更新时间:', index.code, index.timestamp);
             } else {
                 console.warn('未找到更新时间元素:', index.code);
             }

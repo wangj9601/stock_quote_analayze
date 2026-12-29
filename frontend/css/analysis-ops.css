@@ -352,6 +352,385 @@ body.ops-map[data-channel="analyze"] .lm-workbench {
     box-shadow: none !important;
 }
 
+/* —— 龙头中军矩阵筛选条与可排序表头 —— */
+body.ops-map[data-channel="analyze"] .lm-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+    padding: 8px 10px;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--color-border);
+    border-radius: 2px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    font-size: 0.8rem;
+    line-height: 1.3;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(217, 226, 236, 0.22);
+    color: var(--ops-ink-muted);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-chip:hover {
+    color: var(--ops-ink);
+    border-color: rgba(217, 226, 236, 0.45);
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-chip.active {
+    background: var(--ops-overlay-film);
+    border-color: var(--ops-gold);
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-cnt {
+    font-size: 0.72rem;
+    opacity: 0.85;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-sep {
+    width: 1px;
+    height: 16px;
+    background: rgba(217, 226, 236, 0.16);
+    margin: 0 2px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-search {
+    min-width: 170px;
+    padding: 4px 8px;
+    font-size: 0.82rem;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(217, 226, 236, 0.24);
+    color: var(--ops-ink);
+    border-radius: 2px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-search:focus {
+    outline: none;
+    border-color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .lm-filter-summary {
+    font-size: 0.8rem;
+    color: var(--ops-ink-muted);
+    white-space: nowrap;
+}
+
+body.ops-map[data-channel="analyze"] .lm-sortable-th {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+body.ops-map[data-channel="analyze"] .lm-sortable-th:hover,
+body.ops-map[data-channel="analyze"] .lm-sortable-th.lm-sorted {
+    color: var(--ops-gold) !important;
+}
+
+body.ops-map[data-channel="analyze"] .lm-sort-arrow {
+    font-size: 0.7rem;
+    margin-left: 2px;
+    opacity: 0.75;
+}
+
+body.ops-map[data-channel="analyze"] .lm-role-score {
+    margin-left: 4px;
+    font-size: 0.72rem;
+    opacity: 0.8;
+}
+
+body.ops-map[data-channel="analyze"] .lm-row--multi-hit {
+    background: rgba(201, 162, 39, 0.08) !important;
+}
+
+/* —— P1：策略勾选、角色折叠条、支撑/压力空间%、Popover、行内加入菜单 —— */
+body.ops-map[data-channel="analyze"] .lm-strategies {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(217, 226, 236, 0.2);
+    border-radius: 2px;
+    font-size: 0.84rem;
+    color: var(--ops-ink);
+}
+
+body.ops-map[data-channel="analyze"] .lm-strategies label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    cursor: pointer;
+}
+
+body.ops-map[data-channel="analyze"] .lm-roles-collapse-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    margin-bottom: 10px;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--color-border);
+    border-radius: 2px;
+    font-size: 0.84rem;
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .lm-roles-collapse-bar[hidden] {
+    display: none !important;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-cell {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-dist {
+    font-size: 0.78rem;
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-dist--near-sup {
+    color: var(--color-fall);
+    font-weight: 600;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-dist--near-res {
+    color: var(--ops-gold);
+    font-weight: 600;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-src {
+    font-size: 0.68rem;
+    padding: 0 4px;
+    border-radius: 2px;
+    border: 1px solid rgba(217, 226, 236, 0.2);
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-src--conf {
+    border-color: rgba(201, 162, 39, 0.45);
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-detail-btn {
+    margin-left: 4px;
+    padding: 1px 5px;
+    font-size: 0.72rem;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(217, 226, 236, 0.22);
+    color: var(--ops-ink-muted);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+body.ops-map[data-channel="analyze"] .lm-lv-detail-btn:hover {
+    border-color: var(--ops-gold);
+    color: var(--ops-gold);
+}
+
+.lm-popover {
+    position: fixed;
+    z-index: 9999;
+    min-width: 260px;
+    max-width: 360px;
+    padding: 10px 12px;
+    background: #141a21;
+    border: 1px solid rgba(201, 162, 39, 0.55);
+    border-radius: 3px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    color: #d9e2ec;
+    font-size: 0.8rem;
+    line-height: 1.5;
+}
+
+.lm-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid rgba(217, 226, 236, 0.14);
+    font-weight: 600;
+    color: var(--ops-gold, #c9a227);
+}
+
+.lm-popover-close {
+    background: transparent;
+    border: none;
+    color: #9fb3c8;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.lm-popover-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 0;
+}
+
+.lm-popover-k {
+    color: #9fb3c8;
+}
+
+body.ops-map[data-channel="analyze"] .lm-action-menu-wrap {
+    position: relative;
+    display: inline-block;
+}
+
+body.ops-map[data-channel="analyze"] .lm-action-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 60;
+    min-width: 138px;
+    padding: 4px;
+    background: #141a21;
+    border: 1px solid rgba(217, 226, 236, 0.28);
+    border-radius: 2px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+body.ops-map[data-channel="analyze"] .lm-action-menu[hidden] {
+    display: none !important;
+}
+
+body.ops-map[data-channel="analyze"] .lm-action-menu-item {
+    text-align: left;
+    padding: 5px 8px;
+    font-size: 0.78rem;
+    background: transparent;
+    border: none;
+    color: var(--ops-ink);
+    cursor: pointer;
+    border-radius: 2px;
+    white-space: nowrap;
+}
+
+body.ops-map[data-channel="analyze"] .lm-action-menu-item:hover {
+    background: rgba(201, 162, 39, 0.16);
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .lm-th-chk,
+body.ops-map[data-channel="analyze"] .lm-td-chk {
+    width: 30px;
+    text-align: center;
+}
+
+/* —— 板块分析 P0：共振总览与分策略页签 —— */
+body.ops-map[data-channel="analyze"] .ba-result-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--color-border);
+    padding-bottom: 8px;
+}
+
+body.ops-map[data-channel="analyze"] .ba-result-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(217, 226, 236, 0.2);
+    color: var(--ops-ink-muted);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+body.ops-map[data-channel="analyze"] .ba-result-tab:hover {
+    color: var(--ops-ink);
+    border-color: rgba(217, 226, 236, 0.4);
+}
+
+body.ops-map[data-channel="analyze"] .ba-result-tab.active {
+    background: var(--ops-overlay-film);
+    border-color: var(--ops-gold);
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .ba-resonance-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+body.ops-map[data-channel="analyze"] .ba-advice-compact {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    max-width: 220px;
+}
+
+body.ops-map[data-channel="analyze"] .ba-advice-sell {
+    color: var(--ops-ink-muted);
+    margin-top: 2px;
+}
+
+body.ops-map[data-channel="analyze"] .ba-gate-mini {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 4px;
+    font-size: 0.68rem;
+    border-radius: 2px;
+    border: 1px solid rgba(217, 226, 236, 0.2);
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .ba-gate-mini--alloc {
+    border-color: rgba(47, 158, 107, 0.55);
+    color: var(--color-fall);
+}
+
+body.ops-map[data-channel="analyze"] .ba-gate-mini--avoid {
+    border-color: rgba(194, 59, 59, 0.55);
+    color: var(--color-rise);
+}
+
+body.ops-map[data-channel="analyze"] .ba-gate-mini--watch {
+    border-color: rgba(201, 162, 39, 0.5);
+    color: var(--ops-gold);
+}
+
 /* —— 龙头中军工作台：工具条分区、子 Tab、角色条扫读 —— */
 body.ops-map[data-channel="analyze"] #leader-mid .lm-workbench {
     padding: 16px 18px 20px !important;

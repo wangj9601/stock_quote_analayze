@@ -58,6 +58,7 @@ window.PERMISSION_REGISTRY = [
   { code: 'channel.analyze.tab.board.btn.gms_watchlist', name: '加入GMS策略观察股', level: 3, parent_code: 'channel.analyze.tab.board', channel_code: 'analyze', sort_order: 25 },
   { code: 'channel.analyze.tab.leader_mid', name: '龙头中军', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 6 },
   { code: 'channel.analyze.tab.leader_mid.btn.run', name: '查询龙头中军命中', level: 3, parent_code: 'channel.analyze.tab.leader_mid', channel_code: 'analyze', sort_order: 10 },
+  { code: 'channel.analyze.tab.leader_mid.btn.observe', name: '加入交易观察', level: 3, parent_code: 'channel.analyze.tab.leader_mid', channel_code: 'analyze', sort_order: 15 },
   { code: 'channel.analyze.tab.leader_mid.btn.gms_watchlist', name: '加入GMS策略观察股', level: 3, parent_code: 'channel.analyze.tab.leader_mid', channel_code: 'analyze', sort_order: 20 },
   { code: 'channel.analyze.tab.market', name: '市场分析', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 10 },
   { code: 'channel.analyze.tab.technical', name: '技术工具', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 20 },

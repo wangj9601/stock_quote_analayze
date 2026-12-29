@@ -80,6 +80,7 @@
         <el-form-item label="标的类型">
           <el-select v-model="filters.market_type" style="width: 140px" @change="onMarketTypeChange">
             <el-option label="A股个股" value="CN" />
+            <el-option label="系统自选股" value="WATCHLIST" />
             <el-option label="A股指数" value="CN_IDX" />
             <el-option label="行业板块" value="CN_IND" />
             <el-option label="概念板块" value="CN_CON" />
@@ -139,7 +140,7 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item v-if="filters.market_type === 'CN' || filters.market_type === 'HK'">
+        <el-form-item v-if="filters.market_type === 'CN' || filters.market_type === 'HK' || filters.market_type === 'WATCHLIST'">
           <el-checkbox v-model="filters.exclude_st" @change="handleSearch">排除 ST/退</el-checkbox>
         </el-form-item>
 
@@ -701,6 +702,7 @@ const singleDatePlaceholder = computed(() =>
 const trendFilterLabel = computed(() => `${periodLabel.value}趋势`)
 
 const codePlaceholder = computed(() => {
+  if (filters.market_type === 'WATCHLIST') return '自选股内搜索代码/名称'
   if (filters.market_type === 'CN_IDX') return '如 000001.SH'
   if (filters.market_type === 'CN_IND' || filters.market_type === 'CN_CON') return '板块 board_code'
   if (filters.market_type === 'HK') return '港股代码'
@@ -778,7 +780,12 @@ function buildQueryParams(includePaging = true): SmcEventQueryParams {
     event_key: filters.event_key || undefined,
     trend: filters.trend || undefined,
     price_adjust: filters.price_adjust || undefined,
-    exclude_st: filters.market_type === 'CN' || filters.market_type === 'HK' ? filters.exclude_st : false,
+    exclude_st:
+      filters.market_type === 'CN' ||
+      filters.market_type === 'HK' ||
+      filters.market_type === 'WATCHLIST'
+        ? filters.exclude_st
+        : false,
     trade_grade: filters.trade_grade || undefined,
     include_bos_continuation:
       filters.trade_grade && !filters.only_grade_s && filters.include_bos_continuation
@@ -825,7 +832,11 @@ async function onPeriodChange() {
 async function onMarketTypeChange() {
   page.value = 1
   filters.trade_date = ''
-  if (filters.market_type !== 'CN' && filters.market_type !== 'HK') {
+  if (
+    filters.market_type !== 'CN' &&
+    filters.market_type !== 'HK' &&
+    filters.market_type !== 'WATCHLIST'
+  ) {
     filters.exclude_st = false
   }
   await refreshAll()
@@ -979,7 +990,9 @@ function openRecomputeDialog() {
   recomputeForm.trade_date = filters.trade_date || ''
   recomputeForm.range = null
   recomputeForm.stock_codes_text = filters.code_or_name.trim()
-  recomputeForm.market_types = [filters.market_type || 'CN']
+  recomputeForm.market_types = [
+    filters.market_type && filters.market_type !== 'WATCHLIST' ? filters.market_type : 'CN',
+  ]
   recomputeVisible.value = true
 }
 

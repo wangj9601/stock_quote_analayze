@@ -6,8 +6,10 @@
 
 import os
 import sys
+import json
 import webbrowser
 import time
+from datetime import datetime, timezone
 from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import socket
@@ -83,12 +85,8 @@ _CLIENT_DISCONNECT_ERRORS = (
 )
 
 
-# 生产可缓存的静态扩展名（HTML 除外；带 ?v= 或发版替换文件名即可刷新）
-_STATIC_CACHE_EXT = {
-    ".js",
-    ".css",
-    ".mjs",
-    ".map",
+# 生产可长期强缓存的不可变/媒体静态扩展名（无 hash 的 .js/.css 走 no-cache 协商缓存，避免发版后用户必须 Ctrl+F5）
+_IMMUTABLE_MEDIA_CACHE_EXT = {
     ".woff",
     ".woff2",
     ".ttf",
@@ -103,18 +101,75 @@ _STATIC_CACHE_EXT = {
     ".ico",
 }
 
+_VERSION_SCAN_EXT = {".html", ".htm", ".js", ".css"}
+_VERSION_CACHE_TTL_SEC = 5.0
+_version_cache_lock = threading.Lock()
+_version_cache_state = {
+    "checked_at": 0.0,
+    "frontend_dir": "",
+    "payload": {"buildId": "", "builtAt": ""},
+}
+
+
+def compute_frontend_build_info(frontend_dir: str) -> dict:
+    """扫描 frontend 目录内 HTML/JS/CSS 最新修改时间生成稳定 buildId（5s 节流缓存）。"""
+    now = time.monotonic()
+    with _version_cache_lock:
+        if (
+            _version_cache_state["frontend_dir"] == frontend_dir
+            and _version_cache_state["payload"].get("buildId")
+            and (now - _version_cache_state["checked_at"]) < _VERSION_CACHE_TTL_SEC
+        ):
+            return dict(_version_cache_state["payload"])
+
+    max_mtime_ns = 0
+    file_count = 0
+    root = Path(frontend_dir)
+    if root.exists() and root.is_dir():
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fname in filenames:
+                if Path(fname).suffix.lower() not in _VERSION_SCAN_EXT:
+                    continue
+                fpath = Path(dirpath) / fname
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                file_count += 1
+                if st.st_mtime_ns > max_mtime_ns:
+                    max_mtime_ns = st.st_mtime_ns
+
+    if max_mtime_ns > 0:
+        built_at = datetime.fromtimestamp(max_mtime_ns / 1e9, tz=timezone.utc).isoformat()
+    else:
+        built_at = datetime.now(tz=timezone.utc).isoformat()
+    payload = {
+        "buildId": f"{max_mtime_ns}-{file_count}",
+        "builtAt": built_at,
+    }
+    with _version_cache_lock:
+        _version_cache_state["checked_at"] = now
+        _version_cache_state["frontend_dir"] = frontend_dir
+        _version_cache_state["payload"] = payload
+    return dict(payload)
+
 
 def cache_control_for_path(path: str, *, production: bool) -> str:
-    """按路径决定 Cache-Control。生产：静态 7 天；HTML 协商缓存；开发：不缓存。"""
+    """按路径决定 Cache-Control。
+    - HTML 与 version.json：禁止缓存（no-cache, no-store, must-revalidate）
+    - 无内容 hash 的 JS/CSS：协商缓存（no-cache，未变返回 304，升级立即生效）
+    - 字体/图片/图标：生产 7 天强缓存
+    """
     if not production:
         return "no-store, no-cache, must-revalidate"
     raw = (path or "/").split("?", 1)[0]
-    if raw.endswith("/"):
-        return "no-cache"
+    if raw.endswith("/") or raw.endswith("/version.json") or raw == "/version.json":
+        return "no-cache, no-store, must-revalidate"
     ext = Path(raw).suffix.lower()
     if ext in (".html", ".htm") or ext == "":
-        return "no-cache"
-    if ext in _STATIC_CACHE_EXT:
+        return "no-cache, no-store, must-revalidate"
+    if ext in _IMMUTABLE_MEDIA_CACHE_EXT:
         return "public, max-age=604800"
     return "no-cache"
 
@@ -137,6 +192,19 @@ class CustomHTTPRequestHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed_path = urllib.parse.urlparse(self.path)
+        # 前端版本探测接口：用于无感检测升级并自动刷新页面
+        if parsed_path.path in ("/version.json", "/m/version.json"):
+            frontend_dir = str(Path(self._project_root) / "frontend")
+            body = json.dumps(
+                compute_frontend_build_info(frontend_dir),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         # 根路径重定向到登录页（nginx 反代看到的 301 属正常）
         if parsed_path.path == "/" or parsed_path.path == "":
             self.send_response(302)

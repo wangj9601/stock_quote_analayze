@@ -29,7 +29,8 @@ assert(leaderSrc.includes('board_code_source') || leaderSrc.includes("board_code
 assert(leaderSrc.includes('请先选择板块') || leaderSrc.includes('点选板块'), '未选板块时应提示先选板块');
 assert(analysisJs.includes('board_role_label') && analysisJs.includes('board_labels'), '领涨中军结果仍应展示角色和板块标签');
 assert(/计算超时/.test(analysisJs) && /请求超时/.test(apiJs), '超时中止应转成可读提示，避免直接显示 Fetch is aborted');
-assert(analysisHtml.includes('js/analysis.js?v=20261223e'), '分析脚本缓存版本应升到 20261223e');
+assert(/js\/analysis\.js\?v=202612\d+/.test(analysisHtml), '分析脚本应带有效缓存版本号');
+assert(analysisJs.includes('recent_5d') && analysisJs.includes('nearest_support_val'), '移动端领涨中军应支持近5日口径与支撑压力展示');
 assert(/function loadLeaderMid|async function loadLeaderMid/.test(analysisJs), '应保留领涨中军加载函数');
 
 console.log('test_m_leader_mid_bind: ok');

@@ -47,11 +47,24 @@ class TestHelpers:
         assert not is_st_name("贵州茅台")
 
     def test_is_limit_up_by_board(self):
+        # 主板 10%（9.8）
         assert is_limit_up("600519", 9.8)
         assert not is_limit_up("600519", 9.7)
+        # 创业板 20%（300/301/302 → 19.8）
         assert is_limit_up("300001", 19.8)
         assert not is_limit_up("300001", 9.9)
+        assert is_limit_up("302132", 19.8)
+        assert not is_limit_up("302132", 10.0)
+        # 科创板 20%（688/689 → 19.8）
         assert is_limit_up("688001", 20.0)
+        assert is_limit_up("689009", 19.8)
+        assert not is_limit_up("689009", 10.0)
+        # 北交所 30%（43/83/87/88/92 → 29.8）
+        for bse_code in ("830001", "430047", "870001", "880001", "920263"):
+            assert not is_limit_up(bse_code, 10.0)
+            assert not is_limit_up(bse_code, 20.0)
+            assert not is_limit_up(bse_code, 29.7)
+            assert is_limit_up(bse_code, 29.8)
 
     def test_leader_top_k_formula(self):
         assert leader_top_k(10) == 2  # max(2, ceil(0.5))=2

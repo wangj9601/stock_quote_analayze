@@ -43,6 +43,7 @@
           <el-form-item label="市场">
             <el-select v-model="sweepFilters.market_type" style="width: 140px">
               <el-option label="A股" value="CN" />
+              <el-option label="系统自选股" value="WATCHLIST" />
               <el-option label="港股" value="HK" />
               <el-option label="指数" value="CN_IDX" />
               <el-option label="行业" value="CN_IND" />
@@ -117,13 +118,13 @@
             <el-select
               v-model="poolForm.market_type"
               style="width: 140px"
-              :disabled="poolForm.source === 'snapshot'"
             >
               <el-option label="A股" value="CN" />
-              <el-option label="港股" value="HK" />
-              <el-option label="指数" value="CN_IDX" />
-              <el-option label="行业" value="CN_IND" />
-              <el-option label="概念" value="CN_CON" />
+              <el-option label="系统自选股" value="WATCHLIST" />
+              <el-option label="港股" value="HK" :disabled="poolForm.source === 'snapshot'" />
+              <el-option label="指数" value="CN_IDX" :disabled="poolForm.source === 'snapshot'" />
+              <el-option label="行业" value="CN_IND" :disabled="poolForm.source === 'snapshot'" />
+              <el-option label="概念" value="CN_CON" :disabled="poolForm.source === 'snapshot'" />
             </el-select>
           </el-form-item>
           <el-form-item label="周期">
@@ -474,7 +475,10 @@ function openRecomputeDialog() {
   recomputeForm.mode = 'single'
   recomputeForm.trade_date = sweepFilters.trade_date || ''
   recomputeForm.range = null
-  recomputeForm.market_type = sweepFilters.market_type || 'CN'
+  recomputeForm.market_type =
+    sweepFilters.market_type && sweepFilters.market_type !== 'WATCHLIST'
+      ? sweepFilters.market_type
+      : 'CN'
   recomputeForm.period = sweepFilters.period || 'daily'
   recomputeForm.stock_codes_text = sweepFilters.code_or_name.trim()
   recomputeVisible.value = true
@@ -562,7 +566,9 @@ function searchPools() {
 
 function onPoolSourceChange() {
   if (poolForm.source === 'snapshot') {
-    poolForm.market_type = 'CN'
+    if (poolForm.market_type !== 'CN' && poolForm.market_type !== 'WATCHLIST') {
+      poolForm.market_type = 'CN'
+    }
     poolForm.period = 'daily'
   }
   searchPools()

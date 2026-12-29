@@ -12,10 +12,16 @@ import time
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from backend_core.analysis.market_structure import analyze_market_structure
+from backend_core.analysis.smc_events.storage import (
+    _WATCHLIST_BASE_MARKETS,
+    _is_watchlist_market,
+    _load_system_watchlist_codes,
+    _normalize_watchlist_code,
+)
 from backend_core.analysis.smc_events.batch_engine import (
     DEFAULT_FRACTAL,
     INDEX_BOARD_MARKET_TYPES,
@@ -217,6 +223,49 @@ def _empty_board(symbol: str, name: str, day: str, error: str) -> Dict[str, Any]
     }
 
 
+def _page_watchlist_active_codes(
+    db: Session,
+    *,
+    wl_codes: Sequence[str],
+    asof: str,
+    period: str,
+    page: int,
+    page_size: int,
+) -> Tuple[int, List[Tuple[str, str]]]:
+    """在系统自选股范围内，查出 CN/HK 当日活跃的 (market_type, code) 并分页。"""
+    if not wl_codes:
+        return 0, []
+    bound = {"d0": _activity_start(asof, period), "d1": asof, "wl_codes": list(wl_codes)}
+    pairs: List[Tuple[str, str]] = []
+    for base_mkt in _WATCHLIST_BASE_MARKETS:
+        src = _quote_source_for_market(base_mkt)
+        table = src["table"]
+        code_col = src["code_col"]
+        date_col = src["date_col"]
+        stmt = text(
+            f"""
+            SELECT DISTINCT {code_col}
+            FROM {table}
+            WHERE {date_col} >= :d0 AND {date_col} <= :d1
+              AND {code_col} IN :wl_codes
+              AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+            ORDER BY {code_col} ASC
+            """
+        ).bindparams(bindparam("wl_codes", expanding=True))
+        try:
+            rows = db.execute(stmt, bound).fetchall()
+        except Exception as exc:
+            logger.debug("查询 %s 自选股活跃代码失败: %s", base_mkt, exc)
+            continue
+        for r in rows:
+            if r and r[0] is not None:
+                pairs.append((base_mkt, str(r[0])))
+    pairs.sort(key=lambda item: (item[1], item[0]))
+    total = len(pairs)
+    off = (page - 1) * page_size
+    return total, pairs[off : off + page_size]
+
+
 def load_liquidity_board(
     db: Session,
     *,
@@ -227,10 +276,27 @@ def load_liquidity_board(
 ) -> Dict[str, Any]:
     """截至 asof 可见的扫荡池，以及这次事件链的四个回答。"""
     symbol = str(code or "").strip()
-    mkt = _normalize_market_type(market_type)
     prd = _normalize_period(period)
     if not symbol:
         return {"ok": False, "mode": "one", "error": "请填写代码"}
+
+    if _is_watchlist_market(market_type):
+        wl_codes = _load_system_watchlist_codes(db)
+        norm_sym = _normalize_watchlist_code(symbol)
+        if not wl_codes or (symbol.upper() not in wl_codes and norm_sym not in wl_codes):
+            return {"ok": False, "mode": "one", "error": "该代码不在系统自选股中", "code": symbol}
+        symbol = norm_sym or symbol
+        mkt = "CN"
+        for cand_mkt in _WATCHLIST_BASE_MARKETS:
+            try:
+                if _latest_bar_date(db, symbol, cand_mkt):
+                    mkt = cand_mkt
+                    break
+            except Exception:
+                continue
+    else:
+        mkt = _normalize_market_type(market_type)
+
     day = str(asof or "")[:10] or _latest_bar_date(db, symbol, mkt)
     if not day:
         return {"ok": False, "mode": "one", "error": "没有可用行情", "code": symbol}
@@ -271,11 +337,21 @@ def list_liquidity_boards(
 ) -> Dict[str, Any]:
     """不指定代码时，按页现算当日有行情的全部标的。"""
     t0 = time.perf_counter()
-    mkt = _normalize_market_type(market_type)
+    is_wl = _is_watchlist_market(market_type)
+    mkt = "WATCHLIST" if is_wl else _normalize_market_type(market_type)
     prd = _normalize_period(period)
     page_n = max(1, int(page or 1))
     size = max(1, min(int(page_size or DEFAULT_POOL_PAGE_SIZE), MAX_POOL_PAGE_SIZE))
-    day = str(asof or "")[:10] or (_resolve_latest_trade_date(db, mkt) or "")
+    if is_wl:
+        wl_codes = _load_system_watchlist_codes(db)
+        day = str(asof or "")[:10] or (
+            _resolve_latest_trade_date(db, "CN")
+            or _resolve_latest_trade_date(db, "HK")
+            or ""
+        )
+    else:
+        wl_codes = []
+        day = str(asof or "")[:10] or (_resolve_latest_trade_date(db, mkt) or "")
     empty = {
         "ok": False,
         "mode": "list",
@@ -289,18 +365,34 @@ def list_liquidity_boards(
         "items": [],
         "summary": {"symbols": 0, "open": 0, "swept": 0, "broken": 0},
     }
+    if is_wl and not wl_codes:
+        empty["ok"] = True
+        empty["error"] = None
+        return empty
     if not day:
         return empty
 
-    total, codes = _page_active_codes(
-        db,
-        market_type=mkt,
-        asof=day,
-        period=prd,
-        page=page_n,
-        page_size=size,
-    )
-    if not codes:
+    if is_wl:
+        total, page_pairs = _page_watchlist_active_codes(
+            db,
+            wl_codes=wl_codes,
+            asof=day,
+            period=prd,
+            page=page_n,
+            page_size=size,
+        )
+    else:
+        total, codes = _page_active_codes(
+            db,
+            market_type=mkt,
+            asof=day,
+            period=prd,
+            page=page_n,
+            page_size=size,
+        )
+        page_pairs = [(mkt, c) for c in codes]
+
+    if not page_pairs:
         empty["ok"] = True
         empty["error"] = None
         empty["total"] = total
@@ -309,28 +401,38 @@ def list_liquidity_boards(
 
     cal_buf = _period_calendar_buffer_days(prd)
     min_date = (date.fromisoformat(day) - timedelta(days=cal_buf)).isoformat()
-    by_code, names = _preload_daily_bars_range(
-        db,
-        min_date=min_date,
-        max_date=day,
-        market_type=mkt,
-        stock_codes=codes,
-    )
+    by_mkt_codes: Dict[str, List[str]] = {}
+    for item_mkt, symbol in page_pairs:
+        by_mkt_codes.setdefault(item_mkt, []).append(symbol)
+
+    bars_by_pair: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    names_by_pair: Dict[Tuple[str, str], str] = {}
     factors_map: Dict[str, List[Tuple[date, float]]] = {}
-    if mkt not in INDEX_BOARD_MARKET_TYPES:
-        factors_map = _preload_local_adj_factors(db, stock_codes=codes)
+    for item_mkt, mkt_codes in by_mkt_codes.items():
+        by_code, names = _preload_daily_bars_range(
+            db,
+            min_date=min_date,
+            max_date=day,
+            market_type=item_mkt,
+            stock_codes=mkt_codes,
+        )
+        for c in mkt_codes:
+            bars_by_pair[(item_mkt, c)] = by_code.get(c) or []
+            names_by_pair[(item_mkt, c)] = names.get(c) or ""
+        if item_mkt not in INDEX_BOARD_MARKET_TYPES:
+            factors_map.update(_preload_local_adj_factors(db, stock_codes=mkt_codes))
 
     items: List[Dict[str, Any]] = []
     open_n = swept_n = broken_n = 0
-    for symbol in codes:
+    for item_mkt, symbol in page_pairs:
         try:
             board = _board_from_bars(
                 symbol=symbol,
-                name=names.get(symbol) or "",
-                bars=by_code.get(symbol) or [],
+                name=names_by_pair.get((item_mkt, symbol)) or "",
+                bars=bars_by_pair.get((item_mkt, symbol)) or [],
                 factors=factors_map.get(symbol),
                 day=day,
-                market_type=mkt,
+                market_type=item_mkt,
                 period=prd,
             )
         except Exception as exc:
@@ -339,7 +441,7 @@ def list_liquidity_boards(
                 "ok": False,
                 "error": str(exc),
                 "code": symbol,
-                "name": names.get(symbol) or "",
+                "name": names_by_pair.get((item_mkt, symbol)) or "",
                 "asof": day,
                 "pools": [],
                 "sweeps": [],

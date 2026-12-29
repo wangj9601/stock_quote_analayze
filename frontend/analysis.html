@@ -24,7 +24,7 @@
             } catch (e) { /* ignore */ }
         })();
     </script>
-    <link rel="stylesheet" href="css/analysis-ops.css?v=20261223-dr-toc">
+    <link rel="stylesheet" href="css/analysis-ops.css?v=20261229-ba-p1">
     <link rel="stylesheet" href="css/index_detail.css?v=20261015-idx">
     <link rel="stylesheet" href="css/ops-surfaces.css?v=20261228-trash-detail">
 </head>
@@ -116,6 +116,7 @@
                             <button type="button" class="btn btn-secondary" id="baExportExcelBtn" data-perm="channel.analyze.tab.board.btn.run" title="导出当前板块分析结果为 Excel">导出 Excel</button>
                         </div>
                         <div id="baBoardMeta" class="ba-meta"></div>
+                        <div id="baRolesCollapseBar" class="lm-roles-collapse-bar" hidden></div>
                         <div id="baRolesHost" class="ba-roles"></div>
                         <div id="baResults" class="ba-results">
                             <p class="ba-empty">选择板块并勾选策略后点击「开始分析」</p>
@@ -144,6 +145,16 @@
                             </div>
                             <div class="lm-toolbar-row lm-toolbar-row--actions">
                                 <div class="lm-toolbar-group lm-toolbar-group--primary">
+                                    <div class="lm-strategies" role="group" aria-label="角色口径" title="当日短线：实时现算；近5日主线：基于近5个交易日历史回溯，回调日亦可检出核心标的">
+                                        <label><input type="radio" name="lmRoleMode" value="today" checked> 当日短线</label>
+                                        <label><input type="radio" name="lmRoleMode" value="recent_5d"> 近5日主线</label>
+                                    </div>
+                                    <div class="lm-strategies" role="group" aria-label="策略选择">
+                                        <label><input type="checkbox" name="lmStrategy" value="gms" checked> GMS</label>
+                                        <label><input type="checkbox" name="lmStrategy" value="urt" checked> URT</label>
+                                        <label><input type="checkbox" name="lmStrategy" value="sbbr" checked> SBBR</label>
+                                        <label><input type="checkbox" name="lmStrategy" value="rpe" checked> RPE</label>
+                                    </div>
                                     <button type="button" class="btn btn-primary" id="lmRunBtn" data-perm="channel.analyze.tab.leader_mid.btn.run">查询命中</button>
                                     <button type="button" class="btn btn-primary" id="lmTradeAnalysisBtn" data-perm="channel.analyze.tab.leader_mid.btn.run" title="对新标签打开个股分析，对勾选的龙头/中军逐只做交易分析" disabled>交易分析</button>
                                 </div>
@@ -156,6 +167,7 @@
                             </div>
                         </div>
                         <div id="lmBoardMeta" class="lm-meta"></div>
+                        <div id="lmRolesCollapseBar" class="lm-roles-collapse-bar" hidden></div>
                         <div id="lmRolesHost" class="lm-roles"></div>
                         <div id="lmResults" class="lm-results">
                             <p class="lm-empty">选择板块后点击「查询命中」</p>
@@ -2697,12 +2709,12 @@
     <script src="js/config.js"></script>
     <script src="js/stock_trade_link.js?v=20260917a"></script>
     <script src="js/common.js"></script>
-    <script src="js/board_roles_panel.js?v=20261107-lm-polish2"></script>
+    <script src="js/board_roles_panel.js?v=20261229-ba-p0"></script>
     <script src="js/board_picker_strong.js"></script>
     <script src="js/board_gate_ui.js?v=20261113-bgate1"></script>
     <script src="js/board_analysis_pdf.js"></script>
-    <script src="js/board_analysis.js?v=20261113-bgate1"></script>
-    <script src="js/analysis.js?v=20261228-trash-detail"></script>
+    <script src="js/board_analysis.js?v=20261229-ba-p1"></script>
+    <script src="js/analysis.js?v=20261229-lm-p2"></script>
 </body>
 
 </html>

@@ -1374,6 +1374,19 @@ else:
     print("SMC 第三方组件 admin 路由未注册")
 
 try:
+    from backend_api.admin.watchlist_admin_routes import router as watchlist_admin_router
+    print("watchlist_admin_router 导入成功")
+except Exception as e:
+    print(f"watchlist_admin_router 导入失败: {e}")
+    watchlist_admin_router = None
+
+if watchlist_admin_router is not None:
+    app.include_router(watchlist_admin_router)
+    print("管理端自选股管理路由注册成功 (/api/admin/watchlist)")
+else:
+    print("管理端自选股管理路由未注册")
+
+try:
     from backend_api.admin.smc_monthly_observe_routes import (
         router as smc_monthly_observe_router,
     )

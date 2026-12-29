@@ -15,8 +15,152 @@ const BoardAnalysis = {
   catalogsLoaded: false,
   _pickerDraft: new Set(),
   _pickerStrongOnly: false,
+  _analysisAbortController: null,
+  _analysisSeq: 0,
+  _elapsedTimer: null,
+  lastElapsedMs: null,
+  _searchDebounceTimer: null,
+  _sortedCatalogCache: { industry: null, concept: null },
+  _activeResultTab: 'resonance',
+  _resultFilter: {
+    mode: 'all', // all | multi | roles
+    gateAllocOnly: false,
+    search: '',
+    sortKey: 'default', // default | hit_count | last_close | score | nearest_support_dist_pct
+    sortDir: 'desc',
+  },
+  _resultsEventsBound: false,
+  _resultSelectedCodes: new Set(),
+  _rolesCollapsed: false,
+  _popoverEl: null,
+
+  loadStrategyPrefs() {
+    try {
+      const raw = localStorage.getItem('ba_strategies_v1');
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) {
+          const set = new Set(arr.map((x) => String(x).toLowerCase()));
+          document.querySelectorAll('input[name="baStrategy"]').forEach((cb) => {
+            cb.checked = set.has(String(cb.value || '').toLowerCase());
+          });
+        }
+      }
+      const gateOnly = localStorage.getItem('ba_gate_alloc_only_v1');
+      if (gateOnly === '1') this._resultFilter.gateAllocOnly = true;
+    } catch (e) { /* ignore */ }
+  },
+
+  saveStrategyPrefs() {
+    try {
+      const list = this.selectedStrategies();
+      if (list.length) localStorage.setItem('ba_strategies_v1', JSON.stringify(list));
+    } catch (e) { /* ignore */ }
+  },
+
+  saveGateAllocPref(on) {
+    try {
+      localStorage.setItem('ba_gate_alloc_only_v1', on ? '1' : '0');
+    } catch (e) { /* ignore */ }
+  },
+
+  closePopover() {
+    if (this._popoverEl) {
+      this._popoverEl.remove();
+      this._popoverEl = null;
+    }
+  },
+
+  closeActionMenus() {
+    document.querySelectorAll('#baResults .lm-action-menu').forEach((m) => {
+      m.hidden = true;
+    });
+  },
+
+  setRolesCollapsed(collapsed) {
+    this._rolesCollapsed = !!collapsed;
+    const host = document.getElementById('baRolesHost');
+    const bar = document.getElementById('baRolesCollapseBar');
+    if (!host || !bar) return;
+    if (!this.lastResult || !this.lastResult.strategies) {
+      bar.hidden = true;
+      if (this.selectedBoardCodes.length) host.style.display = 'block';
+      return;
+    }
+    const board = this.lastResult.board || {};
+    const boardN = board.board_count != null ? board.board_count : this.selectedBoardCodes.length;
+    const rolesCount = (board.roles_items || []).reduce(
+      (s, it) => s + (it.leaders || []).length + (it.mids || []).length,
+      0
+    );
+    bar.hidden = false;
+    host.style.display = this._rolesCollapsed ? 'none' : 'block';
+    bar.innerHTML =
+      `<span>已加载 <b>${boardN}</b> 个板块短线角色（龙头/中军 <b>${rolesCount}</b> 条；下方策略结果表可直接勾选做交易分析）</span>` +
+      `<button type="button" class="btn btn-secondary btn-sm" id="baToggleRolesBtn">${this._rolesCollapsed ? '展开短线角色视图' : '收起短线角色视图'}</button>`;
+    const btn = document.getElementById('baToggleRolesBtn');
+    if (btn) btn.addEventListener('click', () => this.setRolesCollapsed(!this._rolesCollapsed));
+  },
+
+  abortRunningAnalysis() {
+    this._analysisSeq += 1;
+    if (this._analysisAbortController) {
+      try {
+        this._analysisAbortController.abort();
+      } catch (e) { /* ignore */ }
+      this._analysisAbortController = null;
+    }
+    this.stopElapsedTimer();
+    this.running = false;
+    const btn = document.getElementById('baRunBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '开始分析';
+    }
+  },
+
+  formatElapsed(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n < 0) return '--';
+    if (n < 1000) return `${Math.round(n)} ms`;
+    const sec = n / 1000;
+    if (sec < 60) return `${sec.toFixed(1)} 秒`;
+    return `${Math.floor(sec / 60)} 分 ${(sec % 60).toFixed(1)} 秒`;
+  },
+
+  stopElapsedTimer() {
+    if (this._elapsedTimer) {
+      clearInterval(this._elapsedTimer);
+      this._elapsedTimer = null;
+    }
+  },
+
+  startElapsedTimer(host, boardCount) {
+    this.stopElapsedTimer();
+    const started = performance.now();
+    const base =
+      boardCount > 1
+        ? `正在汇总 ${boardCount} 个板块全成分策略信号，耗时可能较长`
+        : '正在计算板块全成分策略信号';
+    const paint = () => {
+      const elapsed = performance.now() - started;
+      if (host) {
+        host.innerHTML =
+          `<p class="ba-empty">${this.esc(base)}…` +
+          ` <span class="lm-elapsed">已用时 ${this.esc(this.formatElapsed(elapsed))}</span></p>`;
+      }
+      const btn = document.getElementById('baRunBtn');
+      if (btn && this.running) {
+        btn.textContent = `分析中… ${this.formatElapsed(elapsed)}`;
+      }
+    };
+    paint();
+    this._elapsedTimer = setInterval(paint, 500);
+    return started;
+  },
 
   init() {
+    this.loadStrategyPrefs();
     this.bindEvents();
     this.loadCatalogs();
   },
@@ -67,6 +211,7 @@ const BoardAnalysis = {
   bindEvents() {
     document.querySelectorAll('input[name="baBoardKind"]').forEach((el) => {
       el.addEventListener('change', () => {
+        this.abortRunningAnalysis();
         this.boardKind = el.value === 'concept' ? 'concept' : 'industry';
         this.selectedBoardCodes = [];
         this._pickerStrongOnly = false;
@@ -76,6 +221,24 @@ const BoardAnalysis = {
         this.clearMeta();
       });
     });
+    document.querySelectorAll('input[name="baStrategy"]').forEach((cb) => {
+      cb.addEventListener('change', () => this.saveStrategyPrefs());
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#baResults .lm-action-menu-wrap')) {
+        this.closeActionMenus();
+      }
+      if (this._popoverEl && !e.target.closest('.lm-popover') && !e.target.closest('.lm-lv-detail-btn')) {
+        this.closePopover();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        this.closePopover();
+        this.closeActionMenus();
+      }
+    });
+
     const pickBtn = document.getElementById('baBoardPickBtn');
     if (pickBtn) {
       pickBtn.addEventListener('click', () => this.openBoardPicker());
@@ -127,7 +290,13 @@ const BoardAnalysis = {
     }
     const searchEl = document.getElementById('baBoardPickerSearch');
     if (searchEl) {
-      searchEl.addEventListener('input', () => this.renderBoardPickerList());
+      searchEl.addEventListener('input', () => {
+        if (this._searchDebounceTimer) clearTimeout(this._searchDebounceTimer);
+        this._searchDebounceTimer = setTimeout(() => {
+          this._searchDebounceTimer = null;
+          this.renderBoardPickerList();
+        }, 150);
+      });
     }
     const strongOnly = document.getElementById('baBoardPickerStrongOnly');
     if (strongOnly) {
@@ -176,6 +345,7 @@ const BoardAnalysis = {
       const con = await conRes.json().catch(() => ({}));
       this.industryCatalog = Array.isArray(ind.data) ? ind.data : [];
       this.conceptCatalog = Array.isArray(con.data) ? con.data : [];
+      this._sortedCatalogCache = { industry: null, concept: null };
       this.catalogsLoaded = true;
       this.updateBoardSummary();
     } catch (e) {
@@ -255,10 +425,28 @@ const BoardAnalysis = {
       : `共 ${total} 个可选`;
   },
 
+  sortedCatalog() {
+    const kind = this.boardKind === 'concept' ? 'concept' : 'industry';
+    if (Array.isArray(this._sortedCatalogCache[kind])) {
+      return this._sortedCatalogCache[kind];
+    }
+    const helper = this.strongHelper();
+    let list = this.catalog().slice();
+    if (helper) {
+      list = helper.sortByStrongThenSlope(list);
+    } else {
+      list.sort((a, b) =>
+        String(a.board_name || '').localeCompare(String(b.board_name || ''), 'zh')
+      );
+    }
+    this._sortedCatalogCache[kind] = list;
+    return list;
+  },
+
   visiblePickerBoards() {
     const q = (document.getElementById('baBoardPickerSearch')?.value || '').trim().toLowerCase();
     const helper = this.strongHelper();
-    let list = this.catalog().slice();
+    let list = this.sortedCatalog();
     if (this._pickerStrongOnly && helper) {
       list = helper.filterSelectable(list, this.selectOpts());
     }
@@ -268,13 +456,6 @@ const BoardAnalysis = {
         const code = String(b.board_code || '').toLowerCase();
         return name.includes(q) || code.includes(q);
       });
-    }
-    if (helper) {
-      list = helper.sortByStrongThenSlope(list);
-    } else {
-      list.sort((a, b) =>
-        String(a.board_name || '').localeCompare(String(b.board_name || ''), 'zh')
-      );
     }
     return list;
   },
@@ -383,7 +564,58 @@ const BoardAnalysis = {
     );
   },
 
+  currentTabFilteredRows() {
+    if (!this.lastResult || !this.lastResult.strategies) return [];
+    const boardFallback = this.defaultBoardLabel(this.lastResult);
+    const isRes = this._activeResultTab === 'resonance';
+    const raw = isRes
+      ? this.buildResonanceRows(this.lastResult)
+      : (this.lastResult.strategies[this._activeResultTab]?.items || []);
+    return this.filterAndSortRows(raw, isRes, this._activeResultTab, boardFallback);
+  },
+
+  hasAnalysisResult() {
+    return !!(this.lastResult && this.lastResult.strategies);
+  },
+
+  updateResultSelectSummary() {
+    if (!this.hasAnalysisResult()) return;
+    const rows = this.currentTabFilteredRows();
+    const total = rows.length;
+    const selected = this._resultSelectedCodes.size;
+    const el = document.getElementById('baRoleSelectSummary');
+    if (el) {
+      el.textContent = total
+        ? `已选命中股 ${selected} / 当前页 ${total}`
+        : selected
+          ? `已选命中股 ${selected}`
+          : '当前页暂无可选股';
+    }
+    const btn = document.getElementById('baTradeAnalysisBtn');
+    if (btn) btn.disabled = total === 0 && selected === 0;
+  },
+
   selectAllRoles(checked) {
+    if (this.hasAnalysisResult()) {
+      const rows = this.currentTabFilteredRows();
+      if (checked) {
+        rows.forEach((r) => {
+          const c = String(r.code || r.stock_code || '').trim();
+          if (c) this._resultSelectedCodes.add(c);
+        });
+      } else {
+        this._resultSelectedCodes.clear();
+      }
+      this.renderResults(this.lastResult);
+      this.updateResultSelectSummary();
+      if (window.CommonUtils) {
+        CommonUtils.showToast(
+          checked ? `已勾选当前页 ${this._resultSelectedCodes.size} 只股票` : '已清空勾选',
+          'info'
+        );
+      }
+      return;
+    }
     if (!window.BoardRolesPanel || typeof BoardRolesPanel.setAllSelected !== 'function') return;
     BoardRolesPanel.setAllSelected('baRolesHost', !!checked);
     if (window.CommonUtils) {
@@ -396,11 +628,19 @@ const BoardAnalysis = {
   },
 
   openTradeAnalysis() {
-    if (!window.BoardRolesPanel || typeof BoardRolesPanel.getSelectedStocks !== 'function') {
-      if (window.CommonUtils) CommonUtils.showToast('角色选择模块未加载', 'error');
-      return;
+    let stocks = [];
+    if (this.hasAnalysisResult() && this._resultSelectedCodes.size > 0) {
+      const byCode = new Map();
+      this.buildResonanceRows(this.lastResult).forEach((r) => {
+        byCode.set(String(r.code || '').trim(), { code: r.code, name: r.name || '' });
+      });
+      this._resultSelectedCodes.forEach((c) => {
+        const hit = byCode.get(c);
+        stocks.push(hit || { code: c, name: '' });
+      });
+    } else if (window.BoardRolesPanel && typeof BoardRolesPanel.getSelectedStocks === 'function') {
+      stocks = BoardRolesPanel.getSelectedStocks('baRolesHost');
     }
-    const stocks = BoardRolesPanel.getSelectedStocks('baRolesHost');
     if (window.StockTradeLink && typeof StockTradeLink.openBatchAnalysis === 'function') {
       StockTradeLink.openBatchAnalysis(stocks, { toastPrefix: '已打开交易分析' });
       return;
@@ -409,8 +649,13 @@ const BoardAnalysis = {
   },
 
   applySelectedBoardCodes(codes) {
+    this.abortRunningAnalysis();
+    this.closePopover();
+    this.closeActionMenus();
+    this._resultSelectedCodes.clear();
     this.selectedBoardCodes = Array.isArray(codes) ? codes.slice() : [];
     this.lastResult = null;
+    this.setRolesCollapsed(false);
     this.updateBoardSummary();
     this.clearMeta();
     if (this.selectedBoardCodes.length && window.BoardRolesPanel) {
@@ -475,11 +720,26 @@ const BoardAnalysis = {
     return [...document.querySelectorAll('input[name="baStrategy"]:checked')].map((x) => x.value);
   },
 
+  estimateSelectedMemberCount(codes) {
+    let sum = 0;
+    (codes || []).forEach((c) => {
+      const b = this.boardByCode(c);
+      const n = b ? Number(b.stock_count != null ? b.stock_count : b.member_count) : 0;
+      if (Number.isFinite(n) && n > 0) sum += n;
+    });
+    return sum;
+  },
+
   async runAnalysis() {
-    if (this.running) return;
     const codes = this.selectedBoardCodes || [];
     if (!codes.length) {
       if (window.CommonUtils) CommonUtils.showToast('请先选择板块', 'warning');
+      return;
+    }
+    if (codes.length > 200) {
+      if (window.CommonUtils) {
+        CommonUtils.showToast(`单次最多分析 200 个板块，当前已选 ${codes.length} 个，请缩小范围`, 'warning');
+      }
       return;
     }
     const strategies = this.selectedStrategies();
@@ -487,37 +747,57 @@ const BoardAnalysis = {
       if (window.CommonUtils) CommonUtils.showToast('请至少勾选一个策略', 'warning');
       return;
     }
+    const estMembers = this.estimateSelectedMemberCount(codes);
+    if (estMembers > 1000) {
+      const ok = window.confirm(
+        `所选 ${codes.length} 个板块累计成分约 ${estMembers} 只（去重上限 3000 只），全成分四策略耗时可能较长。\n` +
+          '建议缩小板块范围，或改用「龙头中军」模块聚焦核心标的。\n\n确定继续全成分分析吗？'
+      );
+      if (!ok) return;
+    }
+
+    this.abortRunningAnalysis();
+    const seq = this._analysisSeq;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this._analysisAbortController = controller;
     const btn = document.getElementById('baRunBtn');
     this.running = true;
+    this.lastElapsedMs = null;
     if (btn) {
       btn.disabled = true;
       btn.textContent = '分析中…';
     }
     const results = document.getElementById('baResults');
-    if (results) {
-      results.innerHTML =
-        '<p class="ba-empty">正在计算策略信号，请稍候（多板或成分较多时可能需数十秒）…</p>';
-    }
+    const startedAt = this.startElapsedTimer(results, codes.length);
 
     try {
       const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
       const first = this.boardByCode(codes[0]) || {};
-      const q = new URLSearchParams({
+      const payload = {
         board_kind: this.boardKind,
         board_code_source: first.board_code_source || 'tonghuashun',
-        strategies: strategies.join(','),
-      });
+        strategies,
+        include_gates: true,
+      };
       if (codes.length === 1) {
-        q.set('board_code', codes[0]);
-        q.set('board_name', first.board_name || '');
+        payload.board_code = codes[0];
+        payload.board_name = first.board_name || '';
       } else {
-        q.set('board_codes', codes.join(','));
+        payload.board_codes = codes;
       }
-      const res = await fetchFn(`${this.API_BASE_URL}/api/analysis/board-signals?${q}`);
+      const res = await fetchFn(`${this.API_BASE_URL}/api/analysis/board-signals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (seq !== this._analysisSeq) return;
       const data = await res.json().catch(() => ({}));
+      if (seq !== this._analysisSeq) return;
       if (!res.ok || !data.success) {
         throw new Error(data.message || data.detail || `分析失败 ${res.status}`);
       }
+      this.lastElapsedMs = performance.now() - startedAt;
       this.lastResult = this.applyGmsHitScoreFloor(data.data || {});
       const board = this.lastResult.board || {};
       this.renderMeta(board);
@@ -526,25 +806,44 @@ const BoardAnalysis = {
           ? board.selected_board_codes
           : codes;
       if (window.BoardRolesPanel) {
+        const hasRolesItems = Array.isArray(board.roles_items) && board.roles_items.length > 0;
         BoardRolesPanel.refresh(
           this.rolesPanelOpts({
             boardCodes: roleCodes,
             boardCodeSource: first.board_code_source || 'tonghuashun',
-            data: board.multi_boards ? undefined : board,
+            items: hasRolesItems ? board.roles_items : undefined,
+            data: !hasRolesItems && !board.multi_boards ? board : undefined,
           })
         );
       }
+      this._activeResultTab = 'resonance';
+      this._resultSelectedCodes.clear();
       this.renderResults(this.lastResult);
-      if (window.CommonUtils) CommonUtils.showToast('板块分析完成', 'success');
+      this.setRolesCollapsed(true);
+      this.updateResultSelectSummary();
+      if (window.CommonUtils) {
+        CommonUtils.showToast(`板块分析完成（耗时 ${this.formatElapsed(this.lastElapsedMs)}）`, 'success');
+      }
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (seq !== this._analysisSeq) return;
       console.error(e);
-      if (results) results.innerHTML = `<p class="ba-empty ba-error">${this.esc(e.message || '分析失败')}</p>`;
+      this.lastElapsedMs = performance.now() - startedAt;
+      if (results) {
+        results.innerHTML =
+          `<p class="ba-empty ba-error">${this.esc(e.message || '分析失败')}` +
+          ` <span class="lm-elapsed">耗时 ${this.esc(this.formatElapsed(this.lastElapsedMs))}</span></p>`;
+      }
       if (window.CommonUtils) CommonUtils.showToast(e.message || '分析失败', 'error');
     } finally {
-      this.running = false;
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = '开始分析';
+      if (seq === this._analysisSeq) {
+        this._analysisAbortController = null;
+        this.stopElapsedTimer();
+        this.running = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '开始分析';
+        }
       }
     }
   },
@@ -559,11 +858,30 @@ const BoardAnalysis = {
       board.stock_count != null ? board.stock_count : this.lastResult?.member_count ?? '--';
     if (multi) {
       const n = board.board_count != null ? board.board_count : (board.selected_board_codes || []).length;
+      const gates = board.gates_by_code && typeof board.gates_by_code === 'object' ? board.gates_by_code : {};
+      const selCodes = Array.isArray(board.selected_board_codes) ? board.selected_board_codes : [];
+      let cntAlloc = 0;
+      let cntWatch = 0;
+      let cntAvoid = 0;
+      let cntNone = 0;
+      selCodes.forEach((c) => {
+        const g = gates[c];
+        const st = g && g.short_state;
+        if (st === '可配') cntAlloc += 1;
+        else if (st === '观望') cntWatch += 1;
+        else if (st === '回避') cntAvoid += 1;
+        else cntNone += 1;
+      });
+      const gateSummary =
+        cntAlloc + cntWatch + cntAvoid > 0
+          ? `<span class="ba-gate-inline">闸门：可配 <b>${cntAlloc}</b> / 观望 <b>${cntWatch}</b> / 回避 <b>${cntAvoid}</b>${cntNone ? ` / 未评估 ${cntNone}` : ''}</span>`
+          : `<span class="ba-gate-inline bgate-muted">闸门：当日未评估</span>`;
       meta.innerHTML = `
         <div class="ba-meta-card">
           <strong>${this.esc(board.board_name || `已选 ${n} 个板块`)}</strong>
           <span>板块 ${n}</span>
           <span>成分并集 ${memberN}</span>
+          ${gateSummary}
         </div>`;
       return;
     }
@@ -596,8 +914,12 @@ const BoardAnalysis = {
       }
       if (!window.BoardGateUI) throw new Error('BoardGateUI 未加载');
       const kind = (board.board_kind || this.boardKind || 'industry') === 'concept' ? 'concept' : 'industry';
-      const src = board.board_code_source || 'tonghuashun';
-      const row = await BoardGateUI.fetchGateDaily(board.board_code, kind, src);
+      const gatesMap = board.gates_by_code && typeof board.gates_by_code === 'object' ? board.gates_by_code : null;
+      let row = gatesMap ? gatesMap[board.board_code] || null : null;
+      if (!row && (!gatesMap || Object.keys(gatesMap).length === 0)) {
+        const src = board.board_code_source || 'tonghuashun';
+        row = await BoardGateUI.fetchGateDaily(board.board_code, kind, src);
+      }
       host.className = 'ba-gate-inline';
       host.innerHTML = BoardGateUI.metaInlineHtml(
         row ? { ...row, board_kind: kind } : null
@@ -639,48 +961,642 @@ const BoardAnalysis = {
     return fallback || '--';
   },
 
+  roleRankForTags(tags) {
+    const list = Array.isArray(tags) ? tags : [];
+    let rank = 2;
+    for (const t of list) {
+      const id = String(typeof t === 'string' ? t : t.id || '').toLowerCase();
+      const label = String(typeof t === 'string' ? t : t.label || '');
+      if (id === 'board_leader' || id === 'leader' || label === '龙头') return 0;
+      if (id === 'board_mid' || id === 'mid' || label === '中军') rank = Math.min(rank, 1);
+    }
+    return rank;
+  },
+
+  /**
+   * 聚合「多策略共振总览」（必须在 applyGmsHitScoreFloor 之后调用）。
+   * - 仅统计本次勾选且正式命中的策略；SBBR watch_items（筑底关注）不计入 hit_count。
+   * - 排序严格遵循：hit_count DESC → 龙头优先 → 中军优先 → 代码 ASC（不做跨策略分数比较）。
+   */
+  buildResonanceRows(payload) {
+    const strategies = (payload && payload.strategies) || {};
+    const order = ['gms', 'urt', 'sbbr', 'rpe'];
+    const map = new Map();
+    for (const key of order) {
+      const block = strategies[key];
+      if (!block || !Array.isArray(block.items)) continue;
+      for (const row of block.items) {
+        const code = String(row.code || row.stock_code || '').trim();
+        if (!code) continue;
+        let rec = map.get(code);
+        if (!rec) {
+          rec = {
+            code,
+            name: row.name || row.stock_name || '',
+            boards: row.boards,
+            board_labels: row.board_labels,
+            board_name: row.board_name,
+            last_close: row.last_close ?? row.close ?? row.trade_advice?.reference_levels?.last_close ?? row.latest_price,
+            role_tags: Array.isArray(row.role_tags) ? row.role_tags : [],
+            hit_strategies: [],
+            hit_count: 0,
+            advices: [],
+            primary_row: row,
+            primary_strategy: key,
+          };
+          map.set(code, rec);
+        } else {
+          if (!rec.name && (row.name || row.stock_name)) rec.name = row.name || row.stock_name;
+          if (this.roleRankForTags(row.role_tags) < this.roleRankForTags(rec.role_tags)) {
+            rec.role_tags = row.role_tags;
+          }
+        }
+        const hitLbl = this.hitLabel(key, row);
+        const scoreTxt = this.scoreDisplay(key, row);
+        const adv = row.trade_advice || {};
+        const buyTxt = adv.buy_zone?.label || adv.summary?.split('；')[0] || '';
+        rec.hit_strategies.push({
+          strategy: key,
+          hit: hitLbl,
+          score: scoreTxt,
+          action: adv.action || 'watch',
+          buy: buyTxt,
+          row,
+        });
+        rec.hit_count = rec.hit_strategies.length;
+        if (buyTxt) rec.advices.push(`${key.toUpperCase()}: ${buyTxt}`);
+      }
+    }
+    const list = Array.from(map.values());
+    list.sort((a, b) => {
+      if (b.hit_count !== a.hit_count) return b.hit_count - a.hit_count;
+      const ra = this.roleRankForTags(a.role_tags);
+      const rb = this.roleRankForTags(b.role_tags);
+      if (ra !== rb) return ra - rb;
+      return String(a.code || '').localeCompare(String(b.code || ''));
+    });
+    return list;
+  },
+
+  hasAnyGateData(payload) {
+    const gates = (payload && payload.board && payload.board.gates_by_code) || null;
+    if (!gates || typeof gates !== 'object') return false;
+    return Object.values(gates).some((g) => g && g.short_state);
+  },
+
+  rowBoardCodes(row, payload) {
+    const list = Array.isArray(row && row.boards) ? row.boards : [];
+    const codes = list.map((b) => String(b.board_code || '').trim()).filter(Boolean);
+    if (codes.length) return codes;
+    const single = payload && payload.board && !payload.board.multi_boards
+      ? String(payload.board.board_code || '').trim()
+      : '';
+    return single ? [single] : [];
+  },
+
+  isRowGateAlloc(row, payload) {
+    const gates = (payload && payload.board && payload.board.gates_by_code) || {};
+    const codes = this.rowBoardCodes(row, payload);
+    return codes.some((c) => gates[c] && gates[c].short_state === '可配');
+  },
+
+  gateMiniBadgesHtml(row, payload) {
+    const gates = (payload && payload.board && payload.board.gates_by_code) || {};
+    const codes = this.rowBoardCodes(row, payload);
+    if (!codes.length) return '';
+    const seen = new Set();
+    const badges = [];
+    for (const c of codes) {
+      const g = gates[c];
+      const st = g && g.short_state;
+      if (!st || seen.has(st)) continue;
+      seen.add(st);
+      const cls =
+        st === '可配'
+          ? 'ba-gate-mini ba-gate-mini--alloc'
+          : st === '回避'
+            ? 'ba-gate-mini ba-gate-mini--avoid'
+            : 'ba-gate-mini ba-gate-mini--watch';
+      const title =
+        g.board_kind === 'concept'
+          ? `短线闸门：${st}（概念板中长线 —）`
+          : `短线闸门：${st}${g.midlong_state ? ` · 中长线：${g.midlong_state}` : ''}`;
+      badges.push(`<span class="${cls}" title="${this.escAttr(title)}">${this.esc(st)}</span>`);
+      if (badges.length >= 2) break;
+    }
+    return badges.join('');
+  },
+
+  levelCellHtml(row, kind, withDetailBtn, strategyKey) {
+    const isSup = kind === 'support';
+    const val = isSup ? row.nearest_support_val : row.nearest_resistance_val;
+    const src = isSup ? row.nearest_support_src : row.nearest_resistance_src;
+    const dist = isSup ? row.nearest_support_dist_pct : row.nearest_resistance_dist_pct;
+    const detailBtn = withDetailBtn
+      ? `<button type="button" class="lm-lv-detail-btn" data-code="${this.escAttr(row.code || row.stock_code || '')}" data-strategy="${this.escAttr(strategyKey || '')}" title="查看完整参考价与箱体详情（Esc 关闭）">详情</button>`
+      : '';
+    if (val == null || val === '' || !Number.isFinite(Number(val))) {
+      return `<td class="ba-num lm-lv-cell"><span class="ba-muted">--</span>${detailBtn}</td>`;
+    }
+    const valTxt = Number(val).toFixed(2);
+    let distHtml = '';
+    if (dist != null && dist !== '' && Number.isFinite(Number(dist))) {
+      const d = Number(dist);
+      const sign = d > 0 ? '+' : '';
+      const nearCls =
+        Math.abs(d) <= 3
+          ? isSup
+            ? ' lm-lv-dist--near-sup'
+            : ' lm-lv-dist--near-res'
+          : '';
+      const nearTag = Math.abs(d) <= 3 ? (isSup ? ' 近支' : ' 临压') : '';
+      distHtml = `<span class="lm-lv-dist${nearCls}">(${sign}${d.toFixed(1)}%${nearTag})</span>`;
+    }
+    const srcCls = src === '共振' ? 'lm-lv-src lm-lv-src--conf' : 'lm-lv-src';
+    const srcHtml = src ? `<span class="${srcCls}">${this.esc(src)}</span>` : '';
+    return `<td class="ba-num lm-lv-cell"><span class="lm-lv-main"><b>${valTxt}</b>${distHtml}${srcHtml}${detailBtn}</span></td>`;
+  },
+
+  showLevelPopover(anchorEl, row) {
+    this.closePopover();
+    const adv = (row && row.trade_advice) || {};
+    const ref = (adv.reference_levels && typeof adv.reference_levels === 'object') ? adv.reference_levels : {};
+    const st = (row && row.structure && typeof row.structure === 'object') ? row.structure : {};
+    const pSrc =
+      row.price_source === 'daily_close'
+        ? '日K收盘'
+        : row.price_source === 'realtime_price'
+          ? '实时价'
+          : '未知';
+    const pVal = row.price_for_distance ?? row.last_close ?? ref.last_close;
+    const pTxt = pVal != null && Number.isFinite(Number(pVal)) ? `${Number(pVal).toFixed(2)}（${pSrc}）` : '--';
+    const line = (k, v) =>
+      `<div class="lm-popover-row"><span class="lm-popover-k">${this.esc(k)}</span><span>${this.esc(v)}</span></div>`;
+    const rows = [
+      line('空间基准价', pTxt),
+      line(
+        'KDE 支撑/阻力',
+        `${this.fmtPrice2(adv.kde_support ?? row.nearest_support ?? st.nearest_support)} / ${this.fmtPrice2(adv.kde_resistance ?? row.nearest_resistance ?? st.nearest_resistance)}`
+      ),
+      line(
+        '个股箱体 支/压',
+        `${this.fmtPrice2(row.box_support ?? adv.box_support ?? st.box_support)} / ${this.fmtPrice2(row.box_resistance ?? adv.box_resistance ?? st.box_resistance)}`
+      ),
+      line('Fib 最近', `${this.fmtPrice2(ref.nearest_fib_support)} / ${this.fmtPrice2(ref.nearest_fib_resistance)}`),
+    ];
+    const fib = ref.fibonacci || {};
+    if (fib.swing_high != null || fib.swing_low != null) {
+      rows.push(
+        line(
+          'Fib 锚点',
+          `高${this.fmtPrice2(fib.swing_high)}${fib.swing_high_date ? `(${fib.swing_high_date})` : ''} / 低${this.fmtPrice2(fib.swing_low)}${fib.swing_low_date ? `(${fib.swing_low_date})` : ''}`
+        )
+      );
+    }
+    const cam = ref.camarilla || {};
+    rows.push(
+      line(
+        'Camarilla',
+        `${this.fmtPrice2(ref.nearest_cam_support ?? cam.nearest_support)} / ${this.fmtPrice2(ref.nearest_cam_resistance ?? cam.nearest_resistance)}`
+      )
+    );
+    const vp = ref.volume_profile || {};
+    if (vp.ok) {
+      rows.push(
+        line('VP (POC/VAL/VAH)', `${this.fmtPrice2(vp.poc)} / ${this.fmtPrice2(vp.val)} / ${this.fmtPrice2(vp.vah)}`)
+      );
+    }
+    const conf = ref.confluence_zones || {};
+    if (conf.ok) {
+      rows.push(
+        line(
+          '共振中心 支/压',
+          `${this.fmtPrice2(conf.nearest_support_zone && conf.nearest_support_zone.center)} / ${this.fmtPrice2(conf.nearest_resistance_zone && conf.nearest_resistance_zone.center)}`
+        )
+      );
+    }
+    if (adv.summary) {
+      rows.push(line('建议摘要', String(adv.summary)));
+    }
+    const pop = document.createElement('div');
+    pop.className = 'lm-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.innerHTML =
+      `<div class="lm-popover-head"><span>${this.esc(row.code || row.stock_code || '')} ${this.esc(row.name || row.stock_name || '')} · 价位详情</span>` +
+      `<button type="button" class="lm-popover-close" aria-label="关闭">&times;</button></div>` +
+      rows.join('');
+    document.body.appendChild(pop);
+    this._popoverEl = pop;
+    pop.querySelector('.lm-popover-close')?.addEventListener('click', () => this.closePopover());
+    const rect = anchorEl.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const left = Math.min(Math.max(12, rect.left - popRect.width + rect.width), window.innerWidth - popRect.width - 12);
+    let top = rect.bottom + 6;
+    if (top + popRect.height > window.innerHeight - 12) top = Math.max(12, rect.top - popRect.height - 6);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  },
+
+  async addRowToGmsWatchlist(row) {
+    if (!window.BoardRolesPanel || typeof BoardRolesPanel.addToGmsStrategyWatchlist !== 'function') {
+      if (window.CommonUtils) CommonUtils.showToast('观察股模块未加载', 'error');
+      return;
+    }
+    try {
+      const boards = Array.isArray(row.boards) && row.boards[0] ? row.boards[0] : {};
+      const data = await BoardRolesPanel.addToGmsStrategyWatchlist(
+        [{ code: row.code || row.stock_code, name: row.name || row.stock_name || '', market: 'CN' }],
+        { board_code: boards.board_code || '', board_name: boards.board_name || '' }
+      );
+      if (!data) return;
+      if (window.CommonUtils) {
+        if (data.added > 0) CommonUtils.showToast(`${row.code || row.stock_code} 已加入 GMS 策略观察股`, 'success');
+        else if (data.skipped > 0) CommonUtils.showToast(`${row.code || row.stock_code} 已在 GMS 策略观察股中`, 'info');
+        else CommonUtils.showToast(data.message || '加入失败', 'warning');
+      }
+    } catch (e) {
+      if (window.CommonUtils) CommonUtils.showToast((e && e.message) || '加入 GMS 观察股失败', 'error');
+    }
+  },
+
+  async addRowToWatchlist(row) {
+    const code = row.code || row.stock_code || '';
+    const name = row.name || row.stock_name || code;
+    const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+    try {
+      const res = await fetchFn(`${this.API_BASE_URL}/api/watchlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stock_code: code, stock_name: name, group_name: 'default' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        const msg = json.detail || json.message || `HTTP ${res.status}`;
+        if (/已存在|重复/.test(String(msg))) {
+          if (window.CommonUtils) CommonUtils.showToast(`${code} 已在自选股中`, 'info');
+          return;
+        }
+        throw new Error(msg);
+      }
+      if (window.CommonUtils) CommonUtils.showToast(`${code} 已加入自选股`, 'success');
+    } catch (e) {
+      if (window.CommonUtils) CommonUtils.showToast((e && e.message) || '加入自选股失败', 'error');
+    }
+  },
+
+  actionMenuHtml(code, strategyKey, hitStrategiesLabel) {
+    const obsLabel = hitStrategiesLabel ? `交易观察 (${hitStrategiesLabel})` : '交易观察';
+    return `<div class="lm-action-menu-wrap">
+      <button type="button" class="btn btn-secondary btn-sm lm-action-menu-toggle">加入…</button>
+      <div class="lm-action-menu" hidden>
+        <button type="button" class="lm-action-menu-item" data-action="observe" data-strategy="${this.escAttr(strategyKey || '')}" data-code="${this.escAttr(code)}" data-perm="channel.analyze.tab.board.btn.observe">${this.esc(obsLabel)}</button>
+        <button type="button" class="lm-action-menu-item" data-action="gms_wl" data-strategy="${this.escAttr(strategyKey || '')}" data-code="${this.escAttr(code)}" data-perm="channel.analyze.tab.board.btn.gms_watchlist">GMS 策略观察股</button>
+        <button type="button" class="lm-action-menu-item" data-action="watchlist" data-strategy="${this.escAttr(strategyKey || '')}" data-code="${this.escAttr(code)}">自选股</button>
+      </div>
+    </div>`;
+  },
+
+  bindResultsEvents(host) {
+    if (!host || this._resultsEventsBound) return;
+    this._resultsEventsBound = true;
+    host.addEventListener('change', (e) => {
+      const allChk = e.target.closest('#baTableSelectAll');
+      if (allChk) {
+        const rows = this.currentTabFilteredRows();
+        rows.forEach((r) => {
+          const c = String(r.code || r.stock_code || '').trim();
+          if (!c) return;
+          if (allChk.checked) this._resultSelectedCodes.add(c);
+          else this._resultSelectedCodes.delete(c);
+        });
+        host.querySelectorAll('.ba-row-chk').forEach((cb) => {
+          cb.checked = this._resultSelectedCodes.has(String(cb.value || '').trim());
+        });
+        this.updateResultSelectSummary();
+        return;
+      }
+      const rowChk = e.target.closest('.ba-row-chk');
+      if (rowChk) {
+        const c = String(rowChk.value || '').trim();
+        if (c) {
+          if (rowChk.checked) this._resultSelectedCodes.add(c);
+          else this._resultSelectedCodes.delete(c);
+        }
+        const allEl = host.querySelector('#baTableSelectAll');
+        if (allEl) {
+          const boxes = [...host.querySelectorAll('.ba-row-chk')];
+          allEl.checked = boxes.length > 0 && boxes.every((cb) => cb.checked);
+        }
+        this.updateResultSelectSummary();
+      }
+    });
+    host.addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('[data-ba-result-tab]');
+      if (tabBtn) {
+        this._activeResultTab = tabBtn.getAttribute('data-ba-result-tab') || 'resonance';
+        this._resultFilter.sortKey = 'default';
+        this._resultFilter.sortDir = 'desc';
+        this.closePopover();
+        this.closeActionMenus();
+        this.renderResults(this.lastResult);
+        this.updateResultSelectSummary();
+        return;
+      }
+      const gateChip = e.target.closest('[data-ba-gate-alloc]');
+      if (gateChip) {
+        if (gateChip.disabled) return;
+        this._resultFilter.gateAllocOnly = !this._resultFilter.gateAllocOnly;
+        this.saveGateAllocPref(this._resultFilter.gateAllocOnly);
+        this.renderResults(this.lastResult);
+        this.updateResultSelectSummary();
+        return;
+      }
+      const modeBtn = e.target.closest('[data-ba-filter-mode]');
+      if (modeBtn) {
+        this._resultFilter.mode = modeBtn.getAttribute('data-ba-filter-mode') || 'all';
+        this.renderResults(this.lastResult);
+        this.updateResultSelectSummary();
+        return;
+      }
+      const sortTh = e.target.closest('[data-ba-sort-key]');
+      if (sortTh) {
+        const key = sortTh.getAttribute('data-ba-sort-key') || 'default';
+        if (this._resultFilter.sortKey === key) {
+          if (this._resultFilter.sortDir === 'desc') this._resultFilter.sortDir = 'asc';
+          else {
+            this._resultFilter.sortKey = 'default';
+            this._resultFilter.sortDir = 'desc';
+          }
+        } else {
+          this._resultFilter.sortKey = key;
+          this._resultFilter.sortDir = 'desc';
+        }
+        this.renderResults(this.lastResult);
+        return;
+      }
+      const detailBtn = e.target.closest('.lm-lv-detail-btn');
+      if (detailBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const code = detailBtn.getAttribute('data-code') || '';
+        const stKey = detailBtn.getAttribute('data-strategy') || '';
+        const row = this.findRow(stKey, code) || (this.buildResonanceRows(this.lastResult).find((r) => r.code === code) || {}).primary_row;
+        if (row) this.showLevelPopover(detailBtn, row);
+        return;
+      }
+      const menuToggle = e.target.closest('.lm-action-menu-toggle');
+      if (menuToggle) {
+        e.preventDefault();
+        e.stopPropagation();
+        const menu = menuToggle.closest('.lm-action-menu-wrap')?.querySelector('.lm-action-menu');
+        if (!menu) return;
+        const willOpen = menu.hidden;
+        this.closeActionMenus();
+        menu.hidden = !willOpen;
+        return;
+      }
+      const menuItem = e.target.closest('.lm-action-menu-item');
+      if (menuItem) {
+        e.preventDefault();
+        e.stopPropagation();
+        const action = menuItem.getAttribute('data-action');
+        const stKey = menuItem.getAttribute('data-strategy') || '';
+        const code = menuItem.getAttribute('data-code') || '';
+        this.closeActionMenus();
+        if (this._activeResultTab === 'resonance' && action === 'observe') {
+          const rec = this.buildResonanceRows(this.lastResult).find((r) => r.code === code);
+          if (rec) {
+            const targets = rec.hit_strategies.map((h) => h.strategy);
+            Promise.all(targets.map((s) => this.addObserve(s, rec.code, rec.name, null, true))).then(() => {
+              if (window.CommonUtils) {
+                CommonUtils.showToast(`${rec.code} 已加入交易观察（${targets.map((s) => s.toUpperCase()).join('/')}）`, 'success');
+              }
+            });
+          }
+          return;
+        }
+        const row = this.findRow(stKey, code) || (this.buildResonanceRows(this.lastResult).find((r) => r.code === code) || {}).primary_row;
+        if (!row) return;
+        if (action === 'observe') this.addObserve(stKey, code, row.name || row.stock_name || '', null);
+        else if (action === 'gms_wl') this.addRowToGmsWatchlist(row);
+        else if (action === 'watchlist') this.addRowToWatchlist(row);
+        return;
+      }
+      const obsBtn = e.target.closest('[data-observe]');
+      if (obsBtn) {
+        const strategy = obsBtn.getAttribute('data-strategy');
+        const code = obsBtn.getAttribute('data-code');
+        const name = obsBtn.getAttribute('data-name') || '';
+        this.addObserve(strategy, code, name, obsBtn);
+      }
+    });
+    host.addEventListener('input', (e) => {
+      const searchEl = e.target.closest('#baResultSearch');
+      if (!searchEl) return;
+      this._resultFilter.search = String(searchEl.value || '').trim().toLowerCase();
+      this.renderResults(this.lastResult);
+      this.updateResultSelectSummary();
+      const nextInput = host.querySelector('#baResultSearch');
+      if (nextInput) {
+        nextInput.focus();
+        const len = nextInput.value.length;
+        nextInput.setSelectionRange(len, len);
+      }
+    });
+  },
+
+  filterAndSortRows(rows, isResonance, strategy, boardFallback) {
+    const f = this._resultFilter;
+    const gateAvailable = this.hasAnyGateData(this.lastResult);
+    let list = (rows || []).filter((row) => {
+      if (f.mode === 'multi' && Number(row.hit_count || 0) < 2) return false;
+      if (f.mode === 'roles' && this.roleRankForTags(row.role_tags) >= 2) return false;
+      if (f.gateAllocOnly && gateAvailable && !this.isRowGateAlloc(row, this.lastResult)) return false;
+      if (f.search) {
+        const bn = this.boardLabelForRow(row, boardFallback);
+        const hay = `${row.code || row.stock_code || ''} ${row.name || row.stock_name || ''} ${bn}`.toLowerCase();
+        if (!hay.includes(f.search)) return false;
+      }
+      return true;
+    });
+
+    const cmpNum = (a, b, dir) => {
+      const na = this.asFloat(a);
+      const nb = this.asFloat(b);
+      if (na == null && nb == null) return 0;
+      if (na == null) return 1;
+      if (nb == null) return -1;
+      return dir === 'asc' ? na - nb : nb - na;
+    };
+
+    if (f.sortKey !== 'default') {
+      list = list.slice().sort((a, b) => {
+        if (f.sortKey === 'hit_count' && isResonance) {
+          const d = cmpNum(a.hit_count, b.hit_count, f.sortDir);
+          if (d !== 0) return d;
+        } else if (f.sortKey === 'last_close') {
+          const d = cmpNum(a.last_close, b.last_close, f.sortDir);
+          if (d !== 0) return d;
+        } else if (f.sortKey === 'score' && !isResonance) {
+          const d = cmpNum(this.pickScore(strategy, a), this.pickScore(strategy, b), f.sortDir);
+          if (d !== 0) return d;
+        } else if (f.sortKey === 'nearest_support_dist_pct') {
+          const va = isResonance ? a.primary_row?.nearest_support_dist_pct : a.nearest_support_dist_pct;
+          const vb = isResonance ? b.primary_row?.nearest_support_dist_pct : b.nearest_support_dist_pct;
+          const d = cmpNum(va, vb, f.sortDir);
+          if (d !== 0) return d;
+        }
+        return String(a.code || a.stock_code || '').localeCompare(String(b.code || b.stock_code || ''));
+      });
+    }
+    return list;
+  },
+
+  renderResonanceTable(items, boardFallback) {
+    if (!items.length) {
+      return '<p class="ba-empty">当前筛选条件下暂无命中标的</p>';
+    }
+    const f = this._resultFilter;
+    const arrow = (k) =>
+      `<span class="lm-sort-arrow">${f.sortKey === k ? (f.sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>`;
+    const rows = items
+      .map((rec) => {
+        const code = rec.code || '';
+        const name = rec.name || '';
+        const checked = this._resultSelectedCodes.has(String(code)) ? ' checked' : '';
+        const boardName = this.boardLabelForRow(rec, boardFallback);
+        const gateMini = this.gateMiniBadgesHtml(rec, this.lastResult);
+        const pr = rec.primary_row || {};
+        const lastClose = this.fmtPrice2(rec.last_close);
+        const roles = this.renderRoleTags(rec.role_tags);
+        const badges = rec.hit_strategies
+          .map((h) => {
+            const sc = h.score && h.score !== '--' ? ` · ${h.score}` : '';
+            return `<span class="ba-hit ba-hit--${this.escAttr(h.action)}">${this.esc(h.strategy.toUpperCase())} ${this.esc(h.hit)}${this.esc(sc)}</span>`;
+          })
+          .join(' ');
+        const adviceHtml = rec.advices.length
+          ? rec.advices.slice(0, 2).map((s) => `<div>${this.esc(s)}</div>`).join('')
+          : '--';
+        const analysisHref = (window.StockTradeLink && window.StockTradeLink.buildHref)
+          ? window.StockTradeLink.buildHref(code, name, { tab: 'analysis' })
+          : `stock.html?tab=analysis&code=${encodeURIComponent(code)}${name ? `&name=${encodeURIComponent(name)}` : ''}`;
+        const rowCls = rec.hit_count >= 2 ? 'lm-row--hit lm-row--multi-hit' : '';
+        const hitStratsLbl = rec.hit_strategies.map((h) => h.strategy.toUpperCase()).join('/');
+        return `<tr class="${rowCls}">
+          <td class="lm-td-chk"><input type="checkbox" class="ba-row-chk" value="${this.escAttr(code)}"${checked}></td>
+          <td><a class="ba-stock-code-link" href="${this.escAttr(analysisHref)}" target="_blank" rel="noopener noreferrer" title="打开个股分析">${this.esc(code)}</a><div class="ba-muted">${this.esc(name)}</div></td>
+          <td class="ba-boards" title="${this.escAttr(boardName)}">${this.esc(boardName || '--')}${gateMini}</td>
+          <td class="ba-num">${lastClose}</td>
+          <td class="ba-role-cell">${roles}</td>
+          <td class="ba-num"><b>${rec.hit_count}</b></td>
+          <td class="ba-resonance-badges">${badges}</td>
+          <td class="ba-advice-compact">${adviceHtml}</td>
+          ${this.levelCellHtml(pr, 'support', false, rec.primary_strategy)}
+          ${this.levelCellHtml(pr, 'resistance', true, rec.primary_strategy)}
+          <td>${this.actionMenuHtml(code, rec.primary_strategy, hitStratsLbl)}</td>
+        </tr>`;
+      })
+      .join('');
+    const allChecked = items.length > 0 && items.every((r) => this._resultSelectedCodes.has(String(r.code || '')));
+    return `<div class="ba-table-wrap"><table class="ba-table">
+      <thead><tr>
+        <th class="lm-th-chk"><input type="checkbox" id="baTableSelectAll"${allChecked ? ' checked' : ''} title="全选当前列表"></th>
+        <th>股票</th><th>板块名</th>
+        <th class="lm-sortable-th${f.sortKey === 'last_close' ? ' lm-sorted' : ''}" data-ba-sort-key="last_close">收盘 ${arrow('last_close')}</th>
+        <th>角色</th>
+        <th class="lm-sortable-th${f.sortKey === 'hit_count' ? ' lm-sorted' : ''}" data-ba-sort-key="hit_count">命中数 ${arrow('hit_count')}</th>
+        <th>命中策略与得分</th><th>分策略买点摘要</th>
+        <th class="lm-sortable-th${f.sortKey === 'nearest_support_dist_pct' ? ' lm-sorted' : ''}" data-ba-sort-key="nearest_support_dist_pct">最近支撑 ${arrow('nearest_support_dist_pct')}</th>
+        <th>最近压力</th><th>操作</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+  },
+
   renderResults(payload) {
     const host = document.getElementById('baResults');
-    if (!host) return;
+    if (!host || !payload) return;
+    this.bindResultsEvents(host);
     const strategies = payload.strategies || {};
     const errors = payload.errors || {};
     const boardFallback = this.defaultBoardLabel(payload);
     const order = ['gms', 'urt', 'sbbr', 'rpe'];
     const labels = {
-      gms: 'GMS 策略命中',
-      urt: 'URT 策略命中',
-      sbbr: 'SBBR 策略命中',
-      rpe: 'RPE 策略命中',
+      gms: 'GMS',
+      urt: 'URT',
+      sbbr: 'SBBR',
+      rpe: 'RPE',
     };
-    let html = '';
-    for (const key of order) {
-      if (!strategies[key]) continue;
-      const block = strategies[key];
-      const err = errors[key];
-      const blockCls =
-        key === 'gms' ? 'ba-strategy-block ba-strategy-block--gms' : 'ba-strategy-block';
-      html += `<section class="${blockCls}" data-strategy="${key}">
-        <h3>${labels[key]} <span class="ba-muted">${block.total || 0}</span>
-          ${err ? `<span class="ba-error">（${this.esc(err)}）</span>` : ''}
-        </h3>
-        ${this.renderTable(key, block.items || [], false, boardFallback)}
-        ${
-          key === 'sbbr' && (block.watch_items || []).length
-            ? `<details class="ba-watch"><summary>筑底关注 ${block.watch_total || 0}</summary>${this.renderTable(key, block.watch_items || [], true, boardFallback)}</details>`
-            : ''
-        }
-      </section>`;
+    const availableStrats = order.filter((k) => !!strategies[k]);
+    const resonanceAll = this.buildResonanceRows(payload);
+    const multiHitCnt = resonanceAll.filter((r) => r.hit_count >= 2).length;
+
+    // 默认落到共振总览；若共振为空则落到第一个有结果的策略页
+    if (this._activeResultTab === 'resonance' && !resonanceAll.length) {
+      const firstNonEmpty = availableStrats.find(
+        (k) => (strategies[k].items || []).length || (strategies[k].watch_items || []).length
+      );
+      if (firstNonEmpty) this._activeResultTab = firstNonEmpty;
+    } else if (this._activeResultTab !== 'resonance' && !strategies[this._activeResultTab]) {
+      this._activeResultTab = resonanceAll.length ? 'resonance' : (availableStrats[0] || 'resonance');
     }
-    if (!html) html = '<p class="ba-empty">无策略结果</p>';
-    host.innerHTML = html;
-    host.querySelectorAll('[data-observe]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const strategy = btn.getAttribute('data-strategy');
-        const code = btn.getAttribute('data-code');
-        const name = btn.getAttribute('data-name') || '';
-        this.addObserve(strategy, code, name, btn);
-      });
-    });
+
+    const errKeys = Object.keys(errors);
+    const errHtml = errKeys.length
+      ? `<div class="lm-errors">${errKeys.map((k) => `<div>${this.esc(k.toUpperCase())}: ${this.esc(errors[k])}</div>`).join('')}</div>`
+      : '';
+
+    const tabsHtml =
+      `<div class="ba-result-tabs" role="tablist">` +
+      `<button type="button" class="ba-result-tab${this._activeResultTab === 'resonance' ? ' active' : ''}" data-ba-result-tab="resonance">` +
+      `共振总览 <span class="lm-filter-cnt">${resonanceAll.length}${multiHitCnt ? ` · 共振${multiHitCnt}` : ''}</span></button>` +
+      availableStrats
+        .map((k) => {
+          const blk = strategies[k];
+          const active = this._activeResultTab === k ? ' active' : '';
+          return `<button type="button" class="ba-result-tab${active}" data-ba-result-tab="${k}">${labels[k]} <span class="lm-filter-cnt">${blk.total || 0}</span></button>`;
+        })
+        .join('') +
+      `</div>`;
+
+    const isRes = this._activeResultTab === 'resonance';
+    const curBlock = !isRes ? strategies[this._activeResultTab] : null;
+    const rawItems = isRes ? resonanceAll : (curBlock && curBlock.items) || [];
+    const shownItems = this.filterAndSortRows(rawItems, isRes, this._activeResultTab, boardFallback);
+
+    const f = this._resultFilter;
+    const gateAvailable = this.hasAnyGateData(payload);
+    const chip = (mode, label) =>
+      `<button type="button" class="lm-filter-chip${f.mode === mode ? ' active' : ''}" data-ba-filter-mode="${mode}">${label}</button>`;
+    const gateChip = `<button type="button" class="lm-filter-chip${f.gateAllocOnly && gateAvailable ? ' active' : ''}" data-ba-gate-alloc="1"${gateAvailable ? '' : ' disabled title="当日闸门未评估"'}>仅可配板${gateAvailable ? '' : '(未评估)'}</button>`;
+    const filterBar = `<div class="lm-filter-bar">
+      <div class="lm-filter-chips">
+        ${chip('all', `全部(${rawItems.length})`)}
+        ${isRes ? chip('multi', `共振≥2(${multiHitCnt})`) : ''}
+        ${chip('roles', '仅龙头/中军')}
+        ${gateChip}
+      </div>
+      <div class="lm-filter-right">
+        <input type="search" id="baResultSearch" class="lm-filter-search" placeholder="筛选代码 / 名称 / 板块…" value="${this.escAttr(f.search)}">
+        <span class="lm-filter-summary">显示 ${shownItems.length} / ${rawItems.length} 只</span>
+      </div>
+    </div>`;
+
+    let bodyHtml = '';
+    if (isRes) {
+      bodyHtml = this.renderResonanceTable(shownItems, boardFallback);
+    } else if (curBlock) {
+      bodyHtml =
+        this.renderTable(this._activeResultTab, shownItems, false, boardFallback) +
+        (this._activeResultTab === 'sbbr' && (curBlock.watch_items || []).length
+          ? `<details class="ba-watch"><summary>筑底关注 ${curBlock.watch_total || 0}（不计入共振命中数）</summary>${this.renderTable(this._activeResultTab, curBlock.watch_items || [], true, boardFallback)}</details>`
+          : '');
+    } else {
+      bodyHtml = '<p class="ba-empty">无策略结果</p>';
+    }
+
+    host.innerHTML = errHtml + tabsHtml + filterBar + bodyHtml;
   },
 
   renderTable(strategy, items, watchOnly, boardFallback) {
@@ -691,6 +1607,7 @@ const BoardAnalysis = {
       .map((row) => {
         const code = row.code || row.stock_code || '';
         const name = row.name || row.stock_name || '';
+        const checked = this._resultSelectedCodes.has(String(code)) ? ' checked' : '';
         const advice = row.trade_advice || {};
         const ref = advice.reference_levels || {};
         const roles = this.renderRoleTags(row.role_tags);
@@ -698,57 +1615,27 @@ const BoardAnalysis = {
         const scoreDisp = this.scoreDisplay(strategy, row);
         const scoreTip = this.scoreHoverTip(strategy, row, hit);
         const lastClose = this.fmtPrice2(
-          row.last_close ?? row.close ?? ref.last_close ?? row.latest_price
+          row.price_for_distance ?? row.last_close ?? row.close ?? ref.last_close ?? row.latest_price
         );
         const buy = advice.buy_zone?.label || advice.summary?.split('；')[0] || '--';
         const sell =
           advice.stop_zone?.label ||
           (advice.sell_triggers || []).map((x) => x.label).join('；') ||
           '--';
-        const st = row.structure && typeof row.structure === 'object' ? row.structure : {};
-        const kdeS = this.fmtPrice2(
-          advice.kde_support ?? row.nearest_support ?? st.nearest_support
-        );
-        const kdeR = this.fmtPrice2(
-          advice.kde_resistance ?? row.nearest_resistance ?? st.nearest_resistance
-        );
-        const boxS = this.fmtPrice2(
-          row.box_support ?? advice.box_support ?? st.box_support
-        );
-        const boxR = this.fmtPrice2(
-          row.box_resistance ?? advice.box_resistance ?? st.box_resistance
-        );
-        const fibS = this.fmtPrice2(ref.nearest_fib_support);
-        const fibR = this.fmtPrice2(ref.nearest_fib_resistance);
-        const camS = this.fmtPrice2(
-          ref.nearest_cam_support ?? ref.camarilla?.nearest_support
-        );
-        const camR = this.fmtPrice2(
-          ref.nearest_cam_resistance ?? ref.camarilla?.nearest_resistance
-        );
-        const vp = ref.volume_profile && typeof ref.volume_profile === 'object' ? ref.volume_profile : {};
-        const vpS = this.fmtPrice2(ref.nearest_vp_support ?? vp.nearest_support ?? vp.val);
-        const vpR = this.fmtPrice2(ref.nearest_vp_resistance ?? vp.nearest_resistance ?? vp.vah);
-        const conf = ref.confluence_zones && typeof ref.confluence_zones === 'object' ? ref.confluence_zones : {};
-        const confS = this.fmtPrice2(
-          ref.nearest_confluence_support ?? conf.nearest_support_zone?.center
-        );
-        const confR = this.fmtPrice2(
-          ref.nearest_confluence_resistance ?? conf.nearest_resistance_zone?.center
-        );
         const action = advice.action || 'watch';
-        const tip = this.refHoverTip(ref, advice.summary);
         const boardName = this.boardLabelForRow(row, boardFallback);
+        const gateMini = this.gateMiniBadgesHtml(row, this.lastResult);
         const scoreHint =
           scoreDisp && scoreDisp !== '--'
             ? `<span class="ba-hit-score">${this.esc(scoreDisp)}</span>`
             : '';
         const analysisHref = (window.StockTradeLink && window.StockTradeLink.buildHref)
-            ? window.StockTradeLink.buildHref(code, name, { tab: 'analysis' })
-            : `stock.html?tab=analysis&code=${encodeURIComponent(code)}${name ? `&name=${encodeURIComponent(name)}` : ''}`;
+          ? window.StockTradeLink.buildHref(code, name, { tab: 'analysis' })
+          : `stock.html?tab=analysis&code=${encodeURIComponent(code)}${name ? `&name=${encodeURIComponent(name)}` : ''}`;
         return `<tr title="${this.escAttr(scoreTip)}">
+          <td class="lm-td-chk"><input type="checkbox" class="ba-row-chk" value="${this.escAttr(code)}"${checked}></td>
           <td><a class="ba-stock-code-link" href="${this.escAttr(analysisHref)}" target="_blank" rel="noopener noreferrer" title="打开个股分析">${this.esc(code)}</a><div class="ba-muted">${this.esc(name)}</div></td>
-          <td class="ba-boards" title="${this.escAttr(boardName)}">${this.esc(boardName || '--')}</td>
+          <td class="ba-boards" title="${this.escAttr(boardName)}">${this.esc(boardName || '--')}${gateMini}</td>
           <td class="ba-num">${lastClose}</td>
           <td class="ba-role-cell">${roles}</td>
           <td>
@@ -757,26 +1644,27 @@ const BoardAnalysis = {
               ${scoreHint}
             </span>
           </td>
-          <td class="ba-advice">${this.esc(buy)}</td>
-          <td class="ba-advice">${this.esc(sell)}</td>
-          <td class="ba-num">${kdeS}</td>
-          <td class="ba-num">${kdeR}</td>
-          <td class="ba-num" title="策略/筑底箱体下沿（支撑）">${boxS}</td>
-          <td class="ba-num" title="策略/筑底箱体上沿（压力）">${boxR}</td>
-          <td class="ba-ref" title="${this.escAttr(tip)}">Fib ${fibS}/${fibR}<br/>Cam ${camS}/${camR}<br/>VP ${vpS}/${vpR}<br/>合 ${confS}/${confR}</td>
-          <td>
-            <button type="button" class="btn btn-secondary btn-sm" data-observe
-              data-strategy="${this.escAttr(strategy)}" data-code="${this.escAttr(code)}" data-name="${this.escAttr(name)}"
-              data-perm="channel.analyze.tab.board.btn.observe"
-              ${watchOnly ? 'title="筑底关注也可加入观察"' : ''}>加入观察</button>
-          </td>
+          <td class="ba-advice-compact"><div>${this.esc(buy)}</div><div class="ba-advice-sell">防: ${this.esc(sell)}</div></td>
+          ${this.levelCellHtml(row, 'support', false, strategy)}
+          ${this.levelCellHtml(row, 'resistance', true, strategy)}
+          <td>${this.actionMenuHtml(code, strategy, watchOnly ? '筑底' : '')}</td>
         </tr>`;
       })
       .join('');
+    const f = this._resultFilter;
+    const arrow = (k) =>
+      `<span class="lm-sort-arrow">${f.sortKey === k ? (f.sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>`;
+    const allChecked = items.length > 0 && items.every((r) => this._resultSelectedCodes.has(String(r.code || r.stock_code || '')));
     return `<div class="ba-table-wrap"><table class="ba-table">
       <thead><tr>
-        <th>股票</th><th>板块名</th><th>最新收盘</th><th>角色</th><th>命中</th><th>买点建议</th><th>卖点/防守</th>
-        <th>KDE结构支撑</th><th>KDE结构阻力</th><th>箱体支撑</th><th>箱体压力</th><th>参考价 Fib/Cam/VP/合</th><th>操作</th>
+        <th class="lm-th-chk"><input type="checkbox" id="baTableSelectAll"${allChecked ? ' checked' : ''} title="全选当前列表"></th>
+        <th>股票</th><th>板块名</th>
+        <th class="lm-sortable-th${f.sortKey === 'last_close' ? ' lm-sorted' : ''}" data-ba-sort-key="last_close">收盘 ${arrow('last_close')}</th>
+        <th>角色</th>
+        <th class="lm-sortable-th${f.sortKey === 'score' ? ' lm-sorted' : ''}" data-ba-sort-key="score">命中/得分 ${arrow('score')}</th>
+        <th>买卖建议</th>
+        <th class="lm-sortable-th${f.sortKey === 'nearest_support_dist_pct' ? ' lm-sorted' : ''}" data-ba-sort-key="nearest_support_dist_pct">最近支撑 ${arrow('nearest_support_dist_pct')}</th>
+        <th>最近压力</th><th>操作</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
@@ -798,7 +1686,7 @@ const BoardAnalysis = {
         const sid = String(id).toLowerCase();
         const text = String(label || id);
         let cls = 'ba-role-pill ba-role-pill--sm';
-        if (sid === 'leader' || text === '龙头') cls += ' ba-role-pill--leader';
+        if (sid === 'board_leader' || sid === 'leader' || text === '龙头') cls += ' ba-role-pill--leader';
         else if (sid === 'mid' || sid === 'board_mid' || text === '中军') cls += ' ba-role-pill--mid';
         else cls += ' ba-role-pill--other';
         return `<span class="${cls}">${this.esc(text)}</span>`;
@@ -1084,6 +1972,35 @@ const BoardAnalysis = {
       rolesHtml = '<p class="ba-pdf-empty">暂无短线角色</p>';
     }
 
+    const resonanceList = this.buildResonanceRows(payload);
+    let resonanceHtml = '';
+    if (resonanceList.length) {
+      const rRows = resonanceList
+        .map((rec) => {
+          const bName = this.boardLabelForRow(rec, boardFallback);
+          const tags = rec.hit_strategies
+            .map((h) => `${h.strategy.toUpperCase()} ${h.hit}${h.score && h.score !== '--' ? `(${h.score})` : ''}`)
+            .join('；');
+          return `<tr>
+            <td>${this.esc(rec.code)}<br/><span class="m">${this.esc(rec.name)}</span></td>
+            <td>${this.esc(bName || '--')}</td>
+            <td>${this.fmtPrice2(rec.last_close)}</td>
+            <td>${this.esc(this.roleTextForPdf(rec))}</td>
+            <td><b>${rec.hit_count}</b></td>
+            <td>${this.esc(tags)}</td>
+            <td>${this.esc(rec.advices.slice(0, 2).join('；') || '--')}</td>
+          </tr>`;
+        })
+        .join('');
+      resonanceHtml = `<section class="sec">
+        <h2>多策略共振汇总（${resonanceList.length} 只；SBBR 筑底关注不计入命中数）</h2>
+        <table>
+          <thead><tr><th>股票</th><th>板块名</th><th>最新收盘</th><th>角色</th><th>命中数</th><th>命中策略与得分</th><th>分策略买点摘要</th></tr></thead>
+          <tbody>${rRows}</tbody>
+        </table>
+      </section>`;
+    }
+
     let strategyHtml = '';
     for (const key of order) {
       if (!strategies[key]) continue;
@@ -1161,6 +2078,7 @@ const BoardAnalysis = {
   </div>
   <h2>各板短线角色</h2>
   <div class="roles">${rolesHtml}</div>
+  ${resonanceHtml}
   ${strategyHtml}
 </body></html>`;
   },
@@ -1300,6 +2218,12 @@ const BoardAnalysis = {
       kde_r: this.excelNum(advice.kde_resistance ?? row.nearest_resistance ?? st.nearest_resistance),
       box_s: this.excelNum(row.box_support ?? advice.box_support ?? st.box_support),
       box_r: this.excelNum(row.box_resistance ?? advice.box_resistance ?? st.box_resistance),
+      near_s: this.excelNum(row.nearest_support_val),
+      near_s_src: row.nearest_support_src || '',
+      near_s_dist: this.excelNum(row.nearest_support_dist_pct),
+      near_r: this.excelNum(row.nearest_resistance_val),
+      near_r_src: row.nearest_resistance_src || '',
+      near_r_dist: this.excelNum(row.nearest_resistance_dist_pct),
       fib_s: this.excelNum(ref.nearest_fib_support),
       fib_r: this.excelNum(ref.nearest_fib_resistance),
       cam_s: this.excelNum(ref.nearest_cam_support ?? ref.camarilla?.nearest_support),
@@ -1351,6 +2275,12 @@ const BoardAnalysis = {
       'KDE结构阻力',
       '箱体支撑',
       '箱体压力',
+      '最近支撑',
+      '支撑来源',
+      '距支撑(%)',
+      '最近压力',
+      '压力来源',
+      '距压力(%)',
       'Fib支撑',
       'Fib阻力',
       'Cam支撑',
@@ -1364,7 +2294,7 @@ const BoardAnalysis = {
   },
 
   excelDetailWidths() {
-    return [6, 8, 10, 12, 12, 22, 10, 10, 10, 18, 10, 22, 22, 12, 12, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 36];
+    return [6, 8, 10, 12, 12, 22, 10, 10, 10, 18, 10, 22, 22, 12, 12, 10, 10, 10, 9, 10, 10, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 36];
   },
 
   excelRowToAoa(r, idx) {
@@ -1386,6 +2316,12 @@ const BoardAnalysis = {
       r.kde_r,
       r.box_s,
       r.box_r,
+      r.near_s,
+      r.near_s_src,
+      r.near_s_dist,
+      r.near_r,
+      r.near_r_src,
+      r.near_r_dist,
       r.fib_s,
       r.fib_r,
       r.cam_s,
@@ -1560,8 +2496,40 @@ const BoardAnalysis = {
       this.freezeHeader(wsLegend);
       this.setSheetCols(wsLegend, [22, 64]);
 
+      const resonanceRows = this.buildResonanceRows(payload);
+      const resAoa = [
+        ['序号', '股票代码', '股票名称', '板块名', '最新收盘', '角色', '命中数', '命中策略与得分', '最近支撑', '支撑来源', '距支撑(%)', '最近压力', '压力来源', '距压力(%)', '分策略买点摘要'],
+      ];
+      resonanceRows.forEach((rec, idx) => {
+        const pr = rec.primary_row || {};
+        const stratTxt = rec.hit_strategies
+          .map((h) => `${h.strategy.toUpperCase()} ${h.hit}${h.score && h.score !== '--' ? `(${h.score})` : ''}`)
+          .join('；');
+        resAoa.push([
+          idx + 1,
+          this.excelCode(rec.code),
+          rec.name || '',
+          this.boardLabelForRow(rec, this.defaultBoardLabel(payload)),
+          this.excelNum(rec.last_close),
+          this.roleTextForPdf(rec),
+          rec.hit_count,
+          stratTxt,
+          this.excelNum(pr.nearest_support_val),
+          pr.nearest_support_src || '',
+          this.excelNum(pr.nearest_support_dist_pct),
+          this.excelNum(pr.nearest_resistance_val),
+          pr.nearest_resistance_src || '',
+          this.excelNum(pr.nearest_resistance_dist_pct),
+          rec.advices.slice(0, 2).join('；'),
+        ]);
+      });
+      const wsRes = XLSX.utils.aoa_to_sheet(resAoa);
+      this.freezeHeader(wsRes);
+      this.setSheetCols(wsRes, [6, 12, 12, 22, 10, 10, 8, 34, 10, 9, 10, 10, 9, 10, 36]);
+
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, wsOverview, '概览');
+      XLSX.utils.book_append_sheet(wb, wsRes, '共振总览');
       XLSX.utils.book_append_sheet(wb, wsDetail, '明细');
       XLSX.utils.book_append_sheet(wb, wsSum, '板块汇总');
       XLSX.utils.book_append_sheet(wb, wsLegend, '字段说明');
@@ -1583,7 +2551,7 @@ const BoardAnalysis = {
     }
   },
 
-  async addObserve(strategy, code, name, btn) {
+  async addObserve(strategy, code, name, btn, silent) {
     if (!code) return;
     const items = this.findRow(strategy, code);
     const snap = items ? { ...items, trade_advice: items.trade_advice } : {};
@@ -1611,11 +2579,11 @@ const BoardAnalysis = {
         btn.disabled = true;
         btn.textContent = data.duplicated ? '已观察' : '已加入';
       }
-      if (window.CommonUtils) {
+      if (!silent && window.CommonUtils) {
         CommonUtils.showToast(data.duplicated ? '已在观察池中' : '已加入交易观察', 'success');
       }
     } catch (e) {
-      if (window.CommonUtils) CommonUtils.showToast(e.message || '加入观察失败', 'error');
+      if (!silent && window.CommonUtils) CommonUtils.showToast(e.message || '加入观察失败', 'error');
     }
   },
 

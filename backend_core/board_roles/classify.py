@@ -23,8 +23,12 @@ W_MV = 0.10
 
 # 涨停代理加分（百分制封顶 100）；首封时间二期
 LIMIT_UP_BONUS = 12.0
-LIMIT_UP_MAIN_MIN = 9.8  # 主板/北交所等
-LIMIT_UP_GEM_STAR_MIN = 19.8  # 创业板/科创板
+LIMIT_UP_MAIN_MIN = 9.8  # 沪深主板
+LIMIT_UP_GEM_STAR_MIN = 19.8  # 创业板（300/301/302）/科创板（688/689）
+LIMIT_UP_BSE_MIN = 29.8  # 北交所（43/83/87/88/92）
+
+GEM_STAR_CODE_PREFIXES = ("300", "301", "302", "688", "689")
+BSE_CODE_PREFIXES = ("43", "83", "87", "88", "92")
 
 # 龙头门槛
 LEADER_MV_PCTILE_MIN = 40.0
@@ -71,10 +75,18 @@ def is_st_name(name: Any) -> bool:
 
 
 def limit_up_threshold_for_code(code: Any) -> float:
-    """按代码前缀返回涨停幅度阈值（百分比）。"""
+    """按代码前缀返回涨停幅度阈值（百分比）。
+
+    - 创业板（300/301/302）、科创板（688/689）：19.8%
+    - 北交所（43/83/87/88/92）：29.8%
+    - 沪深主板及其他：9.8%
+    注：角色有效样本已剔除 ST 股，此处不单列 5% 阈值。
+    """
     c = str(code or "").strip().zfill(6)
-    if c.startswith(("300", "301", "688")):
+    if c.startswith(GEM_STAR_CODE_PREFIXES):
         return LIMIT_UP_GEM_STAR_MIN
+    if c.startswith(BSE_CODE_PREFIXES):
+        return LIMIT_UP_BSE_MIN
     return LIMIT_UP_MAIN_MIN
 
 

@@ -231,6 +231,7 @@ const menuItems: MenuItem[] = [
     icon: Lock,
     children: [
       leaf('/access-management', '用户管理'),
+      leaf('/watchlist-management', '自选股管理'),
       leaf('/monitoring', '系统监控'),
       leaf('/scheduled-jobs', '定时任务'),
       leaf('/agent-monitor', 'AI助手监控'),

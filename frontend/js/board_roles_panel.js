@@ -172,7 +172,33 @@
     </div>`;
   }
 
-  async function fetchBoardRoles(boardType, boardCode, boardCodeSource) {
+  const _panelControllers = new Map();
+  const _panelSeqs = new Map();
+
+  function abortPanelRequest(panelId) {
+    const prev = _panelControllers.get(panelId);
+    if (prev) {
+      try {
+        prev.abort();
+      } catch (e) { /* ignore */ }
+      _panelControllers.delete(panelId);
+    }
+  }
+
+  function nextPanelRequest(panelId) {
+    abortPanelRequest(panelId);
+    const seq = (_panelSeqs.get(panelId) || 0) + 1;
+    _panelSeqs.set(panelId, seq);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (controller) _panelControllers.set(panelId, controller);
+    return { seq, signal: controller ? controller.signal : undefined };
+  }
+
+  function isCurrentPanelRequest(panelId, seq) {
+    return _panelSeqs.get(panelId) === seq;
+  }
+
+  async function fetchBoardRoles(boardType, boardCode, boardCodeSource, signal) {
     const kind =
       boardType === 'concept'
         ? 'concept_board'
@@ -183,12 +209,32 @@
     if (boardCodeSource) q.set('board_code_source', boardCodeSource);
     const url = `${apiBase()}/api/market/${kind}/${encodeURIComponent(boardCode)}/roles?${q}`;
     const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
-    const res = await fetchFn(url);
+    const res = await fetchFn(url, signal ? { signal } : undefined);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
       throw new Error(data.message || data.detail || `加载角色失败 ${res.status}`);
     }
     return data.data || {};
+  }
+
+  async function fetchBoardRolesBatch(boardType, boardCodes, boardCodeSource, signal) {
+    const kind = boardType === 'concept' ? 'concept_board' : 'industry_board';
+    const url = `${apiBase()}/api/market/${kind}/roles/batch`;
+    const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+    const res = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        board_codes: boardCodes,
+        board_code_source: boardCodeSource || 'tonghuashun',
+      }),
+      ...(signal ? { signal } : {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || data.detail || `批量加载角色失败 ${res.status}`);
+    }
+    return data.data || { items: [], missing_codes: [] };
   }
 
   function toast(msg, type) {
@@ -211,21 +257,39 @@
       return null;
     }
     const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
-    const res = await fetchFn(`${apiBase()}/api/analysis/gms-strategy-watchlist/add`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        stocks: list,
-        board_code: (meta && meta.board_code) || '',
-        board_name: (meta && meta.board_name) || '',
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.success === false) {
-      const detail = data.detail || data.message || `加入失败 ${res.status}`;
-      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    const CHUNK = 50;
+    let totalAdded = 0;
+    let totalSkipped = 0;
+    let totalFailed = 0;
+    let lastMsg = '';
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const chunk = list.slice(i, i + CHUNK);
+      const res = await fetchFn(`${apiBase()}/api/analysis/gms-strategy-watchlist/add`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stocks: chunk,
+          board_code: (meta && meta.board_code) || '',
+          board_name: (meta && meta.board_name) || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        const detail = data.detail || data.message || `加入失败 ${res.status}`;
+        throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+      }
+      totalAdded += Number(data.added || 0);
+      totalSkipped += Number(data.skipped || 0);
+      totalFailed += Number(data.failed || 0);
+      if (data.message) lastMsg = data.message;
     }
-    return data;
+    return {
+      success: true,
+      added: totalAdded,
+      skipped: totalSkipped,
+      failed: totalFailed,
+      message: lastMsg,
+    };
   }
 
   function summarizeAddResult(data) {
@@ -407,16 +471,54 @@
     if (opts.selectSummaryId) panel.setAttribute('data-select-summary-id', opts.selectSummaryId);
     if (opts.tradeBtnId) panel.setAttribute('data-trade-btn-id', opts.tradeBtnId);
     const codes = (opts.boardCodes || []).map((c) => String(c || '').trim()).filter(Boolean);
-    const visible = opts.visible !== false && (codes.length > 0 || opts.data);
+    const visible =
+      opts.visible !== false &&
+      (codes.length > 0 || opts.data || (Array.isArray(opts.items) && opts.items.length > 0));
     panel.style.display = visible ? 'block' : 'none';
     if (!visible) {
+      abortPanelRequest(opts.panelId);
+      _panelSeqs.set(opts.panelId, (_panelSeqs.get(opts.panelId) || 0) + 1);
       panel.innerHTML = '';
       panel._lastRolesPayloads = [];
       panel._lastRolesMeta = null;
       updateSelectSummary(opts.panelId);
       return;
     }
+    if (Array.isArray(opts.items) && opts.items.length > 0) {
+      abortPanelRequest(opts.panelId);
+      _panelSeqs.set(opts.panelId, (_panelSeqs.get(opts.panelId) || 0) + 1);
+      const list = opts.items.map((item) => {
+        const d = Object.assign({}, item);
+        if (!d.board_code) d.board_code = d.requested_board_code || '';
+        if (!d.board_name) d.board_name = d.board_code;
+        return d;
+      });
+      panel._lastRolesPayloads = list;
+      panel._lastRolesMeta = {
+        boardType: opts.boardType,
+        boardCodeSource: opts.boardCodeSource || 'tonghuashun',
+        fetchedAt: new Date().toISOString(),
+      };
+      const parts = list.map((d) =>
+        variant === 'shortline' ? renderShortlineRoles(d, actionOpts) : renderBoardBlock(d)
+      );
+      const body = parts.join('') || '<div class="gms-muted">暂无龙头/中军数据</div>';
+      panel.innerHTML = list.length > 8 ? `<div class="board-roles-scroll">${body}</div>` : body;
+      if (actionOpts.showGmsWatchlistActions) {
+        bindGmsWatchlistActions(panel);
+        if (typeof PermissionEngine !== 'undefined' && PermissionEngine.applyToPage) {
+          PermissionEngine.applyToPage();
+        }
+      }
+      if (actionOpts.selectableRoles) {
+        bindSelectableRoles(panel);
+        updateSelectSummary(opts.panelId);
+      }
+      return;
+    }
     if (opts.data && typeof opts.data === 'object') {
+      abortPanelRequest(opts.panelId);
+      _panelSeqs.set(opts.panelId, (_panelSeqs.get(opts.panelId) || 0) + 1);
       const data = Object.assign({}, opts.data);
       if (!data.board_name && !data.board_code && codes[0]) data.board_code = codes[0];
       panel._lastRolesPayloads = [data];
@@ -439,6 +541,7 @@
       }
       return;
     }
+    const { seq, signal } = nextPanelRequest(opts.panelId);
     panel.innerHTML =
       variant === 'shortline'
         ? '<div class="ba-short-roles"><span class="ba-muted">加载短线角色…</span></div>'
@@ -449,24 +552,72 @@
     const displayCodes = codes.slice(0, MAX_BOARD_ROLES);
     const parts = [];
     const fetched = [];
-    for (const code of displayCodes) {
+    const useBatch =
+      displayCodes.length > 1 &&
+      (opts.boardType === 'industry' || opts.boardType === 'concept');
+
+    if (useBatch) {
       try {
-        const data = await fetchBoardRoles(opts.boardType, code, source);
-        if (!data.board_code) data.board_code = code;
-        if (!data.board_name) data.board_name = code;
-        fetched.push(data);
-        parts.push(
-          variant === 'shortline' ? renderShortlineRoles(data, actionOpts) : renderBoardBlock(data)
+        const batchData = await fetchBoardRolesBatch(
+          opts.boardType,
+          displayCodes,
+          source,
+          signal
         );
+        if (!isCurrentPanelRequest(opts.panelId, seq)) return;
+        const items = Array.isArray(batchData.items) ? batchData.items : [];
+        const missing = Array.isArray(batchData.missing_codes) ? batchData.missing_codes : [];
+        for (const item of items) {
+          const data = Object.assign({}, item);
+          if (!data.board_code) data.board_code = data.requested_board_code || '';
+          if (!data.board_name) data.board_name = data.board_code;
+          fetched.push(data);
+          parts.push(
+            variant === 'shortline' ? renderShortlineRoles(data, actionOpts) : renderBoardBlock(data)
+          );
+        }
+        for (const mc of missing) {
+          parts.push(
+            variant === 'shortline'
+              ? `<div class="ba-short-roles"><span class="ba-short-roles-board">${esc(mc)}</span><span class="ba-muted"> 未找到板块或成分</span></div>`
+              : `<div class="gms-board-roles-block"><div class="gms-board-roles-title">${esc(mc)}</div>` +
+                  `<div class="gms-muted">未找到板块或成分</div></div>`
+          );
+        }
       } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        if (!isCurrentPanelRequest(opts.panelId, seq)) return;
         parts.push(
           variant === 'shortline'
-            ? `<div class="ba-short-roles"><span class="ba-short-roles-board">${esc(code)}</span><span class="ba-muted"> ${esc(e.message || String(e))}</span></div>`
-            : `<div class="gms-board-roles-block"><div class="gms-board-roles-title">${esc(code)}</div>` +
-                `<div class="gms-muted">${esc(e.message || String(e))}</div></div>`
+            ? `<div class="ba-short-roles"><span class="ba-muted">${esc(e.message || String(e))}</span></div>`
+            : `<div class="gms-board-roles-block"><div class="gms-muted">${esc(e.message || String(e))}</div></div>`
         );
       }
+    } else {
+      for (const code of displayCodes) {
+        if (!isCurrentPanelRequest(opts.panelId, seq)) return;
+        try {
+          const data = await fetchBoardRoles(opts.boardType, code, source, signal);
+          if (!isCurrentPanelRequest(opts.panelId, seq)) return;
+          if (!data.board_code) data.board_code = code;
+          if (!data.board_name) data.board_name = code;
+          fetched.push(data);
+          parts.push(
+            variant === 'shortline' ? renderShortlineRoles(data, actionOpts) : renderBoardBlock(data)
+          );
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+          if (!isCurrentPanelRequest(opts.panelId, seq)) return;
+          parts.push(
+            variant === 'shortline'
+              ? `<div class="ba-short-roles"><span class="ba-short-roles-board">${esc(code)}</span><span class="ba-muted"> ${esc(e.message || String(e))}</span></div>`
+              : `<div class="gms-board-roles-block"><div class="gms-board-roles-title">${esc(code)}</div>` +
+                  `<div class="gms-muted">${esc(e.message || String(e))}</div></div>`
+          );
+        }
+      }
     }
+    if (!isCurrentPanelRequest(opts.panelId, seq)) return;
     panel._lastRolesPayloads = fetched;
     panel._lastRolesMeta = {
       boardType: opts.boardType,
@@ -498,6 +649,8 @@
   global.BoardRolesPanel = {
     refresh: refreshBoardRolesPanel,
     fetchBoardRoles,
+    fetchBoardRolesBatch,
+    abortPanelRequest,
     renderShortlineRoles,
     addToGmsStrategyWatchlist,
     getSelectedStocks,

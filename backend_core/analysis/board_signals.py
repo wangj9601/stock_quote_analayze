@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -22,6 +24,12 @@ STRATEGY_KEYS = ("gms", "urt", "sbbr", "rpe")
 
 # 板块分析「GMS 命中」最低总分（默认 70；买点亦须达标，保证表格/计数/PDF 一致）
 BOARD_GMS_HIT_MIN_SCORE = 70.0
+BOARD_SIGNALS_MAX_BOARDS = 200
+BOARD_SIGNALS_MAX_MEMBERS = 3000
+
+
+class BoardSignalsLimitError(ValueError):
+    """板块分析超板数/超成分上限错误（路由层返回 400）。"""
 
 
 def _norm_code(c: Any) -> str:
@@ -365,6 +373,8 @@ def _run_rpe(
     board_code: Optional[str] = None,
     board_codes: Optional[Sequence[str]] = None,
     board_kind: str,
+    target_codes: Optional[Sequence[str]] = None,
+    min_max_results: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     from backend_core.strategies.rpe.frontend_interface import RPEFrontendInterface
 
@@ -376,12 +386,25 @@ def _run_rpe(
     codes_list = [c for c in codes_list if c]
     if not codes_list:
         return []
+    filter_codes = (
+        [_norm_code(c) for c in target_codes if _norm_code(c)]
+        if target_codes
+        else None
+    )
+    # 传入角色股 codes 缩小逐股评估，同时不截断结果；全成分板块分析亦覆盖并集规模
+    if filter_codes:
+        max_res = max(5000, len(filter_codes) * 2)
+    elif min_max_results is not None:
+        max_res = max(5000, int(min_max_results))
+    else:
+        max_res = max(500, min(5000, len(codes_list) * 20))
     result = RPEFrontendInterface.get_selection_results(
         db=db,
         scope="industry_board" if board_kind == "industry" else "concept_board",
         board_codes=codes_list,
+        codes=filter_codes,
         board_kind=board_kind,
-        max_results=max(500, min(5000, len(codes_list) * 20)),
+        max_results=max_res,
     )
     rows = (result or {}).get("data") if isinstance(result, dict) else result
     return _filter_rpe(list(rows or []))
@@ -427,8 +450,48 @@ def _enrich_items(
         if lc is not None:
             row["last_close"] = round(float(lc), 2)
         row["trade_advice"] = build_trade_advice(strategy, row, reference_levels=ref)
+        adv = row["trade_advice"] if isinstance(row["trade_advice"], dict) else {}
+        st = row.get("structure") if isinstance(row.get("structure"), dict) else {}
+        p_dist = row.get("last_close")
+        p_src = "daily_close" if p_dist is not None else None
+        if p_dist is None:
+            rt_p = _f_num(row.get("current_price") or row.get("latest_price") or row.get("price"))
+            if rt_p is not None and rt_p > 0:
+                p_dist = round(rt_p, 2)
+                p_src = "realtime_price"
+        kde_s = adv.get("kde_support") or row.get("nearest_support") or st.get("nearest_support")
+        kde_r = adv.get("kde_resistance") or row.get("nearest_resistance") or st.get("nearest_resistance")
+        box_s = row.get("box_support") or adv.get("box_support") or st.get("box_support")
+        box_r = row.get("box_resistance") or adv.get("box_resistance") or st.get("box_resistance")
+        lv_metrics = _compute_nearest_level_metrics(
+            p_dist,
+            kde_s,
+            kde_r,
+            ref,
+            box_support=box_s,
+            box_resistance=box_r,
+        )
+        row["price_for_distance"] = p_dist
+        row["price_source"] = p_src
+        row.update(lv_metrics)
         out.append(row)
     return out
+
+
+def _role_tag_map_from_extracted(extracted: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """从 extract_leader_mid_from_payload 摘要构建角色标签映射（统一 board_leader/board_mid，单板龙头覆盖中军）。"""
+    m: Dict[str, Any] = {}
+    if not isinstance(extracted, dict):
+        return m
+    for x in extracted.get("leaders") or []:
+        c = _norm_code(x.get("code") or x.get("stock_code"))
+        if c:
+            m[c] = [{"id": "board_leader", "label": "龙头"}]
+    for x in extracted.get("mids") or []:
+        c = _norm_code(x.get("code") or x.get("stock_code"))
+        if c and c not in m:
+            m[c] = [{"id": "board_mid", "label": "中军"}]
+    return m
 
 
 def _role_tag_map(db: Session, board_kind: str, board_code: str) -> Dict[str, Any]:
@@ -446,25 +509,23 @@ def _role_tag_map(db: Session, board_kind: str, board_code: str) -> Dict[str, An
             board_code_source="tonghuashun",
         )
         extracted = extract_leader_mid_from_payload(payload or {})
-        m: Dict[str, Any] = {}
-        for x in extracted.get("leaders") or []:
-            c = _norm_code(x.get("code") or x.get("stock_code"))
-            if c:
-                m[c] = [{"id": "leader", "label": "龙头"}]
-        for x in extracted.get("mids") or []:
-            c = _norm_code(x.get("code") or x.get("stock_code"))
-            if c:
-                tags = list(m.get(c) or [])
-                tags.append({"id": "mid", "label": "中军"})
-                m[c] = tags
-        return m
+        return _role_tag_map_from_extracted(extracted)
     except Exception as e:
         logger.debug("role tags skip: %s", e)
         return {}
 
 
+def _norm_role_tag_id(raw_id: Any) -> str:
+    s = str(raw_id or "").strip().lower()
+    if s in ("board_leader", "leader"):
+        return "board_leader"
+    if s in ("board_mid", "mid"):
+        return "board_mid"
+    return s
+
+
 def _merge_role_tag_maps(*maps: Dict[str, Any]) -> Dict[str, Any]:
-    """合并多板角色标签：同码保留龙头优先，避免中军 tag 盖过龙头。"""
+    """合并多板角色标签：兼容新旧 ID，同码保留龙头优先，避免中军 tag 盖过龙头。"""
     out: Dict[str, Any] = {}
     for m in maps:
         for code, tags in (m or {}).items():
@@ -475,22 +536,31 @@ def _merge_role_tag_maps(*maps: Dict[str, Any]) -> Dict[str, Any]:
             for t in tags or []:
                 if not isinstance(t, dict):
                     continue
-                tid = str(t.get("id") or "")
+                tid = _norm_role_tag_id(t.get("id"))
                 if tid == "board_leader":
-                    # 龙头替换中军及旧龙头
-                    prev = [x for x in prev if str(x.get("id") or "") != "board_mid"]
-                    prev = [x for x in prev if str(x.get("id") or "") != "board_leader"]
-                    prev.append(t)
+                    prev = [
+                        x
+                        for x in prev
+                        if _norm_role_tag_id(x.get("id")) not in ("board_mid", "board_leader")
+                    ]
+                    norm_t = dict(t)
+                    norm_t["id"] = "board_leader"
+                    norm_t.setdefault("label", "龙头")
+                    prev.append(norm_t)
                 elif tid == "board_mid":
-                    if any(str(x.get("id") or "") == "board_leader" for x in prev):
+                    if any(
+                        _norm_role_tag_id(x.get("id")) in ("board_leader", "board_mid")
+                        for x in prev
+                    ):
                         continue
-                    if any(str(x.get("id") or "") == "board_mid" for x in prev):
-                        continue
-                    prev.append(t)
+                    norm_t = dict(t)
+                    norm_t["id"] = "board_mid"
+                    norm_t.setdefault("label", "中军")
+                    prev.append(norm_t)
                 else:
                     key = (tid, str(t.get("label") or ""))
                     seen = {
-                        (str(x.get("id") or ""), str(x.get("label") or ""))
+                        (_norm_role_tag_id(x.get("id")), str(x.get("label") or ""))
                         for x in prev
                         if isinstance(x, dict)
                     }
@@ -519,6 +589,84 @@ def _attach_board_membership(
     return items
 
 
+def _load_board_gates_by_code(
+    db: Session,
+    *,
+    board_kind: str,
+    board_code_source: str,
+    board_codes: Sequence[str],
+) -> Dict[str, Dict[str, Any]]:
+    """按 (board_kind, board_code_source, 规范 board_codes) 精准查最新一日板块入场闸门。
+
+    表不存在、空表或查询异常时安全降级返回 {}，不阻塞板块分析主流程。
+    """
+    uniq = list(dict.fromkeys(_norm_code(c) for c in (board_codes or []) if _norm_code(c)))
+    if not uniq:
+        return {}
+    kind = "concept" if (board_kind or "").strip().lower() == "concept" else "industry"
+    src = (board_code_source or "tonghuashun").strip() or "tonghuashun"
+    try:
+        sql = text(
+            """
+            SELECT board_code, trade_date, board_name, trade_observe_flag,
+                   short_state, midlong_state, conflict_action, shadow_hard_filter_hint
+            FROM (
+                SELECT board_code, trade_date, board_name, trade_observe_flag,
+                       short_state, midlong_state, conflict_action, shadow_hard_filter_hint,
+                       ROW_NUMBER() OVER (PARTITION BY board_code ORDER BY trade_date DESC) AS rn
+                FROM board_gate_daily
+                WHERE board_kind = :kind
+                  AND board_code_source = :src
+                  AND board_code IN :codes
+            ) t
+            WHERE rn = 1
+            """
+        ).bindparams(bindparam("codes", expanding=True))
+        rows = db.execute(sql, {"kind": kind, "src": src, "codes": uniq}).fetchall()
+        out: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            bc = _norm_code(r[0])
+            if not bc:
+                continue
+            d = r[1]
+            ds = d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d or "")[:10]
+            out[bc] = {
+                "board_code": bc,
+                "board_kind": kind,
+                "board_code_source": src,
+                "trade_date": ds,
+                "board_name": r[2],
+                "trade_observe_flag": bool(r[3]),
+                "short_state": r[4],
+                "midlong_state": None if kind == "concept" else r[5],
+                "conflict_action": r[6],
+                "shadow_hard_filter_hint": r[7],
+            }
+        return out
+    except Exception as e:
+        logger.debug("load board_gate_daily batch skip: %s", e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {}
+
+
+def _board_analysis_concurrency_config(override: Optional[bool] = None) -> Tuple[bool, int]:
+    """板块全成分并发开关：默认关闭（0），待实测确认连接池余量后再开启。"""
+    if override is not None:
+        enabled = bool(override)
+    else:
+        raw = str(os.getenv("BOARD_ANALYSIS_CONCURRENCY_ENABLED", "0")).strip().lower()
+        enabled = raw in ("1", "true", "yes", "on")
+    try:
+        workers = int(os.getenv("BOARD_ANALYSIS_MAX_WORKERS", "2"))
+    except (TypeError, ValueError):
+        workers = 2
+    workers = max(1, min(3, workers))
+    return enabled, workers
+
+
 def collect_board_signals(
     db: Session,
     *,
@@ -528,8 +676,13 @@ def collect_board_signals(
     board_code_source: str = "tonghuashun",
     strategies: Optional[Sequence[str]] = None,
     board_name: Optional[str] = None,
+    max_boards: int = BOARD_SIGNALS_MAX_BOARDS,
+    max_members: int = BOARD_SIGNALS_MAX_MEMBERS,
+    include_gates: bool = True,
+    concurrent: Optional[bool] = None,
 ) -> Dict[str, Any]:
     kind = "concept" if (board_kind or "").strip().lower() == "concept" else "industry"
+    src = board_code_source or "tonghuashun"
     multi_codes = [
         _norm_code(c) for c in (board_codes or []) if c and str(c).strip()
     ]
@@ -538,12 +691,11 @@ def collect_board_signals(
     if not multi_codes and board_code:
         multi_codes = [_norm_code(board_code)]
         multi_codes = [c for c in multi_codes if c]
-    multi_mode = len(multi_codes) > 1
-    code = (
-        ",".join(multi_codes)
-        if multi_mode
-        else (multi_codes[0] if multi_codes else _norm_code(board_code))
-    )
+    if len(multi_codes) > max_boards:
+        raise BoardSignalsLimitError(
+            f"单次最多分析 {max_boards} 个板块，当前选中 {len(multi_codes)} 个，请缩小板块范围"
+        )
+
     wanted = [
         s.strip().lower()
         for s in (strategies or STRATEGY_KEYS)
@@ -552,23 +704,62 @@ def collect_board_signals(
     if not wanted:
         wanted = list(STRATEGY_KEYS)
 
-    # 板详情（多板：汇总元信息；单板：沿用详情）
-    if multi_mode:
-        display_name = f"已选 {len(multi_codes)} 个板块"
-    elif multi_codes:
-        display_name = board_name or multi_codes[0]
+    # 统一规范板码解析（成分批量、角色批量、RPE 共用同一规范板码）
+    from backend_api.utils.industry_board_query import (
+        list_boards_constituent_codes_batch,
+        resolve_board_for_roles,
+    )
+    from backend_core.board_roles.service import fetch_boards_roles_batch
+
+    resolved_boards: List[Dict[str, Any]] = []
+    missing_codes: List[str] = []
+    seen_canonical: set = set()
+    for req_bc in multi_codes:
+        req_name = board_name if len(multi_codes) == 1 else None
+        meta = resolve_board_for_roles(
+            db,
+            kind,
+            req_bc,
+            board_code_source=src,
+            board_name=req_name,
+        )
+        if not meta:
+            missing_codes.append(req_bc)
+            continue
+        cc = _norm_code(meta.get("board_code"))
+        if cc and cc not in seen_canonical:
+            seen_canonical.add(cc)
+            resolved_boards.append(meta)
+
+    canonical_codes = [_norm_code(b["board_code"]) for b in resolved_boards]
+    multi_mode = len(canonical_codes) > 1 or len(multi_codes) > 1
+    code = (
+        ",".join(canonical_codes)
+        if len(canonical_codes) > 1
+        else (canonical_codes[0] if canonical_codes else (multi_codes[0] if multi_codes else _norm_code(board_code)))
+    )
+
+    if len(canonical_codes) > 1:
+        display_name = f"已选 {len(canonical_codes)} 个板块"
+    elif resolved_boards:
+        display_name = resolved_boards[0].get("board_name") or canonical_codes[0]
     else:
         display_name = board_name or code
+
     board_meta: Dict[str, Any] = {
         "board_code": code,
         "board_name": display_name,
         "board_kind": kind,
-        "board_code_source": board_code_source,
+        "board_code_source": src,
         "multi_boards": multi_mode,
-        "selected_board_codes": list(multi_codes),
-        "board_count": len(multi_codes),
+        "selected_board_codes": list(canonical_codes),
+        "board_count": len(canonical_codes),
+        "missing_codes": list(missing_codes),
+        "roles_items": [],
     }
-    if not multi_mode and multi_codes:
+
+    # 单板详情：仅取斜率/环境/股数，不再重复算角色（include_roles=False）
+    if not multi_mode and canonical_codes:
         try:
             from backend_api.utils.industry_board_query import (
                 fetch_concept_board_detail,
@@ -582,10 +773,10 @@ def collect_board_signals(
             )
             detail = detail_fn(
                 db,
-                multi_codes[0],
-                board_code_source=board_code_source,
-                board_name=board_name,
-                include_roles=True,
+                canonical_codes[0],
+                board_code_source=src,
+                board_name=display_name,
+                include_roles=False,
                 compute_slope_if_missing=True,
             )
             if detail:
@@ -599,8 +790,6 @@ def collect_board_signals(
                         "board_strong": detail.get("board_strong"),
                         "stock_count": detail.get("stock_count")
                         or detail.get("member_count"),
-                        "leaders": detail.get("leaders") or [],
-                        "mids": detail.get("mids") or [],
                     }
                 )
         except Exception as e:
@@ -610,50 +799,80 @@ def collect_board_signals(
             except Exception:
                 pass
 
-    # 成分并集 + 所属板块 + 角色标签
+    # 批量取成分并集 + 批量算角色（整批仅 1 次 MAX(trade_date) 与行情查询）
     codes: List[str] = []
     names: Dict[str, str] = {}
     boards_by_code: Dict[str, List[Dict[str, str]]] = {}
-    role_maps: List[Dict[str, Any]] = []
-    catalog_names: Dict[str, str] = {}
-    if multi_mode:
-        try:
-            for b in _list_boards_for_kind(
-                db,
-                board_kind=kind,
-                board_code_source=board_code_source or "tonghuashun",
-            ):
-                bc = _norm_code(b.get("board_code"))
-                if bc:
-                    catalog_names[bc] = str(b.get("board_name") or bc)
-        except Exception as e:
-            logger.debug("board catalog for multi skip: %s", e)
+    name_by_canonical = {
+        _norm_code(b["board_code"]): str(b.get("board_name") or b["board_code"])
+        for b in resolved_boards
+    }
 
-    for bc in multi_codes:
-        bn = catalog_names.get(bc) or (board_name if not multi_mode else None) or bc
+    if canonical_codes:
+        cons_by_board = list_boards_constituent_codes_batch(db, kind, canonical_codes)
+        for cc in canonical_codes:
+            bn = name_by_canonical.get(cc) or cc
+            for row_c in cons_by_board.get(cc) or []:
+                c = _norm_code(row_c.get("code"))
+                if not c:
+                    continue
+                if c not in names:
+                    codes.append(c)
+                if row_c.get("name"):
+                    names[c] = str(row_c["name"])
+                elif c not in names:
+                    names[c] = ""
+                blist = boards_by_code.setdefault(c, [])
+                if not any(x.get("board_code") == cc for x in blist):
+                    blist.append({"board_code": cc, "board_name": bn})
+
+    if len(codes) > max_members:
+        raise BoardSignalsLimitError(
+            f"所选板块成分股去重并集共 {len(codes)} 只，超过单次全成分上限 {max_members} 只；"
+            "请缩小板块范围，或改用「龙头中军」模块聚焦核心标的"
+        )
+
+    role_maps: List[Dict[str, Any]] = []
+    if canonical_codes:
         try:
-            mc, mn = load_board_member_codes(db, board_kind=kind, board_code=bc)
+            roles_batch = fetch_boards_roles_batch(
+                db,
+                board_type=kind,
+                board_codes=canonical_codes,
+                board_code_source=src,
+                board_names=name_by_canonical,
+            )
+            roles_items = list(roles_batch.get("items") or [])
+            board_meta["roles_items"] = roles_items
+            for ext in roles_items:
+                role_maps.append(_role_tag_map_from_extracted(ext))
+            if not multi_mode and roles_items:
+                board_meta["leaders"] = list(roles_items[0].get("leaders") or [])
+                board_meta["mids"] = list(roles_items[0].get("mids") or [])
         except Exception as e:
-            logger.warning("load members %s failed: %s", bc, e)
+            logger.warning("board signals batch roles failed: %s", e)
             try:
                 db.rollback()
             except Exception:
                 pass
-            mc, mn = [], {}
-        for c in mc:
-            if c not in names:
-                codes.append(c)
-            if mn.get(c):
-                names[c] = mn[c]
-            blist = boards_by_code.setdefault(c, [])
-            if not any(x.get("board_code") == bc for x in blist):
-                blist.append({"board_code": bc, "board_name": str(bn)})
-        role_maps.append(_role_tag_map(db, kind, bc))
     role_map = _merge_role_tag_maps(*role_maps)
-    if multi_mode:
-        board_meta["stock_count"] = len(codes)
+    board_meta["stock_count"] = len(codes)
+    board_meta["gates_by_code"] = (
+        _load_board_gates_by_code(
+            db,
+            board_kind=kind,
+            board_code_source=src,
+            board_codes=canonical_codes,
+        )
+        if include_gates and canonical_codes
+        else {}
+    )
 
     errors: Dict[str, str] = {}
+    if missing_codes:
+        errors["boards"] = f"以下板块未解析到有效成分，已跳过：{', '.join(missing_codes[:10])}" + (
+            f" 等 {len(missing_codes)} 个" if len(missing_codes) > 10 else ""
+        )
     raw: Dict[str, Any] = {}
 
     def _safe(name: str, fn):
@@ -664,48 +883,90 @@ def collect_board_signals(
             return name, None, str(e)
 
     code_set = set(codes)
-
-    # 串行更稳（共享 Session）；板内成分通常可接受
+    strat_tasks: List[Tuple[str, Any]] = []
     if "gms" in wanted and codes:
-        n, r, err = _safe("gms", lambda: _run_gms(db, codes))
-        if err:
-            errors[n] = err
-            raw[n] = []
-        else:
-            raw[n] = r or []
+        strat_tasks.append(("gms", lambda s: _run_gms(s, codes)))
     if "urt" in wanted and codes:
-        n, r, err = _safe("urt", lambda: _run_urt(db, codes))
-        if err:
-            errors[n] = err
-            raw[n] = []
-        else:
-            raw[n] = r or []
+        strat_tasks.append(("urt", lambda s: _run_urt(s, codes)))
     if "sbbr" in wanted and codes:
-        n, r, err = _safe("sbbr", lambda: _run_sbbr(db, codes))
-        if err:
-            errors[n] = err
-            raw["sbbr_entry"] = []
-            raw["sbbr_watch"] = []
-        else:
-            entry, watch = r or ([], [])
-            raw["sbbr_entry"] = entry
-            raw["sbbr_watch"] = watch
-    if "rpe" in wanted:
-        n, r, err = _safe(
-            "rpe",
-            lambda: _run_rpe(
-                db, board_codes=multi_codes or None, board_kind=kind
-            ),
+        strat_tasks.append(("sbbr", lambda s: _run_sbbr(s, codes)))
+    if "rpe" in wanted and canonical_codes:
+        strat_tasks.append(
+            (
+                "rpe",
+                lambda s: _run_rpe(
+                    s,
+                    board_codes=canonical_codes,
+                    board_kind=kind,
+                    min_max_results=max(5000, len(codes) * 2),
+                ),
+            )
         )
-        if err:
-            errors[n] = err
-            raw[n] = []
-        else:
-            # 多板时限制在成分并集内
-            rows = list(r or [])
-            if code_set:
-                rows = [x for x in rows if _item_code(x) in code_set]
-            raw[n] = rows
+
+    use_conc, max_workers = _board_analysis_concurrency_config(concurrent)
+    if use_conc and len(strat_tasks) > 1 and max_workers > 1:
+        from backend_api.database import SessionLocal
+
+        def _run_isolated(name: str, fn):
+            sess = SessionLocal()
+            try:
+                return name, fn(sess), None
+            except Exception as e:
+                logger.exception("board signal strategy %s failed", name)
+                try:
+                    sess.rollback()
+                except Exception:
+                    pass
+                return name, None, str(e)
+            finally:
+                try:
+                    sess.close()
+                except Exception:
+                    pass
+
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(strat_tasks))) as ex:
+            futs = [ex.submit(_run_isolated, n, fn) for n, fn in strat_tasks]
+            for fut in as_completed(futs):
+                n, r, err = fut.result()
+                if err:
+                    errors[n] = err
+                    if n == "sbbr":
+                        raw["sbbr_entry"] = []
+                        raw["sbbr_watch"] = []
+                    else:
+                        raw[n] = []
+                elif n == "sbbr":
+                    entry, watch = r or ([], [])
+                    raw["sbbr_entry"] = entry
+                    raw["sbbr_watch"] = watch
+                elif n == "rpe":
+                    rows = list(r or [])
+                    if code_set:
+                        rows = [x for x in rows if _item_code(x) in code_set]
+                    raw["rpe"] = rows
+                else:
+                    raw[n] = r or []
+    else:
+        for n, fn in strat_tasks:
+            name_out, r, err = _safe(n, lambda _fn=fn: _fn(db))
+            if err:
+                errors[name_out] = err
+                if name_out == "sbbr":
+                    raw["sbbr_entry"] = []
+                    raw["sbbr_watch"] = []
+                else:
+                    raw[name_out] = []
+            elif name_out == "sbbr":
+                entry, watch = r or ([], [])
+                raw["sbbr_entry"] = entry
+                raw["sbbr_watch"] = watch
+            elif name_out == "rpe":
+                rows = list(r or [])
+                if code_set:
+                    rows = [x for x in rows if _item_code(x) in code_set]
+                raw["rpe"] = rows
+            else:
+                raw[name_out] = r or []
 
     # 命中代码批量 Fib/Pivot
     hit_codes: List[str] = []
@@ -1128,10 +1389,96 @@ def _merge_role_row(
             "role_reason",
             "name",
             "change_percent",
+            "current_price",
             "is_limit_up",
+            "appear_days",
+            "window_days",
+            "leader_days",
+            "mid_days",
+            "last_role_date",
         ):
             if x.get(k) is not None:
                 prev[k] = x.get(k)
+
+
+def _compute_nearest_level_metrics(
+    price: Optional[float],
+    kde_support: Any,
+    kde_resistance: Any,
+    ref: Optional[Dict[str, Any]],
+    *,
+    box_support: Any = None,
+    box_resistance: Any = None,
+) -> Dict[str, Any]:
+    """统一计算最近支撑/压力、来源（共振/KDE/个股箱体）及相对 price_for_distance 的空间%。
+
+    注：龙头中军不传 box_*，保持 共振 → KDE；板块分析传入个股箱体，走 共振 → KDE → 箱体。
+    """
+    p = _f_num(price)
+    ref_d = ref if isinstance(ref, dict) else {}
+    conf = ref_d.get("confluence_zones") if isinstance(ref_d.get("confluence_zones"), dict) else {}
+    conf_s = _f_num(
+        ref_d.get("nearest_confluence_support")
+        or (conf.get("nearest_support_zone") or {}).get("center")
+    )
+    conf_r = _f_num(
+        ref_d.get("nearest_confluence_resistance")
+        or (conf.get("nearest_resistance_zone") or {}).get("center")
+    )
+    ks = _f_num(kde_support)
+    kr = _f_num(kde_resistance)
+    bs = _f_num(box_support)
+    br = _f_num(box_resistance)
+
+    if conf_s is not None:
+        sup_val, sup_src = conf_s, "共振"
+    elif ks is not None:
+        sup_val, sup_src = ks, "KDE"
+    elif bs is not None:
+        sup_val, sup_src = bs, "箱体"
+    else:
+        sup_val, sup_src = None, None
+
+    if conf_r is not None:
+        res_val, res_src = conf_r, "共振"
+    elif kr is not None:
+        res_val, res_src = kr, "KDE"
+    elif br is not None:
+        res_val, res_src = br, "箱体"
+    else:
+        res_val, res_src = None, None
+
+    sup_dist = None
+    res_dist = None
+    if p is not None and p > 0:
+        if sup_val is not None:
+            sup_dist = round((sup_val - p) / p * 100.0, 2)
+        if res_val is not None:
+            res_dist = round((res_val - p) / p * 100.0, 2)
+
+    return {
+        "nearest_support_val": round(sup_val, 2) if sup_val is not None else None,
+        "nearest_support_src": sup_src,
+        "nearest_support_dist_pct": sup_dist,
+        "nearest_resistance_val": round(res_val, 2) if res_val is not None else None,
+        "nearest_resistance_src": res_src,
+        "nearest_resistance_dist_pct": res_dist,
+    }
+
+
+def _concurrency_config(override: Optional[bool] = None) -> Tuple[bool, int]:
+    """受控并发开关与最大 worker 数（保护默认 DB 连接池）。"""
+    if override is not None:
+        enabled = bool(override)
+    else:
+        raw = str(os.getenv("LEADER_MID_CONCURRENCY_ENABLED", "1")).strip().lower()
+        enabled = raw not in ("0", "false", "no", "off")
+    try:
+        workers = int(os.getenv("LEADER_MID_MAX_WORKERS", "2"))
+    except (TypeError, ValueError):
+        workers = 2
+    workers = max(1, min(3, workers))
+    return enabled, workers
 
 
 def collect_leader_mid_strategy_hits(
@@ -1143,14 +1490,19 @@ def collect_leader_mid_strategy_hits(
     board_code_source: str = "tonghuashun",
     board_name: Optional[str] = None,
     strategies: Optional[Sequence[str]] = None,
+    include_levels: bool = True,
+    concurrent: Optional[bool] = None,
+    role_mode: str = "today",
 ) -> Dict[str, Any]:
     """板块龙头+中军子集 × 四策略是否命中（不跑全成分）。
 
     - board_codes：多板代码列表（优先）
     - board_code=all / __all__ / 全部：该类型下全部板块
     - 否则单板 board_code
+    - role_mode：today（当日短线实时现算，默认）| recent_5d（近 5 日主线核心只读回溯）
     """
     kind = "concept" if (board_kind or "").strip().lower() == "concept" else "industry"
+    mode = "recent_5d" if str(role_mode or "").strip().lower() == "recent_5d" else "today"
     multi_codes = [
         _norm_code(c)
         for c in (board_codes or [])
@@ -1177,6 +1529,8 @@ def collect_leader_mid_strategy_hits(
     from backend_core.board_roles.service import (
         extract_leader_mid_from_payload,
         fetch_board_roles_payload,
+        fetch_boards_roles_batch,
+        fetch_boards_roles_recent_batch,
     )
 
     if all_mode:
@@ -1193,6 +1547,8 @@ def collect_leader_mid_strategy_hits(
         "board_name": display_name,
         "board_kind": kind,
         "board_code_source": board_code_source,
+        "role_mode": mode,
+        "window_dates": [],
         "all_boards": all_mode,
         "multi_boards": multi_mode,
         "selected_board_codes": list(multi_codes) if multi_codes else ([] if all_mode else [code]),
@@ -1247,30 +1603,47 @@ def collect_leader_mid_strategy_hits(
                     )
             board_meta["board_count"] = len(boards)
             board_meta["selected_board_codes"] = [b["board_code"] for b in boards]
-            for b in boards:
-                bc = b["board_code"]
-                bn = str(b.get("board_name") or bc)
-                try:
-                    payload = fetch_board_roles_payload(
-                        db,
-                        board_type=kind,
-                        board_code=bc,
-                        board_code_source=b.get("board_code_source")
-                        or board_code_source
-                        or "tonghuashun",
-                    )
-                    if not payload:
-                        continue
-                    extracted = extract_leader_mid_from_payload(payload)
-                    if extracted.get("leaders") or extracted.get("mids"):
-                        rpe_board_codes.append(bc)
-                    _ingest_extracted(extracted, bc=bc, bn=bn)
-                except Exception as e:
-                    logger.debug("leader/mid skip board %s: %s", bc, e)
-                    try:
-                        db.rollback()
-                    except Exception:
-                        pass
+            batch_codes = [b["board_code"] for b in boards]
+            batch_names = {
+                b["board_code"]: str(b.get("board_name") or b["board_code"])
+                for b in boards
+            }
+            batch_res = (
+                fetch_boards_roles_recent_batch(
+                    db,
+                    board_type=kind,
+                    board_codes=batch_codes,
+                    board_code_source=board_code_source or "tonghuashun",
+                    board_names=batch_names,
+                    lookback_days=5,
+                )
+                if mode == "recent_5d"
+                else fetch_boards_roles_batch(
+                    db,
+                    board_type=kind,
+                    board_codes=batch_codes,
+                    board_code_source=board_code_source or "tonghuashun",
+                    board_names=batch_names,
+                )
+            )
+            if batch_res.get("window_dates"):
+                board_meta["window_dates"] = list(batch_res["window_dates"])
+            board_est_by_code: Dict[str, Any] = {}
+            for extracted in batch_res.get("items") or []:
+                bc = _norm_code(
+                    extracted.get("board_code") or extracted.get("requested_board_code")
+                )
+                bn = str(
+                    extracted.get("board_name")
+                    or batch_names.get(bc)
+                    or bc
+                )
+                if extracted.get("board_change_percent_est") is not None:
+                    board_est_by_code[bc] = extracted.get("board_change_percent_est")
+                if extracted.get("leaders") or extracted.get("mids"):
+                    rpe_board_codes.append(bc)
+                _ingest_extracted(extracted, bc=bc, bn=bn)
+            board_meta["board_change_percent_est_map"] = board_est_by_code
             board_meta["leaders"] = [
                 x for x in role_by_code.values() if x.get("board_role") == "leader"
             ]
@@ -1280,15 +1653,32 @@ def collect_leader_mid_strategy_hits(
             if len(boards) == 1 and not all_mode:
                 board_meta["board_name"] = boards[0].get("board_name") or boards[0]["board_code"]
                 board_meta["board_code"] = boards[0]["board_code"]
+                if boards[0]["board_code"] in board_est_by_code:
+                    board_meta["board_change_percent_est"] = board_est_by_code[
+                        boards[0]["board_code"]
+                    ]
         else:
-            payload = fetch_board_roles_payload(
-                db,
-                board_type=kind,
-                board_code=code,
-                board_code_source=board_code_source or "tonghuashun",
-                board_name=board_name,
-            )
-            extracted = extract_leader_mid_from_payload(payload or {})
+            if mode == "recent_5d":
+                batch_single = fetch_boards_roles_recent_batch(
+                    db,
+                    board_type=kind,
+                    board_codes=[code],
+                    board_code_source=board_code_source or "tonghuashun",
+                    board_names={code: board_name} if board_name else None,
+                    lookback_days=5,
+                )
+                if batch_single.get("window_dates"):
+                    board_meta["window_dates"] = list(batch_single["window_dates"])
+                extracted = (batch_single.get("items") or [{}])[0]
+            else:
+                payload = fetch_board_roles_payload(
+                    db,
+                    board_type=kind,
+                    board_code=code,
+                    board_code_source=board_code_source or "tonghuashun",
+                    board_name=board_name,
+                )
+                extracted = extract_leader_mid_from_payload(payload or {})
             leaders = list(extracted.get("leaders") or [])
             mids = list(extracted.get("mids") or [])
             board_meta.update(
@@ -1354,51 +1744,91 @@ def collect_leader_mid_strategy_hits(
             logger.exception("leader-mid strategy %s failed", name)
             return name, None, str(e)
 
-    if codes:
-        if "gms" in wanted:
-            n, r, err = _safe("gms", lambda: _run_gms(db, codes))
-            if err:
-                errors[n] = err
-            else:
-                hit_maps["gms"] = _hit_index(r or [])
-        if "urt" in wanted:
-            n, r, err = _safe("urt", lambda: _run_urt(db, codes))
-            if err:
-                errors[n] = err
-            else:
-                hit_maps["urt"] = _hit_index(r or [])
-        if "sbbr" in wanted:
-            n, r, err = _safe("sbbr", lambda: _run_sbbr(db, codes))
-            if err:
-                errors[n] = err
-            else:
-                entry, watch = r or ([], [])
-                hit_maps["sbbr_entry"] = _hit_index(entry)
-                hit_maps["sbbr_watch"] = _hit_index(watch)
-        if "rpe" in wanted:
-            boards_for_rpe = rpe_board_codes or ([code] if not all_mode else [])
-            n, r, err = _safe(
-                "rpe",
-                lambda: _run_rpe(
-                    db, board_codes=boards_for_rpe, board_kind=kind
-                ),
-            )
-            if err:
-                errors[n] = err
-            else:
-                hit_maps["rpe"] = {
-                    c: row
-                    for c, row in _hit_index(r or []).items()
-                    if c in code_set
-                }
-
     levels_by: Dict[str, Dict[str, Any]] = {}
     if codes:
-        n, r, err = _safe("levels", lambda: _levels_for_codes(db, codes))
-        if err:
-            errors[n] = err
+        boards_for_rpe = rpe_board_codes or ([code] if not all_mode else [])
+        tasks: List[Tuple[str, Any]] = []
+        if "rpe" in wanted and boards_for_rpe:
+            tasks.append(
+                (
+                    "rpe",
+                    lambda s: _run_rpe(
+                        s,
+                        board_codes=boards_for_rpe,
+                        board_kind=kind,
+                        target_codes=codes,
+                    ),
+                )
+            )
+        if "sbbr" in wanted:
+            tasks.append(("sbbr", lambda s: _run_sbbr(s, codes)))
+        if "gms" in wanted:
+            tasks.append(("gms", lambda s: _run_gms(s, codes)))
+        if "urt" in wanted:
+            tasks.append(("urt", lambda s: _run_urt(s, codes)))
+        if include_levels:
+            tasks.append(("levels", lambda s: _levels_for_codes(s, codes)))
+
+        use_conc, max_workers = _concurrency_config(concurrent)
+        if use_conc and len(tasks) > 1 and max_workers > 1:
+            from backend_api.database import SessionLocal
+
+            def _run_isolated(name: str, fn):
+                sess = SessionLocal()
+                try:
+                    return name, fn(sess), None
+                except Exception as e:
+                    logger.exception("leader-mid task %s failed", name)
+                    try:
+                        sess.rollback()
+                    except Exception:
+                        pass
+                    return name, None, str(e)
+                finally:
+                    try:
+                        sess.close()
+                    except Exception:
+                        pass
+
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as ex:
+                futs = [ex.submit(_run_isolated, n, fn) for n, fn in tasks]
+                for fut in as_completed(futs):
+                    n, r, err = fut.result()
+                    if err:
+                        errors[n] = err
+                    elif n == "sbbr":
+                        entry, watch = r or ([], [])
+                        hit_maps["sbbr_entry"] = _hit_index(entry)
+                        hit_maps["sbbr_watch"] = _hit_index(watch)
+                    elif n == "rpe":
+                        hit_maps["rpe"] = {
+                            c: row
+                            for c, row in _hit_index(r or []).items()
+                            if c in code_set
+                        }
+                    elif n == "levels":
+                        levels_by = r or {}
+                    else:
+                        hit_maps[n] = _hit_index(r or [])
         else:
-            levels_by = r or {}
+            for n, fn in tasks:
+                name_out, r, err = _safe(n, lambda _fn=fn: _fn(db))
+                if err:
+                    errors[name_out] = err
+                elif name_out == "sbbr":
+                    entry, watch = r or ([], [])
+                    hit_maps["sbbr_entry"] = _hit_index(entry)
+                    hit_maps["sbbr_watch"] = _hit_index(watch)
+                elif name_out == "rpe":
+                    hit_maps["rpe"] = {
+                        c: row
+                        for c, row in _hit_index(r or []).items()
+                        if c in code_set
+                    }
+                elif name_out == "levels":
+                    levels_by = r or {}
+                else:
+                    hit_maps[name_out] = _hit_index(r or [])
 
     items: List[Dict[str, Any]] = []
     for x in role_rows:
@@ -1419,6 +1849,23 @@ def collect_leader_mid_strategy_hits(
         any_hit = any(bool((hits.get(k) or {}).get("hit")) for k in hits)
         boards = list(x.get("boards") or [])
         lv = levels_by.get(c) or {}
+        last_close = _f_num(lv.get("last_close"))
+        rt_price = _f_num(x.get("current_price"))
+        if last_close is not None and last_close > 0:
+            price_for_dist = round(last_close, 2)
+            price_source = "daily_close"
+        elif rt_price is not None and rt_price > 0:
+            price_for_dist = round(rt_price, 2)
+            price_source = "realtime_price"
+        else:
+            price_for_dist = None
+            price_source = None
+        lv_metrics = _compute_nearest_level_metrics(
+            price_for_dist,
+            lv.get("kde_support"),
+            lv.get("kde_resistance"),
+            lv.get("reference_levels"),
+        )
         items.append(
             {
                 "code": c,
@@ -1427,7 +1874,13 @@ def collect_leader_mid_strategy_hits(
                 "board_role_label": x.get("board_role_label"),
                 "board_role_score": x.get("board_role_score"),
                 "change_percent": x.get("change_percent"),
+                "current_price": rt_price,
                 "role_reason": x.get("role_reason") or "",
+                "appear_days": x.get("appear_days"),
+                "window_days": x.get("window_days"),
+                "leader_days": x.get("leader_days"),
+                "mid_days": x.get("mid_days"),
+                "last_role_date": x.get("last_role_date"),
                 "boards": boards,
                 "board_labels": "、".join(
                     str(b.get("board_name") or b.get("board_code") or "")
@@ -1435,10 +1888,13 @@ def collect_leader_mid_strategy_hits(
                     if b
                 ),
                 "last_close": lv.get("last_close"),
+                "price_for_distance": price_for_dist,
+                "price_source": price_source,
                 "kde_support": lv.get("kde_support"),
                 "kde_resistance": lv.get("kde_resistance"),
                 "kde_ok": lv.get("kde_ok"),
                 "reference_levels": lv.get("reference_levels"),
+                **lv_metrics,
                 "hits": hits,
                 "any_hit": any_hit,
                 "hit_count": sum(1 for k in hits if (hits.get(k) or {}).get("hit")),

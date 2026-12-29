@@ -73,10 +73,44 @@ function vitePluginServeFrontendStatic(): Plugin {
   }
 }
 
+/** 构建时生成 dist/version.json，供前端运行期自动检测线上是否已升级并无缝刷新 */
+function vitePluginEmitVersionFile(buildId: string, builtAt: string): Plugin {
+  const payload = JSON.stringify({ buildId, builtAt }, null, 2)
+  let outDir = path.resolve(__dirname, 'dist')
+  return {
+    name: 'emit-admin-version-json',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir || 'dist')
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url || '').split('?')[0]
+        if (pathname === '/version.json' || pathname.endsWith('/version.json')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
+          res.end(payload)
+          return
+        }
+        next()
+      })
+    },
+    closeBundle() {
+      try {
+        fs.mkdirSync(outDir, { recursive: true })
+        fs.writeFileSync(path.join(outDir, 'version.json'), payload, 'utf-8')
+      } catch (err) {
+        console.warn('[emit-admin-version-json] 写入 version.json 失败:', err)
+      }
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, path.resolve(__dirname, '..'), '')
   const backendPort = env.BACKEND_PORT || env.VITE_BACKEND_PORT || '5000'
+  const builtAt = new Date().toISOString()
+  const buildId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const apiDevProxy = {
     '/api': {
       target: `http://localhost:${backendPort}`,
@@ -86,7 +120,14 @@ export default defineConfig(({ mode }) => {
   } as const
 
   return {
-    plugins: [vue(), vitePluginServeFrontendStatic()],
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
+    plugins: [
+      vue(),
+      vitePluginServeFrontendStatic(),
+      vitePluginEmitVersionFile(buildId, builtAt),
+    ],
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src'),

@@ -1,0 +1,32 @@
+---
+description: 前端网站与管理端升级必须支持无感自动刷新与防旧缓存，无需用户手动 Ctrl+F5
+alwaysApply: true
+---
+
+# 前端与管理端无感升级自动刷新规范
+
+本系统面向内部业务与投研人员，**不得要求使用人员每次发版后手动按 `Ctrl+F5` 清缓存**。凡涉及前端网站（`frontend/` 含 `frontend/m/`）、管理端（`admin/`）、静态服务（`start_frontend.py`）或 Nginx 配置的改动，必须遵守以下规则：
+
+## 1. 静态资源分级缓存
+
+1. **入口 HTML 与 `version.json`**：禁止强缓存，必须返回 `Cache-Control: no-cache, no-store, must-revalidate`（或至少 `no-cache`）。
+2. **带内容哈希的构建产物**（如 `admin/dist/assets/*-[hash].*`）：允许 `public, max-age=31536000, immutable`。
+3. **无内容哈希的 JS / CSS / 组件**（如 `frontend/js/`、`frontend/css/`、`frontend/components/`）：**禁止**配置 `expires 7d` / `max-age=604800` 等强缓存，必须使用 `Cache-Control: no-cache`（协商缓存，304 复用、改文件立即 200 生效）。
+4. 字体、图标、图片等不可变媒体资源可保留长期缓存。
+
+## 2. 版本探测与自动刷新机制
+
+1. **管理端（`admin/`）**：
+   - `admin/vite.config.ts` 每次 `vite build` 自动注入 `__APP_BUILD_ID__` 并生成 `dist/version.json`；
+   - `admin/src/utils/versionCheck.ts` 在 `main.ts` 启用，覆盖首次加载延迟检查、切回标签页/聚焦、定时轮询、路由切换检测及 `vite:preloadError` / chunk 加载失败自动刷新兜底。
+2. **前端网站（`frontend/`，含 PC 与 `m/` 移动端）**：
+   - `start_frontend.py` 动态提供 `/version.json`（及 `/m/version.json`），基于 `frontend/` 下 `.html/.js/.css` 最新修改时间自动计算 `buildId`；
+   - `frontend/js/config.js` 内置自动版本检测与刷新逻辑（非 `localhost`/`127.0.0.1` 自动生效），在切回标签页、聚焦、`pageshow`（bfcache）与定时轮询时检测并自动刷新；
+   - 新增前端页面应继续引入 `js/config.js`（移动端 `../js/config.js`），以自动继承版本刷新能力。
+3. **防死循环保护**：所有自动刷新逻辑必须通过 `sessionStorage` 按目标 `buildId` 去重，同一版本最多自动刷新 1 次。
+
+## 自检
+
+- [ ] 新增或修改 Nginx 配置时，未对无 hash 的 `/js/`、`/css/`、`/components/` 或入口 HTML/`version.json` 开启强缓存
+- [ ] 未破坏 `admin/dist/version.json` 生成与 `start_frontend.py` 的 `/version.json` 端点
+- [ ] 新增前端页面已加载 `config.js`（或管理端挂载在统一 `main.ts` 下）

@@ -33,6 +33,11 @@ const routes = [
         component: () => import('@/views/AccessManagementView.vue')
       },
       {
+        path: 'watchlist-management',
+        name: 'WatchlistManagement',
+        component: () => import('@/views/WatchlistManagementView.vue')
+      },
+      {
         path: 'login-logs',
         redirect: { path: '/access-management', query: { tab: 'login-logs' } }
       },

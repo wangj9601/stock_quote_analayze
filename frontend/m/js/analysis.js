@@ -187,7 +187,7 @@
                 board_code_source: 'tonghuashun',
                 strategies: 'gms,urt,sbbr,rpe'
             });
-            var res = await win.MApi.get('/api/analysis/board-signals?' + q.toString(), { skipRedirect: true });
+            var res = await win.MApi.get('/api/analysis/board-signals?' + q.toString(), { skipRedirect: true, timeoutMs: 90000 });
             var data = (res && res.data) ? res.data : res;
             var board = (data && data.board) ? data.board : {};
             var hits = [];
@@ -279,29 +279,89 @@
         return raw || '加载失败';
     }
 
-    function renderLeaderMidItems(box, list, boardName) {
-        box.innerHTML = '<div class="m-card"><div class="m-card-title">' + esc(boardName || '所选板块') + ' · 龙头中军</div>' +
-            '<div class="m-state-desc" style="margin-top:6px;">共 ' + list.length + ' 只</div></div>';
+    function formatMobileLevelChip(label, val, dist, isSup) {
+        if (val == null || !Number.isFinite(Number(val))) return '';
+        var txt = label + ' ' + Number(val).toFixed(2);
+        var style = 'font-size:11px;color:var(--m-text-muted);';
+        if (dist != null && Number.isFinite(Number(dist))) {
+            var d = Number(dist);
+            txt += ' (' + (d > 0 ? '+' : '') + d.toFixed(1) + '%)';
+            if (Math.abs(d) <= 3) {
+                style = 'font-size:11px;font-weight:600;color:' + (isSup ? 'var(--m-down)' : 'var(--m-gold, #c9a227)') + ';';
+            }
+        }
+        return '<span class="m-num" style="' + style + '">' + esc(txt) + '</span>';
+    }
+
+    function renderLeaderMidItems(box, list, boardName, metaInfo) {
+        var hitOnly = !!subState.leaderHitOnly;
+        var hitCountAll = list.filter(function (x) { return !!x.any_hit; }).length;
+        var shown = hitOnly ? list.filter(function (x) { return !!x.any_hit; }) : list;
+        var modeLabel = (metaInfo && metaInfo.role_mode === 'recent_5d') ? '近5日主线' : '当日短线';
+        box.innerHTML =
+            '<div class="m-card">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                    '<div class="m-card-title">' + esc(boardName || '所选板块') + ' · 龙头中军</div>' +
+                    '<span class="m-badge m-pill-blue">' + esc(modeLabel) + '</span>' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">' +
+                    '<div class="m-state-desc">共 ' + list.length + ' 只 · 策略命中 ' + hitCountAll + ' 只</div>' +
+                    '<div style="display:flex;gap:6px;">' +
+                        '<button type="button" class="m-chip' + (!hitOnly ? ' active' : '') + '" data-lm-hit-filter="0">全部</button>' +
+                        '<button type="button" class="m-chip' + (hitOnly ? ' active' : '') + '" data-lm-hit-filter="1">仅命中(' + hitCountAll + ')</button>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        box.querySelectorAll('[data-lm-hit-filter]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                subState.leaderHitOnly = btn.getAttribute('data-lm-hit-filter') === '1';
+                renderLeaderMidItems(box, list, boardName, metaInfo);
+            });
+        });
+        if (!shown.length) {
+            var emptyDiv = doc.createElement('div');
+            emptyDiv.className = 'm-card';
+            emptyDiv.innerHTML = '<div class="m-state-desc">当前筛选下暂无命中标的，可切换「全部」查看</div>';
+            box.appendChild(emptyDiv);
+            return;
+        }
         var listBox = doc.createElement('div');
         box.appendChild(listBox);
         win.MUI.createBatchList({
             container: listBox,
-            items: list,
+            items: shown,
             batchSize: 30,
             renderItem: function (s) {
                 var code = s.code || s.stock_code || '';
                 var name = s.name || s.stock_name || code;
                 var pct = s.change_percent != null ? s.change_percent : s.pct_chg;
+                var hits = (s.hits && typeof s.hits === 'object') ? s.hits : {};
+                var hitBadges = ['gms', 'urt', 'sbbr', 'rpe'].map(function (st) {
+                    var c = hits[st];
+                    if (!c || !c.hit) return '';
+                    var lbl = c.label && c.label !== '命中' ? (st.toUpperCase() + ' ' + c.label) : st.toUpperCase();
+                    return '<span class="m-badge" style="background:rgba(194,59,59,0.16);color:var(--m-up);border:1px solid rgba(194,59,59,0.35);">' + esc(lbl) + '</span>';
+                }).filter(Boolean).join('');
+                var supHtml = formatMobileLevelChip('支', s.nearest_support_val != null ? s.nearest_support_val : s.kde_support, s.nearest_support_dist_pct, true);
+                var resHtml = formatMobileLevelChip('压', s.nearest_resistance_val != null ? s.nearest_resistance_val : s.kde_resistance, s.nearest_resistance_dist_pct, false);
+                var lvLine = (supHtml || resHtml)
+                    ? '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;">' + supHtml + resHtml + '</div>'
+                    : '';
+                var appearTxt = (s.appear_days && s.window_days) ? (' ' + s.appear_days + '/' + s.window_days + '日') : '';
                 var card = doc.createElement('div');
                 card.className = 'm-card';
                 card.innerHTML =
-                    '<a href="/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-                        '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
-                        '<div style="display:flex;gap:6px;margin-top:4px;">' +
-                            ((s.board_role_label || s.role) ? '<span class="m-badge m-pill-gold">' + esc(s.board_role_label || s.role) + '</span>' : '') +
-                            ((s.board_labels || s.board_name) ? '<span class="m-badge m-pill-blue">' + esc(s.board_labels || s.board_name) + '</span>' : '') +
-                        '</div></div>' +
-                        '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
+                    '<a href="/m/stock.html?code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name) + '" style="display:block;">' +
+                        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                            '<div style="min-width:0"><div style="font-size:15px;font-weight:700">' + esc(name) + ' <span class="m-num" style="font-size:12px;color:var(--m-text-muted)">' + esc(code) + '</span></div>' +
+                            '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">' +
+                                ((s.board_role_label || s.role) ? '<span class="m-badge m-pill-gold">' + esc((s.board_role_label || s.role) + appearTxt) + '</span>' : '') +
+                                ((s.board_labels || s.board_name) ? '<span class="m-badge m-pill-blue">' + esc(s.board_labels || s.board_name) + '</span>' : '') +
+                                hitBadges +
+                            '</div></div>' +
+                            '<div class="m-pct-box m-num ' + win.MFormat.trendBgClass(pct) + '">' + win.MFormat.pct(pct) + '</div>' +
+                        '</div>' +
+                        lvLine +
                     '</a>';
                 return card;
             }
@@ -312,9 +372,12 @@
     async function loadLeaderMid(box) {
         var selectedCode = subState.leaderBoardCode || '';
         var selectedName = subState.leaderBoardName || selectedCode;
+        var roleMode = subState.leaderRoleMode === 'recent_5d' ? 'recent_5d' : 'today';
         var subHtml =
             '<button type="button" class="m-chip' + (subState.boardKind === 'industry' ? ' active' : '') + '" data-bk="industry">行业</button>' +
             '<button type="button" class="m-chip' + (subState.boardKind === 'concept' ? ' active' : '') + '" data-bk="concept">概念</button>' +
+            (selectedCode ? '<button type="button" class="m-chip' + (roleMode === 'today' ? ' active' : '') + '" data-lm-mode="today">当日</button>' : '') +
+            (selectedCode ? '<button type="button" class="m-chip' + (roleMode === 'recent_5d' ? ' active' : '') + '" data-lm-mode="recent_5d">近5日</button>' : '') +
             (selectedCode ? '<button type="button" class="m-chip" data-lm-back="1">返回板块</button>' : '');
         var sub = renderSubBar(subHtml);
         sub.querySelectorAll('[data-bk]').forEach(function (b) {
@@ -322,6 +385,12 @@
                 subState.boardKind = b.dataset.bk;
                 subState.leaderBoardCode = '';
                 subState.leaderBoardName = '';
+                loadModule('leader-mid');
+            });
+        });
+        sub.querySelectorAll('[data-lm-mode]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                subState.leaderRoleMode = b.getAttribute('data-lm-mode') === 'recent_5d' ? 'recent_5d' : 'today';
                 loadModule('leader-mid');
             });
         });
@@ -397,7 +466,8 @@
                 board_kind: subState.boardKind || 'industry',
                 board_code: selectedCode,
                 board_name: selectedName || '',
-                board_code_source: 'tonghuashun'
+                board_code_source: 'tonghuashun',
+                role_mode: roleMode
             });
             var res = await win.MApi.get('/api/analysis/leader-mid-signals?' + q.toString(), { skipRedirect: true, timeoutMs: 90000 });
             var payload = (res && res.data && !Array.isArray(res.data)) ? res.data : res;
@@ -406,7 +476,7 @@
                 win.MUI.renderEmpty(box, '该板暂无领涨中军信号', selectedName || selectedCode);
                 return;
             }
-            renderLeaderMidItems(box, list, selectedName);
+            renderLeaderMidItems(box, list, selectedName, payload && payload.board ? payload.board : { role_mode: roleMode });
         } catch (err) {
             win.MUI.renderError(box, leaderMidErrorMessage(err), function () { loadModule('leader-mid'); });
         }
