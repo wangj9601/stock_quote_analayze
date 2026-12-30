@@ -73,15 +73,15 @@ const AnalysisPage = {
         'market-analysis': [
             'js/echarts.min.js',
             'js/echarts_theme.js?v=20261030-theme',
-            'js/margin_ui.js?v=20261031-margin-read',
-            'js/board_gate_ui.js?v=20261113-bgate1',
-            'js/market_analysis.js?v=20261113-bgate1',
+            'js/margin_ui.js?v=20261230-ma-v2',
+            'js/board_gate_ui.js?v=20261230-ma-v2',
+            'js/market_analysis.js?v=20261230-ma-v2',
         ],
         'market-review': [
             'js/echarts.min.js',
             'js/page_scroll_fab.js',
             'js/review_common.js?v=20261223-review-opt',
-            'js/daily_review.js?v=20261223-evt-fold',
+            'js/daily_review.js?v=20261230-ma-v2',
             'js/period_review.js?v=20261223-review-opt',
         ],
         'technical-tools': [
@@ -352,15 +352,30 @@ const AnalysisPage = {
         } catch (e) { /* ignore */ }
     },
 
+    MARKET_ANALYSIS_SECTIONS: new Set([
+        'maStockFlowSection',
+        'maMarginSection',
+        'maBoardFlowSection',
+        'maSlopeSection',
+        'maGateSection',
+        'maObserveCandSection',
+    ]),
+
     resolveInitialTab() {
         try {
             const params = new URLSearchParams(window.location.search || '');
             const batch = (params.get('batch') || '').trim();
             // 批量交易分析必须落在个股分析工作台
             if (batch === 'selected' || batch === 'watchlist') return 'stock-ai';
+            const hash = (window.location.hash || '').replace(/^#/, '').trim();
+            if (hash && this.MARKET_ANALYSIS_SECTIONS.has(hash)) {
+                this._pendingMarketHash = hash;
+            }
+            const sub = (params.get('sub') || '').trim();
+            if (sub) this._pendingMarketSub = sub;
             const tab = (params.get('tab') || '').trim();
             if (tab && document.getElementById(tab)) return tab;
-            const hash = (window.location.hash || '').replace(/^#/, '').trim();
+            if (hash && this.MARKET_ANALYSIS_SECTIONS.has(hash)) return 'market-analysis';
             if (hash && document.getElementById(hash)) return hash;
         } catch (e) { /* ignore */ }
         return null;
@@ -622,10 +637,17 @@ const AnalysisPage = {
                     }
                 }
                 break;
-            case 'market-analysis':
-                if (window.MarketAnalysis) MarketAnalysis.load();
+            case 'market-analysis': {
+                const maOpts = {
+                    hash: this._pendingMarketHash || (window.location.hash || '').replace(/^#/, '').trim(),
+                    sub: this._pendingMarketSub || '',
+                };
+                this._pendingMarketHash = '';
+                this._pendingMarketSub = '';
+                if (window.MarketAnalysis) MarketAnalysis.load(maOpts);
                 else this.loadMarketAnalysis();
                 break;
+            }
             case 'market-review':
                 this.bindReviewScrollFab();
                 this.showReviewSub(this._reviewSub || 'daily-review');

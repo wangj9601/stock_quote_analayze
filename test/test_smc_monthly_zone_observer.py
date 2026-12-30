@@ -256,3 +256,15 @@ def test_exclude_trash_filter_behavior(monkeypatch):
         assert off_res["summary"]["trash_blocked_count"] == 0
     finally:
         db.close()
+
+
+def test_scheduled_task_skips_holiday(monkeypatch):
+    import backend_core.data_collectors.workflow.session_guard as sg
+    from backend_core.analysis.smc_events.monthly_zone_observer import (
+        scheduled_smc_monthly_zone_observe_cn,
+    )
+
+    monkeypatch.delenv("ENABLE_SMC_MONTHLY_OBSERVE", raising=False)
+    monkeypatch.setattr(sg, "cn_session_closed_today", lambda: True)
+    res = scheduled_smc_monthly_zone_observe_cn()
+    assert res == {"skipped": True, "reason": "A股休市/节假日跳过"}

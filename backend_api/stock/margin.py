@@ -71,6 +71,30 @@ RANK_METRICS = (
     "crowding",
 )
 
+RANK_UNIVERSES = ("ashare", "all")
+
+_ASHARE_CODE_RE = re.compile(r"^(?:00[0-4]|30[0-2]|60[0135]|68[89]|(?:43|83|87|92)\d)\d{3}$")
+
+# A 股形态代码过滤（沪深主板 000~004 / 600,601,603,605 + 创业板 300~302 + 科创板 688,689 + 北交所 43/83/87/92；
+# 排除 ETF/LOF/可转债及 010/019/020 等国债）
+_ASHARE_CODE_SQL = (
+    "(LENGTH(TRIM({col})) = 6 AND ("
+    "TRIM({col}) LIKE '000%' OR TRIM({col}) LIKE '001%' OR TRIM({col}) LIKE '002%' OR TRIM({col}) LIKE '003%' OR TRIM({col}) LIKE '004%' "
+    "OR TRIM({col}) LIKE '300%' OR TRIM({col}) LIKE '301%' OR TRIM({col}) LIKE '302%' "
+    "OR TRIM({col}) LIKE '600%' OR TRIM({col}) LIKE '601%' OR TRIM({col}) LIKE '603%' OR TRIM({col}) LIKE '605%' "
+    "OR TRIM({col}) LIKE '688%' OR TRIM({col}) LIKE '689%' "
+    "OR TRIM({col}) LIKE '43%' OR TRIM({col}) LIKE '83%' OR TRIM({col}) LIKE '87%' OR TRIM({col}) LIKE '92%'))"
+)
+
+
+def _is_ashare_code(code: Any) -> bool:
+    s = str(code or "").strip()
+    return bool(_ASHARE_CODE_RE.match(s))
+
+
+def _ashare_clause(col: str = "code") -> str:
+    return _ASHARE_CODE_SQL.format(col=col)
+
 # 信号阈值（可后续调环境变量）
 CROWDING_HIGH = 0.08  # 融资余额/流通市值 ≥ 8%
 REPAY_ACCEL_RATIO = 2.0  # 当日净偿还相对近5日均值倍数
@@ -583,6 +607,7 @@ async def get_margin_rank(
     trade_date: Optional[str] = Query(None),
     limit: int = Query(40, ge=5, le=100),
     side: str = Query("top", description="top|bottom"),
+    universe: str = Query("ashare", description="ashare|all，默认仅 A 股"),
     db: Session = Depends(get_db),
 ):
     metric_n = (metric or "rz_net").strip().lower()
@@ -591,6 +616,15 @@ async def get_margin_rank(
             {
                 "success": False,
                 "message": f"metric 须为 {', '.join(RANK_METRICS)}",
+            },
+            status_code=400,
+        )
+    universe_n = (universe or "ashare").strip().lower()
+    if universe_n not in RANK_UNIVERSES:
+        return JSONResponse(
+            {
+                "success": False,
+                "message": f"universe 须为 {', '.join(RANK_UNIVERSES)}",
             },
             status_code=400,
         )
@@ -610,6 +644,9 @@ async def get_margin_rank(
             status_code=404,
         )
     ascending = (side or "top").lower() == "bottom"
+    ashare_only = universe_n == "ashare"
+    code_filter_plain = f" AND {_ashare_clause('code')}" if ashare_only else ""
+    code_filter_m = f" AND {_ashare_clause('m.code')}" if ashare_only else ""
     try:
         if metric_n in ("rzmre", "rzye"):
             col = metric_n
@@ -620,7 +657,7 @@ async def get_margin_rank(
                     SELECT code, name, rzye, rzmre, rzche, rqye,
                            (COALESCE(rzmre,0) - COALESCE(rzche,0)) AS rz_net
                     FROM stock_margin_daily
-                    WHERE trade_date = :d AND {col} IS NOT NULL
+                    WHERE trade_date = :d AND {col} IS NOT NULL{code_filter_plain}
                     ORDER BY {col} {order} NULLS LAST
                     LIMIT :n
                     """
@@ -650,7 +687,7 @@ async def get_margin_rank(
                     SELECT code, name, rzye, rzmre, rzche,
                            (COALESCE(rzmre,0) - COALESCE(rzche,0)) AS rz_net
                     FROM stock_margin_daily
-                    WHERE trade_date = :d
+                    WHERE trade_date = :d{code_filter_plain}
                     ORDER BY (COALESCE(rzmre,0) - COALESCE(rzche,0)) {order}
                     LIMIT :n
                     """
@@ -676,12 +713,12 @@ async def get_margin_rank(
             # 当前余额相对 5 个交易日前：降幅 = (prev - cur) / prev
             rows = db.execute(
                 text(
-                    """
+                    f"""
                     WITH cur AS (
                         SELECT code, name, rzye, rzmre, rzche,
                                (COALESCE(rzmre,0) - COALESCE(rzche,0)) AS rz_net
                         FROM stock_margin_daily
-                        WHERE trade_date = :d AND rzye IS NOT NULL AND rzye > 0
+                        WHERE trade_date = :d AND rzye IS NOT NULL AND rzye > 0{code_filter_plain}
                     ),
                     hist AS (
                         SELECT DISTINCT trade_date
@@ -733,7 +770,7 @@ async def get_margin_rank(
         else:  # crowding
             rows = db.execute(
                 text(
-                    """
+                    f"""
                     SELECT m.code, m.name, m.rzye, m.rzmre, m.rzche,
                            (COALESCE(m.rzmre,0) - COALESCE(m.rzche,0)) AS rz_net,
                            COALESCE(
@@ -764,7 +801,7 @@ async def get_margin_rank(
                         WHERE code = m.code AND CAST(date AS text) <= :d
                         ORDER BY date DESC LIMIT 1
                     ) hq ON TRUE
-                    WHERE m.trade_date = :d AND m.rzye IS NOT NULL AND m.rzye > 0
+                    WHERE m.trade_date = :d AND m.rzye IS NOT NULL AND m.rzye > 0{code_filter_m}
                     """
                 ),
                 {"d": d},
@@ -800,10 +837,15 @@ async def get_margin_rank(
                     "trade_date": d,
                     "metric": metric_n,
                     "side": "bottom" if ascending else "top",
+                    "universe": universe_n,
                     "count": len(items),
                     "items": items,
                     "disclaimer": DISCLAIMER,
-                    "note": "两融明细 T+1 披露；拥挤度/降幅为查询时计算。",
+                    "note": (
+                        "两融明细 T+1 披露；默认仅 A 股（不含 ETF/债券）；拥挤度分母取最近可得流通市值。"
+                        if ashare_only
+                        else "两融明细 T+1 披露；全市场口径（含 ETF/债券）；拥挤度/降幅为查询时计算。"
+                    ),
                 },
             }
         )

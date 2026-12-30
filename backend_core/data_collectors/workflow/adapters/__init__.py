@@ -1881,8 +1881,11 @@ def exec_smc_monthly_zone_observe_cn(ctx: WorkflowContext) -> NodeResult:
     explicit_date = bool(trade_date)
     if not explicit_date and not force and cn_session_closed_today():
         return NodeResult.skip(f"A股休市，跳过{display_name}")
-    if not explicit_date and not force and not _env_bool("ENABLE_SMC_MONTHLY_ZONE_OBSERVE", True):
-        return NodeResult.skip("SMC月线OB/FVG观察已禁用（ENABLE_SMC_MONTHLY_ZONE_OBSERVE=false）")
+    if not explicit_date and not force and not (
+        _env_bool("ENABLE_SMC_MONTHLY_OBSERVE", True)
+        and _env_bool("ENABLE_SMC_MONTHLY_ZONE_OBSERVE", True)
+    ):
+        return NodeResult.skip("SMC月线OB/FVG观察已禁用（ENABLE_SMC_MONTHLY_OBSERVE=false）")
 
     from backend_core.analysis.smc_events.monthly_zone_observer import (
         scan_monthly_bullish_zones,

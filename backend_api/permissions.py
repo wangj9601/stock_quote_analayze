@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend_api.database import get_db
 from backend_api.models import (
+    Admin,
     User,
     FrontendRole,
     FrontendPermission,
@@ -18,7 +19,11 @@ from backend_api.models import (
     PermissionsResponse,
     UserPermissionsDetail,
 )
-from backend_api.auth import get_current_user_optional
+from backend_api.auth import (
+    AuthUserOrAdmin,
+    get_current_user_optional,
+    get_current_user_or_admin,
+)
 
 
 def get_standard_role(db: Session) -> Optional[FrontendRole]:
@@ -195,6 +200,28 @@ def require_any_permission(*codes: str) -> Callable:
     return _checker
 
 
+def require_admin_or_permission(code: str) -> Callable:
+    """
+    管理端 Admin JWT 直接放行；前台 User JWT 校验指定权限码。
+    未登录返回 401，无权限返回 403；返回认证主体（Admin 或 User）供审计使用。
+    """
+
+    async def _checker(
+        actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
+        db: Session = Depends(get_db),
+    ) -> AuthUserOrAdmin:
+        if isinstance(actor, Admin):
+            return actor
+        if not user_has_permission(db, actor, code):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"无权限: {code}",
+            )
+        return actor
+
+    return _checker
+
+
 def build_permission_tree(db: Session) -> list:
     perms = (
         db.query(FrontendPermission)
@@ -225,7 +252,10 @@ def build_permission_tree(db: Session) -> list:
 
 
 def sync_permissions_from_registry(db: Session) -> dict:
-    from backend_api.permission_registry_data import PERMISSION_REGISTRY
+    from backend_api.permission_registry_data import (
+        ADMIN_ONLY_PERMISSION_CODES,
+        PERMISSION_REGISTRY,
+    )
 
     created = 0
     updated = 0
@@ -244,8 +274,12 @@ def sync_permissions_from_registry(db: Session) -> dict:
     standard = get_standard_role(db)
     admin_role = db.query(FrontendRole).filter(FrontendRole.code == "admin").first()
     all_perms = db.query(FrontendPermission).filter(FrontendPermission.is_active.is_(True)).all()
-    for role in filter(None, [standard, admin_role]):
-        role.permissions = all_perms
+    if admin_role is not None:
+        admin_role.permissions = all_perms
+    if standard is not None:
+        standard.permissions = [
+            p for p in all_perms if p.code not in ADMIN_ONLY_PERMISSION_CODES
+        ]
     db.commit()
     return {"created": created, "updated": updated, "total": len(PERMISSION_REGISTRY)}
 
@@ -253,9 +287,12 @@ def sync_permissions_from_registry(db: Session) -> dict:
 def ensure_permissions_from_registry(db: Session) -> dict:
     """
     增量同步注册表权限：写入/更新注册表项；把 admin/standard 缺少的注册表权限补上。
-    不覆盖自定义角色已有授权（与全量 sync 不同）。
+    不覆盖自定义角色已有授权（与全量 sync 不同）；ADMIN_ONLY_PERMISSION_CODES 不自动授予 standard。
     """
-    from backend_api.permission_registry_data import PERMISSION_REGISTRY
+    from backend_api.permission_registry_data import (
+        ADMIN_ONLY_PERMISSION_CODES,
+        PERMISSION_REGISTRY,
+    )
 
     created_codes: List[str] = []
     updated = 0
@@ -280,11 +317,19 @@ def ensure_permissions_from_registry(db: Session) -> dict:
     standard = get_standard_role(db)
     admin_role = db.query(FrontendRole).filter(FrontendRole.code == "admin").first()
     granted = 0
-    for role in filter(None, [standard, admin_role]):
-        existing_ids = {p.id for p in (role.permissions or [])}
+    if admin_role is not None:
+        existing_ids = {p.id for p in (admin_role.permissions or [])}
         for perm in registry_perms:
             if perm.id not in existing_ids:
-                role.permissions.append(perm)
+                admin_role.permissions.append(perm)
+                granted += 1
+    if standard is not None:
+        existing_ids = {p.id for p in (standard.permissions or [])}
+        for perm in registry_perms:
+            if perm.code in ADMIN_ONLY_PERMISSION_CODES:
+                continue
+            if perm.id not in existing_ids:
+                standard.permissions.append(perm)
                 granted += 1
     db.commit()
 

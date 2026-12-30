@@ -141,33 +141,47 @@
     }
   }
 
-  async function fetchGateDaily(boardCode, boardKind, boardCodeSource) {
+  function _httpFetch(url, opts) {
+    const fn = typeof authFetch === 'function' ? authFetch : fetch;
+    return fn(url, opts);
+  }
+
+  function _errMsg(resp, json, fallback) {
+    if (resp.status === 401) return '请先登录后再查看或操作';
+    if (resp.status === 403) return (json && (json.detail || json.message)) || '当前账号无此操作权限';
+    return (json && (json.message || json.detail)) || `${fallback} HTTP ${resp.status}`;
+  }
+
+  async function fetchGateDaily(boardCode, boardKind, boardCodeSource, opts) {
     const q = new URLSearchParams({
       board_code: String(boardCode || '').trim(),
       board_kind: boardKind === 'concept' ? 'concept' : 'industry',
       board_code_source: boardCodeSource || 'tonghuashun',
     });
-    const resp = await fetch(`${apiBase()}/api/board_gate/daily?${q}`);
+    const fetchOpts = opts && opts.signal ? { signal: opts.signal } : undefined;
+    const resp = await _httpFetch(`${apiBase()}/api/board_gate/daily?${q}`, fetchOpts);
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok || !json.success) {
-      throw new Error((json && json.message) || `闸门查询失败 HTTP ${resp.status}`);
+      throw new Error(_errMsg(resp, json, '闸门查询失败'));
     }
     return json.data || null;
   }
 
-  async function fetchGateList(params) {
+  async function fetchGateList(params, opts) {
     const q = new URLSearchParams();
     const p = params || {};
     if (p.trade_date) q.set('trade_date', p.trade_date);
     if (p.board_kind) q.set('board_kind', p.board_kind);
+    q.set('board_code_source', p.board_code_source || 'tonghuashun');
     if (p.short_state) q.set('short_state', p.short_state);
     if (p.midlong_state) q.set('midlong_state', p.midlong_state);
     if (p.observe_only) q.set('observe_only', 'true');
     q.set('limit', String(p.limit || 200));
-    const resp = await fetch(`${apiBase()}/api/board_gate/list?${q}`);
+    const fetchOpts = opts && opts.signal ? { signal: opts.signal } : undefined;
+    const resp = await _httpFetch(`${apiBase()}/api/board_gate/list?${q}`, fetchOpts);
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok || !json.success) {
-      throw new Error((json && json.message) || `闸门列表失败 HTTP ${resp.status}`);
+      throw new Error(_errMsg(resp, json, '闸门列表失败'));
     }
     return json;
   }

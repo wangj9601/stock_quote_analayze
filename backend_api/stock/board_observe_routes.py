@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from backend_api.auth import AuthUserOrAdmin, get_current_user_or_admin
 from backend_api.database import get_db
+from backend_api.permissions import require_admin_or_permission
 from backend_api.utils.board_code_source import DEFAULT_BOARD_CODE_SOURCE
 
 router = APIRouter(prefix="/api/board_observe", tags=["board_observe"])
@@ -51,6 +53,7 @@ def list_observe_candidates(
     action: Optional[str] = Query(None, description="suggest_in|suggest_out|in_pool|watch"),
     adoptable_only: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
+    _actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
     db: Session = Depends(get_db),
 ):
     try:
@@ -133,6 +136,9 @@ async def trigger_observe_compute(
     background_tasks: BackgroundTasks,
     trade_date: Optional[str] = Query(None),
     sync: bool = Query(False),
+    _actor: AuthUserOrAdmin = Depends(
+        require_admin_or_permission("channel.analyze.tab.market.btn.gate_compute")
+    ),
 ):
     def _job():
         from backend_core.board_observe.compute_daily import (
@@ -158,8 +164,12 @@ async def trigger_observe_compute(
 @router.post("/adopt")
 async def adopt_observe_candidates(
     body: AdoptBody,
+    actor: AuthUserOrAdmin = Depends(
+        require_admin_or_permission("channel.analyze.tab.market.btn.observe_adopt")
+    ),
     db: Session = Depends(get_db),
 ):
+    effective_updated_by = str(getattr(actor, "username", None) or "unknown").strip() or "unknown"
     try:
         from backend_core.board_gates.storage import resolve_asof_trade_date
         from backend_core.board_observe.config import (
@@ -239,7 +249,7 @@ async def adopt_observe_candidates(
                     board_code=code,
                     trade_observe_flag=True,
                     observe_source=SOURCE_ADOPTED_AUTO,
-                    updated_by=body.updated_by,
+                    updated_by=effective_updated_by,
                 )
                 if res.get("ok"):
                     formal_n += 1
@@ -252,7 +262,7 @@ async def adopt_observe_candidates(
                     board_code=code,
                     trade_observe_flag=False,
                     observe_source=SOURCE_ADOPTED_AUTO,
-                    updated_by=body.updated_by,
+                    updated_by=effective_updated_by,
                 )
                 if res.get("ok"):
                     formal_n = max(0, formal_n - 1)

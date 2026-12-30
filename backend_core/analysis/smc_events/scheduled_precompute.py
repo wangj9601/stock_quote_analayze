@@ -191,3 +191,17 @@ def scheduled_smc_liquidity_pools_cn() -> Dict[str, Any]:
         logger.info("SMC 扫荡池快照已禁用（ENABLE_SMC_LIQ_POOL_SNAPSHOTS=false）")
         return {"skipped": True, "reason": "ENABLE_SMC_LIQ_POOL_SNAPSHOTS=false"}
     return run_smc_liquidity_pool_snapshots(market_type="CN", period="daily")
+
+
+def scheduled_smc_monthly_zone_observe_cn(
+    *,
+    trade_date: Optional[str] = None,
+    max_near_pct: float = 15.0,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """A 股月线看涨 OB/FVG 观察定时入口（转发至 monthly_zone_observer）。"""
+    from backend_core.analysis.smc_events.monthly_zone_observer import (
+        scheduled_smc_monthly_zone_observe_cn as _run,
+    )
+
+    return _run(trade_date=trade_date, max_near_pct=max_near_pct, force=force)

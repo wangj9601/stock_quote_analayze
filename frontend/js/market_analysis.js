@@ -6,10 +6,25 @@ const MarketAnalysis = {
   BOARD_CODE_SOURCE: 'tonghuashun',
   STOCK_SIDES: 80,
   WATERFALL_SIDES: 5,
+  TAB_CACHE_TTL_MS: 120 * 1000,
+  PREFS_STORAGE_KEY: 'ma_prefs_v1',
   TREND_DAYS_BY_PERIOD: { day: 20, week: 40, month: 60 },
   TOP_LINE_COLORS: ['#2563eb', '#d97706', '#7c3aed', '#0891b2', '#be185d'],
-  /** ln(I_t) 日斜率走强门槛，与后端 DEFAULT_SLOPE_STRONG_THRESHOLD 一致 */
-  SLOPE_STRONG_DAILY: 0.001,
+  /** 与 backend_core/board_metrics/sector_slope_store.py 严格一致 */
+  SLOPE_STRONG_THRESHOLD_BY_WINDOW: {
+    120: 0.0008,
+    60: 0.001,
+    20: 0.0012,
+    10: 0.0015,
+    5: 0.002,
+  },
+  SLOPE_R2_MIN_BY_WINDOW: {
+    120: 0.25,
+    60: 0.30,
+    20: 0.35,
+    10: 0.40,
+    5: 0.50,
+  },
   SLOPE_CHART_VISIBLE: 18,
   SLOPE_ENV_COLOR: {
     strong: '#dc2626',
@@ -17,59 +32,316 @@ const MarketAnalysis = {
     weak: '#16a34a',
     unknown: '#94a3b8',
   },
+  GATE_SECTIONS: new Set(['maGateSection', 'maObserveCandSection']),
 
+  activeSub: 'radar', // radar | gate
   views: { stock: 'rank', board: 'rank', slope: 'chart', margin: 'chart' },
+  resonanceState: { kind: 'industry', period: 'week', window: 20 },
   cache: {
     stock: { items: [], meta: {}, trend: null },
-    board: { items: [], meta: {}, trend: null },
-    slope: { items: [], meta: {}, raw: [] },
-    margin: { items: [], meta: {} },
+    board: { items: [], meta: {}, trend: null, rankByKey: {} },
+    slope: { items: [], meta: {}, raw: [], rawByKind: {} },
+    margin: { items: [], meta: {}, summary: null },
     gate: { items: [], meta: {} },
+    observeCand: { items: [], meta: {} },
+    kpi: { stockAgg: null, marginSummary: null },
   },
+  _lastLoadedAt: {
+    stock: 0,
+    board: 0,
+    slope: 0,
+    margin: 0,
+    gate: 0,
+    observeCand: 0,
+    kpiStock: 0,
+    kpiMargin: 0,
+  },
+  _reqSeq: {
+    stock: 0,
+    board: 0,
+    slope: 0,
+    margin: 0,
+    gate: 0,
+    observeCand: 0,
+    resonance: 0,
+    kpiStock: 0,
+    kpiMargin: 0,
+  },
+  _controllers: {},
   charts: { stock: null, board: null, slope: null, margin: null, boardConstituents: null },
   loadedOnce: false,
+  _eventsBound: false,
   _resizeBound: null,
   _boardClickBound: false,
+  _stockClickBound: false,
+  _marginClickBound: false,
   boardConstituents: { items: [], meta: {}, board: null, roleByCode: {}, limitByCode: {} },
   _constituentsToken: 0,
 
+  /* ---------- 纯函数（方便独立单测断言） ---------- */
+
+  slopeStrongThresholdForWindow(windowDays) {
+    const w = Number(windowDays) || 60;
+    if (this.SLOPE_STRONG_THRESHOLD_BY_WINDOW[w] != null) {
+      return this.SLOPE_STRONG_THRESHOLD_BY_WINDOW[w];
+    }
+    if (w >= 60) return 0.001;
+    if (w >= 20) return 0.0012;
+    if (w >= 10) return 0.0015;
+    return 0.002;
+  },
+
+  slopeR2MinForWindow(windowDays) {
+    const w = Number(windowDays) || 60;
+    if (this.SLOPE_R2_MIN_BY_WINDOW[w] != null) {
+      return this.SLOPE_R2_MIN_BY_WINDOW[w];
+    }
+    if (w >= 60) return 0.30;
+    if (w >= 20) return 0.35;
+    if (w >= 10) return 0.40;
+    return 0.50;
+  },
+
+  /**
+   * 柱状图 Y 轴无 inverse，数组末尾显示在顶部，dataZoom 默认展示末尾 20 项。
+   * 因此绘图必须统一升序排列（小 → 大），确保 Top1 位于图形最顶部。
+   */
+  sortMarginItemsForChart(items) {
+    return [...(items || [])].sort((a, b) => {
+      const av = a && a.value != null && Number.isFinite(Number(a.value)) ? Number(a.value) : Number.NEGATIVE_INFINITY;
+      const bv = b && b.value != null && Number.isFinite(Number(b.value)) ? Number(b.value) : Number.NEGATIVE_INFINITY;
+      return av - bv;
+    });
+  },
+
+  /** 列表与导出统一降序（大 → 小），与图形顶部第一名严格一致。 */
+  sortMarginItemsForTable(items) {
+    return [...(items || [])].sort((a, b) => {
+      const av = a && a.value != null && Number.isFinite(Number(a.value)) ? Number(a.value) : Number.NEGATIVE_INFINITY;
+      const bv = b && b.value != null && Number.isFinite(Number(b.value)) ? Number(b.value) : Number.NEGATIVE_INFINITY;
+      return bv - av;
+    });
+  },
+
+  /* ---------- 权限与偏好 ---------- */
+
+  hasPerm(code) {
+    if (!code) return true;
+    try {
+      if (window.Permission && typeof window.Permission.hasPermission === 'function') {
+        return !!window.Permission.hasPermission(code);
+      }
+      if (window.Permission && typeof window.Permission.has === 'function') {
+        return !!window.Permission.has(code);
+      }
+    } catch (_) { /* ignore */ }
+    return true;
+  },
+
+  applyButtonPermissions() {
+    const canCompute = this.hasPerm('channel.analyze.tab.market.btn.gate_compute');
+    const canAdopt = this.hasPerm('channel.analyze.tab.market.btn.observe_adopt');
+    ['maGateComputeBtn', 'maObserveCandComputeBtn'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !canCompute;
+    });
+    const adoptBtn = document.getElementById('maObserveCandAdoptBtn');
+    if (adoptBtn) adoptBtn.hidden = !canAdopt;
+  },
+
+  loadPrefs() {
+    try {
+      const raw = localStorage.getItem(this.PREFS_STORAGE_KEY);
+      if (!raw) return;
+      const prefs = JSON.parse(raw);
+      if (!prefs || typeof prefs !== 'object') return;
+      const setRadio = (name, val) => {
+        if (!val) return;
+        const el = document.querySelector(`input[name="${name}"][value="${val}"]`);
+        if (el) el.checked = true;
+      };
+      setRadio('maStockPeriod', prefs.stockPeriod);
+      setRadio('maBoardKind', prefs.boardKind);
+      setRadio('maBoardPeriod', prefs.boardPeriod);
+      setRadio('maSlopeKind', prefs.slopeKind);
+      setRadio('maMarginMetric', prefs.marginMetric);
+      setRadio('maResKind', prefs.resKind);
+      setRadio('maResPeriod', prefs.resPeriod);
+      if (prefs.slopeWindow) {
+        const sel = document.getElementById('maSlopeWindow');
+        if (sel) sel.value = String(prefs.slopeWindow);
+      }
+      if (prefs.resWindow) {
+        const sel = document.getElementById('maResWindow');
+        if (sel) sel.value = String(prefs.resWindow);
+        this.resonanceState.window = Number(prefs.resWindow) || 20;
+      }
+      if (prefs.resKind === 'industry' || prefs.resKind === 'concept') {
+        this.resonanceState.kind = prefs.resKind;
+      }
+      if (['day', 'week', 'month'].includes(prefs.resPeriod)) {
+        this.resonanceState.period = prefs.resPeriod;
+      }
+      if (prefs.activeSub === 'radar' || prefs.activeSub === 'gate') {
+        this.activeSub = prefs.activeSub;
+      }
+    } catch (_) { /* ignore */ }
+  },
+
+  savePrefs() {
+    try {
+      const prefs = {
+        activeSub: this.activeSub,
+        stockPeriod: this.radioValue('maStockPeriod', 'day'),
+        boardKind: this.radioValue('maBoardKind', 'industry'),
+        boardPeriod: this.radioValue('maBoardPeriod', 'day'),
+        slopeKind: this.radioValue('maSlopeKind', 'industry'),
+        slopeWindow: this.currentSlopeWindow(),
+        marginMetric: this.radioValue('maMarginMetric', 'rz_net'),
+        resKind: this.resonanceState.kind,
+        resPeriod: this.resonanceState.period,
+        resWindow: this.resonanceState.window,
+      };
+      localStorage.setItem(this.PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch (_) { /* ignore */ }
+  },
+
+  /* ---------- 竞态保护与缓存 ---------- */
+
+  nextRequest(block) {
+    if (this._controllers[block]) {
+      try { this._controllers[block].abort(); } catch (_) { /* ignore */ }
+    }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this._controllers[block] = ctrl;
+    this._reqSeq[block] = (this._reqSeq[block] || 0) + 1;
+    return { seq: this._reqSeq[block], signal: ctrl ? ctrl.signal : undefined };
+  },
+
+  isCurrentReq(block, seq) {
+    return this._reqSeq[block] === seq;
+  },
+
+  isAbortError(err) {
+    return !!(err && (err.name === 'AbortError' || /aborted/i.test(String(err.message || ''))));
+  },
+
+  isFresh(block) {
+    const ts = this._lastLoadedAt[block] || 0;
+    return ts > 0 && (Date.now() - ts) < this.TAB_CACHE_TTL_MS;
+  },
+
+  markLoaded(block) {
+    this._lastLoadedAt[block] = Date.now();
+  },
+
+  invalidate(blocks) {
+    (blocks || []).forEach((b) => {
+      this._lastLoadedAt[b] = 0;
+    });
+  },
+
   init() {
+    this.loadPrefs();
     this.bindEvents();
-    this._resizeBound = () => this.resizeCharts();
-    window.addEventListener('resize', this._resizeBound);
+    this.applyButtonPermissions();
+    if (!this._resizeBound) {
+      this._resizeBound = () => this.resizeCharts();
+      window.addEventListener('resize', this._resizeBound);
+    }
   },
 
   bindEvents() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+
+    document.querySelectorAll('.ma-subtab[data-ma-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sub = btn.getAttribute('data-ma-sub');
+        if (sub) this.switchSub(sub, { loadIfStale: true });
+      });
+    });
+
     document.querySelectorAll('input[name="maStockPeriod"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadStockFlow());
+      el.addEventListener('change', () => {
+        this.savePrefs();
+        this.invalidate(['stock']);
+        this.loadStockFlow();
+      });
     });
     document.querySelectorAll('input[name="maBoardKind"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadBoardFlow());
+      el.addEventListener('change', () => {
+        this.savePrefs();
+        this.invalidate(['board']);
+        this.loadBoardFlow();
+      });
     });
     document.querySelectorAll('input[name="maBoardPeriod"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadBoardFlow());
+      el.addEventListener('change', () => {
+        this.savePrefs();
+        this.invalidate(['board']);
+        this.loadBoardFlow();
+      });
     });
     document.querySelectorAll('input[name="maSlopeKind"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadSlope());
+      el.addEventListener('change', () => {
+        this.savePrefs();
+        this.invalidate(['slope']);
+        this.loadSlope();
+      });
     });
     document.querySelectorAll('input[name="maMarginMetric"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadMarginRank());
+      el.addEventListener('change', () => {
+        this.savePrefs();
+        this.invalidate(['margin']);
+        this.loadMarginRank();
+      });
     });
+    document.querySelectorAll('input[name="maResKind"]').forEach((el) => {
+      el.addEventListener('change', () => {
+        this.resonanceState.kind = this.radioValue('maResKind', 'industry');
+        this.savePrefs();
+        if (this.views.board === 'resonance') this.loadAndRenderResonance();
+      });
+    });
+    document.querySelectorAll('input[name="maResPeriod"]').forEach((el) => {
+      el.addEventListener('change', () => {
+        this.resonanceState.period = this.radioValue('maResPeriod', 'week');
+        this.savePrefs();
+        if (this.views.board === 'resonance') this.loadAndRenderResonance();
+      });
+    });
+    const resWin = document.getElementById('maResWindow');
+    if (resWin) {
+      resWin.addEventListener('change', () => {
+        this.resonanceState.window = Number(resWin.value) || 20;
+        this.savePrefs();
+        if (this.views.board === 'resonance') this.loadAndRenderResonance();
+      });
+    }
     document.querySelectorAll('input[name="maGateKind"]').forEach((el) => {
-      el.addEventListener('change', () => this.loadBoardGates());
+      el.addEventListener('change', () => {
+        this.invalidate(['gate']);
+        this.loadBoardGates();
+      });
     });
     const gateShort = document.getElementById('maGateShortState');
-    if (gateShort) gateShort.addEventListener('change', () => this.loadBoardGates());
+    if (gateShort) gateShort.addEventListener('change', () => { this.invalidate(['gate']); this.loadBoardGates(); });
     const gateMid = document.getElementById('maGateMidlongState');
-    if (gateMid) gateMid.addEventListener('change', () => this.loadBoardGates());
+    if (gateMid) gateMid.addEventListener('change', () => { this.invalidate(['gate']); this.loadBoardGates(); });
     const gateObs = document.getElementById('maGateObserveOnly');
-    if (gateObs) gateObs.addEventListener('change', () => this.loadBoardGates());
+    if (gateObs) gateObs.addEventListener('change', () => { this.invalidate(['gate']); this.loadBoardGates(); });
     const obsAct = document.getElementById('maObserveCandAction');
-    if (obsAct) obsAct.addEventListener('change', () => this.loadObserveCandidates());
+    if (obsAct) obsAct.addEventListener('change', () => { this.invalidate(['observeCand']); this.loadObserveCandidates(); });
     const obsAdoptable = document.getElementById('maObserveCandAdoptableOnly');
-    if (obsAdoptable) obsAdoptable.addEventListener('change', () => this.loadObserveCandidates());
+    if (obsAdoptable) obsAdoptable.addEventListener('change', () => { this.invalidate(['observeCand']); this.loadObserveCandidates(); });
     const winSel = document.getElementById('maSlopeWindow');
-    if (winSel) winSel.addEventListener('change', () => this.applySlopeWindowAndRender());
+    if (winSel) {
+      winSel.addEventListener('change', () => {
+        this.savePrefs();
+        this.applySlopeWindowAndRender();
+      });
+    }
 
     document.querySelectorAll('.ma-view-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -81,13 +353,17 @@ const MarketAnalysis = {
     });
 
     const map = [
-      ['maStockRefreshBtn', () => this.loadStockFlow()],
-      ['maBoardRefreshBtn', () => this.loadBoardFlow()],
-      ['maSlopeRefreshBtn', () => this.loadSlope()],
-      ['maMarginRefreshBtn', () => this.loadMarginRank()],
-      ['maGateRefreshBtn', () => this.loadBoardGates()],
+      ['maStockRefreshBtn', () => { this.invalidate(['stock', 'kpiStock']); this.loadStockFlow(); this.loadKpiStockAgg(); }],
+      ['maBoardRefreshBtn', () => {
+        this.invalidate(['board']);
+        if (this.views.board === 'resonance') this.loadAndRenderResonance({ force: true });
+        else this.loadBoardFlow();
+      }],
+      ['maSlopeRefreshBtn', () => { this.invalidate(['slope']); this.loadSlope(); }],
+      ['maMarginRefreshBtn', () => { this.invalidate(['margin', 'kpiMargin']); this.loadMarginRank(); this.loadKpiMarginSummary(); }],
+      ['maGateRefreshBtn', () => { this.invalidate(['gate']); this.loadBoardGates(); }],
       ['maGateComputeBtn', () => this.triggerBoardGateCompute()],
-      ['maObserveCandRefreshBtn', () => this.loadObserveCandidates()],
+      ['maObserveCandRefreshBtn', () => { this.invalidate(['observeCand']); this.loadObserveCandidates(); }],
       ['maObserveCandComputeBtn', () => this.triggerObserveCandCompute()],
       ['maObserveCandAdoptBtn', () => this.adoptObserveCandidates()],
       ['maStockExportBtn', () => this.exportBlock('stock')],
@@ -103,6 +379,7 @@ const MarketAnalysis = {
     const tbody = document.getElementById('maBoardFlowTbody');
     if (tbody) {
       tbody.addEventListener('click', (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('a')) return;
         const tr = ev.target && ev.target.closest ? ev.target.closest('tr[data-board-code]') : null;
         if (!tr) return;
         const code = tr.getAttribute('data-board-code');
@@ -133,6 +410,10 @@ const MarketAnalysis = {
     if (rpeBtn) {
       rpeBtn.addEventListener('click', () => this.goToRpeFromConstituents());
     }
+    const baBtn = document.getElementById('maConstituentsBoardAnalysis');
+    if (baBtn) {
+      baBtn.addEventListener('click', () => this.goToBoardAnalysisFromConstituents());
+    }
     const consTbody = document.getElementById('maBoardConstituentsTbody');
     if (consTbody) {
       consTbody.addEventListener('change', (ev) => {
@@ -153,15 +434,84 @@ const MarketAnalysis = {
     });
   },
 
-  load() {
-    this.loadedOnce = true;
-    this.loadStockFlow();
-    this.loadBoardFlow();
-    this.loadSlope();
-    this.loadMarginRank();
-    this.loadBoardGates();
-    this.loadObserveCandidates();
+  switchSub(sub, opts) {
+    const next = sub === 'gate' ? 'gate' : 'radar';
+    this.activeSub = next;
+    document.querySelectorAll('.ma-subtab[data-ma-sub]').forEach((btn) => {
+      const on = btn.getAttribute('data-ma-sub') === next;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const radarPanel = document.getElementById('maSubRadar');
+    const gatePanel = document.getElementById('maSubGate');
+    if (radarPanel) {
+      radarPanel.hidden = next !== 'radar';
+      radarPanel.classList.toggle('active', next === 'radar');
+    }
+    if (gatePanel) {
+      gatePanel.hidden = next !== 'gate';
+      gatePanel.classList.toggle('active', next === 'gate');
+    }
+    this.savePrefs();
+    if (opts && opts.loadIfStale) {
+      this.loadActiveSub({ force: false });
+    }
+    if (next === 'radar') {
+      requestAnimationFrame(() => this.resizeCharts());
+    }
+  },
+
+  loadActiveSub(opts) {
+    const force = !!(opts && opts.force);
+    if (this.activeSub === 'gate') {
+      if (force || !this.isFresh('gate')) this.loadBoardGates();
+      if (force || !this.isFresh('observeCand')) this.loadObserveCandidates();
+      return;
+    }
+    if (force || !this.isFresh('stock')) this.loadStockFlow();
+    if (force || !this.isFresh('board')) {
+      if (this.views.board === 'resonance') this.loadAndRenderResonance({ force });
+      else this.loadBoardFlow();
+    }
+    if (force || !this.isFresh('slope')) this.loadSlope();
+    if (force || !this.isFresh('margin')) this.loadMarginRank();
+    if (force || !this.isFresh('kpiStock')) this.loadKpiStockAgg();
+    if (force || !this.isFresh('kpiMargin')) this.loadKpiMarginSummary();
     requestAnimationFrame(() => this.resizeCharts());
+  },
+
+  scrollToSection(sectionId) {
+    if (!sectionId) return;
+    const el = document.getElementById(sectionId);
+    if (!el) return;
+    window.setTimeout(() => {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (_) {
+        el.scrollIntoView();
+      }
+    }, 120);
+  },
+
+  load(opts) {
+    const o = opts || {};
+    this.loadedOnce = true;
+    this.applyButtonPermissions();
+    const hash = String(o.hash || '').replace(/^#/, '').trim();
+    const subParam = String(o.sub || '').trim();
+    let targetSub = this.activeSub || 'radar';
+    if (subParam === 'gate' || subParam === 'radar') {
+      targetSub = subParam;
+    } else if (hash && this.GATE_SECTIONS.has(hash)) {
+      targetSub = 'gate';
+    } else if (hash && /^ma(Stock|Margin|Board|Slope)/.test(hash)) {
+      targetSub = 'radar';
+    }
+    this.switchSub(targetSub, { loadIfStale: false });
+    this.loadActiveSub({ force: false });
+    if (hash && document.getElementById(hash)) {
+      this.scrollToSection(hash);
+    }
   },
 
   radioValue(name, fallback) {
@@ -170,14 +520,25 @@ const MarketAnalysis = {
   },
 
   isChartView(view) {
-    return view === 'chart' || view === 'rank' || view === 'trend' || view === 'structure';
+    return (
+      view === 'chart' ||
+      view === 'rank' ||
+      view === 'trend' ||
+      view === 'structure' ||
+      view === 'resonance'
+    );
   },
 
   normalizeView(block, view) {
     const v = String(view || '').trim();
-    if (block === 'stock' || block === 'board') {
+    if (block === 'stock') {
       if (v === 'chart') return 'rank';
       if (v === 'rank' || v === 'trend' || v === 'structure' || v === 'list') return v;
+      return 'rank';
+    }
+    if (block === 'board') {
+      if (v === 'chart') return 'rank';
+      if (v === 'rank' || v === 'trend' || v === 'structure' || v === 'resonance' || v === 'list') return v;
       return 'rank';
     }
     return v === 'list' ? 'list' : 'chart';
@@ -204,7 +565,18 @@ const MarketAnalysis = {
     if (chartEl) chartEl.hidden = !isChart;
     if (tableEl) tableEl.hidden = isChart;
 
-    // 资金流向：切换视图时按需重载（趋势走序列接口，排行/结构走排名接口）
+    if (block === 'board') {
+      const resBar = document.getElementById('maResonanceBar');
+      if (resBar) resBar.hidden = next !== 'resonance';
+      this.updateBoardFlowHint(next);
+    }
+
+    if (block === 'board' && next === 'resonance') {
+      this.loadAndRenderResonance();
+      return;
+    }
+
+    // 资金流向：切换视图时按需重载（趋势走序列接口，排行/结构/列表走排名接口）
     if ((block === 'stock' || block === 'board') && next !== prev) {
       if (block === 'stock') this.loadStockFlow();
       else this.loadBoardFlow();
@@ -219,9 +591,10 @@ const MarketAnalysis = {
     }
   },
 
-  fetchJson(url) {
+  fetchJson(url, opts) {
     const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
-    return fetchFn(url).then(async (resp) => {
+    const fetchOpts = opts || {};
+    return fetchFn(url, fetchOpts).then(async (resp) => {
       const text = await resp.text();
       let body = {};
       try {
@@ -230,10 +603,32 @@ const MarketAnalysis = {
         body = { success: false, message: text?.slice(0, 200) || `HTTP ${resp.status}` };
       }
       if (!resp.ok) {
-        throw new Error(body.message || `请求失败(${resp.status})`);
+        if (resp.status === 401) throw new Error('请先登录后再查看或操作');
+        if (resp.status === 403) throw new Error(body.detail || body.message || '当前账号无此操作权限');
+        throw new Error(body.message || body.detail || `请求失败(${resp.status})`);
       }
       return body;
     });
+  },
+
+  getChartPalette() {
+    const dark = this.isOpsDarkTheme();
+    return {
+      dark,
+      ink: dark ? '#d9e2ec' : '#374151',
+      muted: dark ? '#8b9aab' : '#64748b',
+      split: dark ? 'rgba(217,226,236,0.12)' : '#e5e7eb',
+      zeroLine: dark ? 'rgba(217,226,236,0.34)' : 'rgba(55,65,81,0.38)',
+      aggColor: dark ? '#c9a227' : '#4b5563',
+      tooltipBg: dark ? 'rgba(22,28,36,0.96)' : 'rgba(255,255,255,0.96)',
+      tooltipBorder: dark ? 'rgba(217,226,236,0.18)' : '#e5e7eb',
+      totalBar: dark ? '#64748b' : '#374151',
+      posBar: dark ? '#ef4444' : '#dc2626',
+      negBar: dark ? '#22c55e' : '#16a34a',
+      strongLine: dark ? '#f87171' : '#dc2626',
+      zoomTrack: dark ? 'rgba(217,226,236,0.08)' : 'rgba(148,163,184,0.12)',
+      zoomFiller: dark ? 'rgba(201,162,39,0.28)' : 'rgba(148,163,184,0.28)',
+    };
   },
 
   toYi(yuan) {
@@ -339,15 +734,20 @@ const MarketAnalysis = {
   },
 
   buildBarOption(names, values, xName, tooltipFormatter) {
+    const pal = this.getChartPalette();
     const useZoom = names.length > 20;
     const windowSize = 20;
     const startPct = useZoom
       ? Math.max(0, ((names.length - windowSize) / names.length) * 100)
       : 0;
     return {
+      backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: pal.tooltipBg,
+        borderColor: pal.tooltipBorder,
+        textStyle: { color: pal.ink, fontSize: 12 },
         formatter: tooltipFormatter,
       },
       grid: {
@@ -366,6 +766,10 @@ const MarketAnalysis = {
               start: startPct,
               end: 100,
               brushSelect: false,
+              backgroundColor: pal.zoomTrack,
+              fillerColor: pal.zoomFiller,
+              borderColor: pal.split,
+              textStyle: { color: pal.muted },
             },
             { type: 'inside', yAxisIndex: 0, start: startPct, end: 100 },
           ]
@@ -375,13 +779,17 @@ const MarketAnalysis = {
         name: xName,
         nameLocation: 'middle',
         nameGap: 22,
-        axisLabel: { fontSize: 11 },
-        splitLine: { lineStyle: { type: 'dashed', color: '#e5e7eb' } },
+        nameTextStyle: { color: pal.muted, fontSize: 11 },
+        axisLabel: { fontSize: 11, color: pal.muted },
+        axisLine: { lineStyle: { color: pal.split } },
+        splitLine: { lineStyle: { type: 'dashed', color: pal.split } },
       },
       yAxis: {
         type: 'category',
         data: names,
-        axisLabel: { fontSize: 11, width: 96, overflow: 'truncate' },
+        axisLine: { lineStyle: { color: pal.split } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11, width: 96, overflow: 'truncate', color: pal.ink },
       },
       series: [
         {
@@ -389,7 +797,7 @@ const MarketAnalysis = {
           data: values.map((v) => ({
             value: v,
             itemStyle: {
-              color: v >= 0 ? '#dc2626' : '#16a34a',
+              color: v >= 0 ? pal.posBar : pal.negBar,
               borderRadius: v >= 0 ? [0, 2, 2, 0] : [2, 0, 0, 2],
             },
           })),
@@ -558,6 +966,7 @@ const MarketAnalysis = {
   },
 
   buildWaterfallOption(steps, periodLabel) {
+    const pal = this.getChartPalette();
     const names = steps.map((s) => s.name);
     const helpers = [];
     const display = [];
@@ -569,7 +978,7 @@ const MarketAnalysis = {
         helpers.push(v >= 0 ? 0 : v);
         display.push({
           value: Math.abs(v),
-          itemStyle: { color: '#374151', borderRadius: [3, 3, 3, 3] },
+          itemStyle: { color: pal.totalBar, borderRadius: [3, 3, 3, 3] },
         });
         return;
       }
@@ -577,22 +986,26 @@ const MarketAnalysis = {
         helpers.push(running);
         display.push({
           value: v,
-          itemStyle: { color: '#dc2626', borderRadius: [3, 3, 0, 0] },
+          itemStyle: { color: pal.posBar, borderRadius: [3, 3, 0, 0] },
         });
         running += v;
       } else {
         helpers.push(running + v);
         display.push({
           value: Math.abs(v),
-          itemStyle: { color: '#16a34a', borderRadius: [0, 0, 3, 3] },
+          itemStyle: { color: pal.negBar, borderRadius: [0, 0, 3, 3] },
         });
         running += v;
       }
     });
     return {
+      backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: pal.tooltipBg,
+        borderColor: pal.tooltipBorder,
+        textStyle: { color: pal.ink, fontSize: 12 },
         formatter: (params) => {
           const list = Array.isArray(params) ? params : [params];
           const p = list.find((x) => x && x.seriesName === '变动');
@@ -606,8 +1019,11 @@ const MarketAnalysis = {
       xAxis: {
         type: 'category',
         data: names,
+        axisLine: { lineStyle: { color: pal.split } },
+        axisTick: { show: false },
         axisLabel: {
           fontSize: 10,
+          color: pal.ink,
           interval: 0,
           rotate: names.length > 6 ? 28 : 0,
           width: 72,
@@ -617,8 +1033,9 @@ const MarketAnalysis = {
       yAxis: {
         type: 'value',
         name: '净流入(亿)',
-        axisLabel: { fontSize: 11 },
-        splitLine: { lineStyle: { type: 'dashed', color: '#e5e7eb' } },
+        nameTextStyle: { color: pal.muted, fontSize: 11 },
+        axisLabel: { fontSize: 11, color: pal.muted },
+        splitLine: { lineStyle: { type: 'dashed', color: pal.split } },
       },
       series: [
         {
@@ -642,6 +1059,7 @@ const MarketAnalysis = {
             show: true,
             position: 'top',
             fontSize: 10,
+            color: pal.ink,
             formatter: (p) => {
               const idx = Number(p && p.dataIndex);
               const step = Number.isFinite(idx) ? steps[idx] : undefined;
@@ -698,6 +1116,138 @@ const MarketAnalysis = {
     else if (block === 'slope') this.renderSlopeChart();
   },
 
+  /* ---------- 顶部 KPI 摘要（各自独立标注截至日） ---------- */
+
+  setKpi(valId, dateId, valText, dateText, cls) {
+    const ve = document.getElementById(valId);
+    const de = document.getElementById(dateId);
+    if (ve) {
+      ve.textContent = valText || '--';
+      ve.classList.remove('ma-pos', 'ma-neg');
+      if (cls) ve.classList.add(cls);
+    }
+    if (de) de.textContent = dateText || '--';
+  },
+
+  async loadKpiStockAgg() {
+    const req = this.nextRequest('kpiStock');
+    try {
+      const q = new URLSearchParams({ period: 'day', top_n: '1' });
+      const body = await this.fetchJson(
+        `${this.API_BASE_URL}/api/stock_fund_flow/trend_series?${q.toString()}`,
+        { signal: req.signal }
+      );
+      if (!this.isCurrentReq('kpiStock', req.seq)) return;
+      if (!body.success) throw new Error(body.message || '加载失败');
+      const data = body.data || {};
+      const dates = Array.isArray(data.dates) ? data.dates : [];
+      const arr = (data.aggregate && data.aggregate.net_amount) || [];
+      let lastVal = null;
+      let lastDate = '';
+      for (let i = Math.min(dates.length, arr.length) - 1; i >= 0; i -= 1) {
+        if (arr[i] != null && Number.isFinite(Number(arr[i]))) {
+          lastVal = Number(arr[i]);
+          lastDate = String(dates[i] || '');
+          break;
+        }
+      }
+      this.cache.kpi.stockAgg = { value: lastVal, date: lastDate };
+      this.markLoaded('kpiStock');
+      this.setKpi(
+        'maKpiStockFlowVal',
+        'maKpiStockFlowDate',
+        lastVal == null ? '--' : `${this.fmtYi(lastVal)} 亿`,
+        lastDate ? `截至 ${lastDate}` : '暂无数据',
+        this.colorClass(lastVal)
+      );
+    } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('kpiStock', req.seq)) return;
+      this.setKpi('maKpiStockFlowVal', 'maKpiStockFlowDate', '--', '暂不可用');
+    }
+  },
+
+  async loadKpiMarginSummary() {
+    const req = this.nextRequest('kpiMargin');
+    try {
+      if (typeof MarginUI === 'undefined' || typeof MarginUI.loadMarketSummary !== 'function') {
+        throw new Error('MarginUI 未加载');
+      }
+      const res = await MarginUI.loadMarketSummary(this.API_BASE_URL, undefined, { signal: req.signal });
+      if (!this.isCurrentReq('kpiMargin', req.seq)) return;
+      const body = res.payload || {};
+      if (!res.ok || !body.success || !body.data || !body.data.available) {
+        this.setKpi('maKpiMarginVal', 'maKpiMarginDate', '--', '暂无披露数据');
+        return;
+      }
+      const m = body.data;
+      this.cache.kpi.marginSummary = m;
+      this.markLoaded('kpiMargin');
+      const balYi = m.rzye_sum != null && Number.isFinite(Number(m.rzye_sum))
+        ? `${(Number(m.rzye_sum) / 1e8).toFixed(0)}亿`
+        : '--';
+      const netYi = m.rz_net_sum != null && Number.isFinite(Number(m.rz_net_sum))
+        ? `${Number(m.rz_net_sum) >= 0 ? '+' : ''}${(Number(m.rz_net_sum) / 1e8).toFixed(0)}亿`
+        : '--';
+      this.setKpi(
+        'maKpiMarginVal',
+        'maKpiMarginDate',
+        `${balYi} / ${netYi}`,
+        `披露日 ${m.trade_date || '--'}`,
+        this.colorClass(m.rz_net_sum)
+      );
+    } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('kpiMargin', req.seq)) return;
+      this.setKpi('maKpiMarginVal', 'maKpiMarginDate', '--', '暂不可用');
+    }
+  },
+
+  updateKpiBoardFlow(items, meta) {
+    const m = meta || {};
+    const kindLabel = m.kind === 'concept' ? '概念板' : '行业板';
+    const labelEl = document.getElementById('maKpiBoardFlowLabel');
+    if (labelEl) labelEl.textContent = `${kindLabel}主力净流入合计(${m.period_label || '日'})`;
+    const valid = (items || []).filter(
+      (r) => r.main_net_inflow != null && Number.isFinite(Number(r.main_net_inflow))
+    );
+    if (!valid.length) {
+      this.setKpi('maKpiBoardFlowVal', 'maKpiBoardFlowDate', '--', '暂无数据');
+      return;
+    }
+    const sum = valid.reduce((acc, r) => acc + Number(r.main_net_inflow), 0);
+    const range = this.fmtRange(m.start_date, m.end_date);
+    this.setKpi(
+      'maKpiBoardFlowVal',
+      'maKpiBoardFlowDate',
+      `${this.fmtYi(sum)} 亿`,
+      range ? `${range} · ${valid.length} 板` : `${valid.length} 板`,
+      this.colorClass(sum)
+    );
+  },
+
+  updateKpiIndustryStrongFromRaw(rawIndustry) {
+    const items = this.normalizeSlopeItems(rawIndustry || [], 60);
+    if (!items.length) {
+      this.setKpi('maKpiIndustryStrongVal', 'maKpiIndustryStrongDate', '--', '暂无斜率数据');
+      return;
+    }
+    const strongCount = items.filter((x) => this.slopeEnvKey(x) === 'strong').length;
+    const pct = (strongCount / items.length) * 100;
+    let asof = '';
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i].slope_asof_date) {
+        asof = items[i].slope_asof_date;
+        break;
+      }
+    }
+    this.setKpi(
+      'maKpiIndustryStrongVal',
+      'maKpiIndustryStrongDate',
+      `${pct.toFixed(1)}% (${strongCount}/${items.length})`,
+      asof ? `截至 ${asof}` : '行业 60 日窗',
+      pct >= 50 ? 'ma-pos' : ''
+    );
+  },
+
   /* ---------- 两融排行 ---------- */
 
   marginMetricLabel(metric) {
@@ -705,7 +1255,7 @@ const MarketAnalysis = {
       rz_net: '融资净买入',
       rzmre: '融资买入额',
       rzye: '融资余额',
-      rzye_drop_5d: '5日余额降幅',
+      rzye_drop_5d: '近5日余额降幅',
       crowding: '拥挤度',
     };
     return map[metric] || metric;
@@ -722,49 +1272,61 @@ const MarketAnalysis = {
   async loadMarginRank() {
     const metric = this.radioValue('maMarginMetric', 'rz_net');
     const statusId = 'maMarginStatus';
+    const req = this.nextRequest('margin');
     this.setStatus(statusId, '加载中…', false);
     try {
       if (typeof MarginUI === 'undefined') {
         throw new Error('两融组件未加载');
       }
-      const side = metric === 'rzye_drop_5d' ? 'top' : 'top';
       const res = await MarginUI.loadRank(this.API_BASE_URL, metric, {
         limit: 40,
-        side,
+        side: 'top',
+        universe: 'ashare',
+        signal: req.signal,
       });
+      if (!this.isCurrentReq('margin', req.seq)) return;
       const body = res.payload || {};
       if (!res.ok || !body.success) throw new Error(body.message || '加载失败');
       const data = body.data || {};
-      let items = Array.isArray(data.items) ? data.items : [];
-      // 净买入类：图上弱→强；降幅/拥挤：大→小已由后端 top 给出
-      if (metric === 'rz_net' || metric === 'rzmre' || metric === 'rzye') {
-        items = [...items].sort((a, b) => Number(a.value || 0) - Number(b.value || 0));
-      }
+      const items = this.sortMarginItemsForChart(Array.isArray(data.items) ? data.items : []);
       this.cache.margin = {
+        ...this.cache.margin,
         items,
         meta: {
           metric,
           metric_label: this.marginMetricLabel(metric),
           trade_date: data.trade_date || null,
+          universe: data.universe || 'ashare',
           disclaimer: data.disclaimer || '',
+          note: data.note || '',
         },
       };
+      this.markLoaded('margin');
       const parts = [
         this.marginMetricLabel(metric),
+        data.universe === 'all' ? '全市场' : '仅 A 股',
         data.trade_date ? `披露日 ${data.trade_date}` : null,
         items.length ? `${items.length} 只` : null,
       ].filter(Boolean);
       this.setMeta('maMarginMeta', parts.join(' · '));
       const hint = document.getElementById('maMarginHint');
       if (hint) {
-        hint.textContent =
+        const extra = metric === 'rzye_drop_5d'
+          ? '正值表示近5个交易日融资余额下降。'
+          : metric === 'crowding'
+            ? '分母流通市值取最近可得行情日。'
+            : '';
+        const base =
+          data.note ||
           data.disclaimer ||
-          '交易所两融 T+1 披露；拥挤度/降幅为旁证，不能证明机构爆仓。';
+          '交易所两融 T+1 披露；默认仅 A 股（不含 ETF/债券）；拥挤度/降幅为旁证，不能证明机构爆仓。';
+        hint.textContent = `${base}${extra ? ' ' + extra : ''}`;
       }
       this.renderMarginTable();
       this.renderChart('margin');
       this.setStatus(statusId, items.length ? '' : '暂无两融排行（请先日采）', false);
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('margin', req.seq)) return;
       this.cache.margin = { items: [], meta: {} };
       this.renderMarginTable();
       this.setStatus(statusId, e.message || '加载失败', true);
@@ -776,7 +1338,8 @@ const MarketAnalysis = {
     const el = document.getElementById('maMarginChart');
     const chart = this.ensureChart('margin', el);
     if (!chart) return;
-    const items = this.cache.margin.items || [];
+    const rawItems = this.cache.margin.items || [];
+    const items = this.sortMarginItemsForChart(rawItems);
     const metric = (this.cache.margin.meta && this.cache.margin.meta.metric) || 'rz_net';
     const label = (this.cache.margin.meta && this.cache.margin.meta.metric_label) || '两融';
     if (!items.length) {
@@ -808,12 +1371,25 @@ const MarketAnalysis = {
         `${label}：${valTxt}`,
         `融资余额：${this.fmtYi(row?.rzye)} 亿`,
         row?.rz_net != null ? `融资净买入：${this.fmtYi(row.rz_net)} 亿` : '',
+        `<span style="color:#94a3b8">点击打开个股交易分析</span>`,
       ]
         .filter(Boolean)
         .join('<br/>');
     });
     chart.setOption(option, true);
     chart.resize();
+    if (!this._marginClickBound) {
+      this._marginClickBound = true;
+      chart.on('click', (params) => {
+        const idx = Number(params && params.dataIndex);
+        const list = this.sortMarginItemsForChart(this.cache.margin.items || []);
+        const row = Number.isFinite(idx) ? list[idx] : null;
+        if (row && row.code) {
+          const href = this.stockAnalysisHref(row.code, row.name || '');
+          if (href) window.open(href, '_blank', 'noopener');
+        }
+      });
+    }
   },
 
   renderMarginTable() {
@@ -825,18 +1401,14 @@ const MarketAnalysis = {
       tbody.innerHTML = '<tr><td colspan="6" class="ma-empty">暂无数据</td></tr>';
       return;
     }
-    const rows = [...items].sort((a, b) => {
-      if (metric === 'rzye_drop_5d' || metric === 'crowding') {
-        return Number(b.value || 0) - Number(a.value || 0);
-      }
-      return Number(b.value || 0) - Number(a.value || 0);
-    });
+    const rows = this.sortMarginItemsForTable(items);
     tbody.innerHTML = rows
       .map((r, i) => {
         const val = Number(r.value);
+        const href = this.stockAnalysisHref(r.code || '', r.name || '');
         return `<tr>
           <td>${i + 1}</td>
-          <td><a class="ma-code-link" href="stock.html?code=${encodeURIComponent(r.code || '')}" target="_blank" rel="noopener">${this.escapeHtml(r.code || '--')}</a></td>
+          <td><a class="ma-code-link" href="${this.escapeHtml(href)}" target="_blank" rel="noopener">${this.escapeHtml(r.code || '--')}</a></td>
           <td>${this.escapeHtml(r.name || '--')}</td>
           <td class="ma-num ${this.colorClass(val)}">${this.escapeHtml(this.fmtMarginValue(metric, r.value))}</td>
           <td class="ma-num">${this.fmtYi(r.rzye)}</td>
@@ -857,6 +1429,7 @@ const MarketAnalysis = {
     }
     const period = this.radioValue('maStockPeriod', 'day');
     const statusId = 'maStockFlowStatus';
+    const req = this.nextRequest('stock');
     this.setStatus(statusId, '加载中…', false);
     try {
       const q = new URLSearchParams({
@@ -864,8 +1437,10 @@ const MarketAnalysis = {
         sides: String(this.STOCK_SIDES),
       });
       const body = await this.fetchJson(
-        `${this.API_BASE_URL}/api/stock_fund_flow/rank?${q.toString()}`
+        `${this.API_BASE_URL}/api/stock_fund_flow/rank?${q.toString()}`,
+        { signal: req.signal }
       );
+      if (!this.isCurrentReq('stock', req.seq)) return;
       if (!body.success) throw new Error(body.message || '加载失败');
       const data = body.data || {};
       const items = Array.isArray(data.items) ? data.items : [];
@@ -882,6 +1457,7 @@ const MarketAnalysis = {
         },
         trend: this.cache.stock.trend || null,
       };
+      this.markLoaded('stock');
       const range = this.fmtRange(data.start_date, data.end_date);
       const parts = [
         `${data.period_label || '日'}净流入`,
@@ -894,6 +1470,7 @@ const MarketAnalysis = {
       this.renderChart('stock');
       this.setStatus(statusId, items.length ? '' : '暂无个股资金流（请先日采同花顺资金流向）', false);
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('stock', req.seq)) return;
       this.cache.stock = { items: [], meta: {}, trend: null };
       this.renderStockTable();
       this.setStatus(statusId, e.message || '加载失败', true);
@@ -904,12 +1481,15 @@ const MarketAnalysis = {
   async loadStockTrend() {
     const period = this.radioValue('maStockPeriod', 'day');
     const statusId = 'maStockFlowStatus';
+    const req = this.nextRequest('stock');
     this.setStatus(statusId, '加载中…', false);
     try {
       const q = new URLSearchParams({ period, top_n: '5' });
       const body = await this.fetchJson(
-        `${this.API_BASE_URL}/api/stock_fund_flow/trend_series?${q.toString()}`
+        `${this.API_BASE_URL}/api/stock_fund_flow/trend_series?${q.toString()}`,
+        { signal: req.signal }
       );
+      if (!this.isCurrentReq('stock', req.seq)) return;
       if (!body.success) throw new Error(body.message || '加载趋势失败');
       const data = body.data || {};
       const dates = Array.isArray(data.dates) ? data.dates : [];
@@ -922,6 +1502,7 @@ const MarketAnalysis = {
         end_date: data.end_date || null,
         trend_days: data.trend_days,
       };
+      this.markLoaded('stock');
       const range = this.fmtRange(data.start_date, data.end_date);
       const trendDays =
         data.trend_days || this.TREND_DAYS_BY_PERIOD[period] || 20;
@@ -940,6 +1521,7 @@ const MarketAnalysis = {
         false
       );
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('stock', req.seq)) return;
       this.cache.stock.trend = null;
       this.setStatus(statusId, e.message || '加载趋势失败', true);
       if (window.CommonUtils) CommonUtils.showToast(e.message || '个股资金流向趋势加载失败', 'error');
@@ -1013,12 +1595,25 @@ const MarketAnalysis = {
         `流入：${this.fmtYi(m?.inflow)} 亿`,
         `流出：${this.fmtYi(m?.outflow)} 亿`,
         m?.days != null ? `覆盖交易日：${m.days}` : '',
+        `<span style="color:#94a3b8">点击打开个股交易分析</span>`,
       ]
         .filter(Boolean)
         .join('<br/>');
     });
     chart.setOption(option, true);
     chart.resize();
+    if (!this._stockClickBound) {
+      this._stockClickBound = true;
+      chart.on('click', (params) => {
+        if (this.normalizeView('stock', this.views.stock) !== 'rank') return;
+        const idx = Number(params && params.dataIndex);
+        const row = Number.isFinite(idx) ? (this.cache.stock.items || [])[idx] : null;
+        if (row && row.code) {
+          const href = this.stockAnalysisHref(row.code, row.name || '');
+          if (href) window.open(href, '_blank', 'noopener');
+        }
+      });
+    }
   },
 
   renderStockTable() {
@@ -1034,9 +1629,10 @@ const MarketAnalysis = {
     tbody.innerHTML = rows
       .map((r, i) => {
         const net = Number(r.net_amount);
+        const href = this.stockAnalysisHref(r.code || '', r.name || '');
         return `<tr>
           <td>${i + 1}</td>
-          <td><a class="ma-code-link" href="stock.html?code=${encodeURIComponent(r.code || '')}" target="_blank" rel="noopener">${this.escapeHtml(r.code || '--')}</a></td>
+          <td><a class="ma-code-link" href="${this.escapeHtml(href)}" target="_blank" rel="noopener">${this.escapeHtml(r.code || '--')}</a></td>
           <td>${this.escapeHtml(r.name || '--')}</td>
           <td class="ma-num ${this.colorClass(net)}">${this.fmtYi(r.net_amount)}</td>
           <td class="ma-num">${this.fmtYi(r.inflow_amount)}</td>
@@ -1056,9 +1652,14 @@ const MarketAnalysis = {
       await this.loadBoardTrend();
       return;
     }
+    if (view === 'resonance') {
+      await this.loadAndRenderResonance();
+      return;
+    }
     const kind = this.radioValue('maBoardKind', 'industry');
     const period = this.radioValue('maBoardPeriod', 'day');
     const statusId = 'maBoardFlowStatus';
+    const req = this.nextRequest('board');
     this.setStatus(statusId, '加载中…', false);
     try {
       const q = new URLSearchParams({
@@ -1067,25 +1668,31 @@ const MarketAnalysis = {
         board_code_source: this.BOARD_CODE_SOURCE,
       });
       const body = await this.fetchJson(
-        `${this.API_BASE_URL}/api/board_fund_flow/rank?${q.toString()}`
+        `${this.API_BASE_URL}/api/board_fund_flow/rank?${q.toString()}`,
+        { signal: req.signal }
       );
+      if (!this.isCurrentReq('board', req.seq)) return;
       if (!body.success) throw new Error(body.message || '加载失败');
       const data = body.data || {};
       const items = Array.isArray(data.items) ? data.items : [];
       items.sort(
         (a, b) => Number(a.main_net_inflow || 0) - Number(b.main_net_inflow || 0)
       );
-      this.cache.board = {
-        items,
-        meta: {
-          kind,
-          period: data.period || period,
-          period_label: data.period_label || '日',
-          start_date: data.start_date || null,
-          end_date: data.end_date || null,
-        },
-        trend: this.cache.board.trend || null,
+      const meta = {
+        kind,
+        period: data.period || period,
+        period_label: data.period_label || '日',
+        start_date: data.start_date || null,
+        end_date: data.end_date || null,
       };
+      this.cache.board.rankByKey[`${kind}:${period}`] = { items, meta, ts: Date.now() };
+      this.cache.board = {
+        ...this.cache.board,
+        items,
+        meta,
+      };
+      this.markLoaded('board');
+      this.updateKpiBoardFlow(items, meta);
       const kindLabel = kind === 'concept' ? '概念' : '行业';
       const range = this.fmtRange(data.start_date, data.end_date);
       const parts = [
@@ -1100,7 +1707,8 @@ const MarketAnalysis = {
       this.renderChart('board');
       this.setStatus(statusId, items.length ? '' : '暂无板块资金流（请先日采）', false);
     } catch (e) {
-      this.cache.board = { items: [], meta: {}, trend: null };
+      if (this.isAbortError(e) || !this.isCurrentReq('board', req.seq)) return;
+      this.cache.board = { ...this.cache.board, items: [], meta: {} };
       this.renderBoardTable();
       this.setStatus(statusId, e.message || '加载失败', true);
       if (window.CommonUtils) CommonUtils.showToast(e.message || '板块资金流向加载失败', 'error');
@@ -1111,6 +1719,7 @@ const MarketAnalysis = {
     const kind = this.radioValue('maBoardKind', 'industry');
     const period = this.radioValue('maBoardPeriod', 'day');
     const statusId = 'maBoardFlowStatus';
+    const req = this.nextRequest('board');
     this.setStatus(statusId, '加载中…', false);
     try {
       const q = new URLSearchParams({
@@ -1120,8 +1729,10 @@ const MarketAnalysis = {
         top_n: '5',
       });
       const body = await this.fetchJson(
-        `${this.API_BASE_URL}/api/board_fund_flow/trend_series?${q.toString()}`
+        `${this.API_BASE_URL}/api/board_fund_flow/trend_series?${q.toString()}`,
+        { signal: req.signal }
       );
+      if (!this.isCurrentReq('board', req.seq)) return;
       if (!body.success) throw new Error(body.message || '加载趋势失败');
       const data = body.data || {};
       const dates = Array.isArray(data.dates) ? data.dates : [];
@@ -1135,6 +1746,7 @@ const MarketAnalysis = {
         end_date: data.end_date || null,
         trend_days: data.trend_days,
       };
+      this.markLoaded('board');
       const kindLabel = kind === 'concept' ? '概念' : '行业';
       const range = this.fmtRange(data.start_date, data.end_date);
       const trendDays =
@@ -1152,10 +1764,332 @@ const MarketAnalysis = {
       this.renderChart('board');
       this.setStatus(statusId, dates.length ? '' : '暂无板块资金流趋势（请先日采）', false);
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('board', req.seq)) return;
       this.cache.board.trend = null;
       this.setStatus(statusId, e.message || '加载趋势失败', true);
       if (window.CommonUtils) CommonUtils.showToast(e.message || '板块资金流向趋势加载失败', 'error');
     }
+  },
+
+  boardAnalysisHref(kind, code) {
+    const q = new URLSearchParams({
+      tab: 'board-analysis',
+      board_kind: kind === 'concept' ? 'concept' : 'industry',
+      board_codes: String(code || '').trim(),
+      board_code_source: this.BOARD_CODE_SOURCE || 'tonghuashun',
+    });
+    return `analysis.html?${q.toString()}`;
+  },
+
+  async loadAndRenderResonance(opts) {
+    const force = !!(opts && opts.force);
+    const kind = this.resonanceState.kind === 'concept' ? 'concept' : 'industry';
+    const period = ['day', 'week', 'month'].includes(this.resonanceState.period)
+      ? this.resonanceState.period
+      : 'week';
+    const win = Number(this.resonanceState.window) || 20;
+    const statusId = 'maBoardFlowStatus';
+    const metaEl = document.getElementById('maResonanceMeta');
+    const req = this.nextRequest('resonance');
+    this.setStatus(statusId, '加载共振数据中…', false);
+    try {
+      const rankKey = `${kind}:${period}`;
+      const cachedRank = this.cache.board.rankByKey && this.cache.board.rankByKey[rankKey];
+      const rankFresh = cachedRank && (Date.now() - cachedRank.ts) < this.TAB_CACHE_TTL_MS;
+      const slopeCached = this.cache.slope.rawByKind && this.cache.slope.rawByKind[kind];
+      const slopeFresh = slopeCached && (Date.now() - slopeCached.ts) < this.TAB_CACHE_TTL_MS;
+
+      const jobs = [];
+      if (!force && rankFresh) {
+        jobs.push(Promise.resolve({ reuse: true, payload: cachedRank }));
+      } else {
+        const q = new URLSearchParams({
+          board_kind: kind,
+          period,
+          board_code_source: this.BOARD_CODE_SOURCE,
+        });
+        jobs.push(
+          this.fetchJson(`${this.API_BASE_URL}/api/board_fund_flow/rank?${q.toString()}`, {
+            signal: req.signal,
+          })
+        );
+      }
+
+      if (!force && slopeFresh) {
+        jobs.push(Promise.resolve({ reuse: true, payload: slopeCached }));
+      } else {
+        const sp =
+          kind === 'concept'
+            ? '/api/market/concept_board/list'
+            : '/api/market/industry_board/list';
+        const sq = new URLSearchParams({ board_code_source: this.BOARD_CODE_SOURCE });
+        jobs.push(
+          this.fetchJson(`${this.API_BASE_URL}${sp}?${sq.toString()}`, {
+            signal: req.signal,
+          })
+        );
+      }
+
+      const [flowRes, slopeRes] = await Promise.all(jobs);
+      if (!this.isCurrentReq('resonance', req.seq)) return;
+
+      let flowItems = [];
+      let flowMeta = {};
+      if (flowRes && flowRes.reuse) {
+        flowItems = flowRes.payload.items || [];
+        flowMeta = flowRes.payload.meta || {};
+      } else if (flowRes && flowRes.success) {
+        const d = flowRes.data || {};
+        flowItems = Array.isArray(d.items) ? d.items : [];
+        flowMeta = {
+          kind,
+          period: d.period || period,
+          period_label: d.period_label || (period === 'month' ? '月' : period === 'week' ? '周' : '日'),
+          start_date: d.start_date || null,
+          end_date: d.end_date || null,
+        };
+        this.cache.board.rankByKey[rankKey] = { items: flowItems, meta: flowMeta, ts: Date.now() };
+      } else {
+        throw new Error((flowRes && flowRes.message) || '板块资金流加载失败');
+      }
+
+      let rawSlope = [];
+      if (slopeRes && slopeRes.reuse) {
+        rawSlope = slopeRes.payload.raw || [];
+      } else if (slopeRes && slopeRes.success) {
+        rawSlope = Array.isArray(slopeRes.data) ? slopeRes.data : [];
+        this.cache.slope.rawByKind[kind] = { raw: rawSlope, ts: Date.now() };
+        if (kind === 'industry') this.updateKpiIndustryStrongFromRaw(rawSlope);
+      } else {
+        throw new Error((slopeRes && slopeRes.message) || '板块斜率加载失败');
+      }
+
+      const normSlope = this.normalizeSlopeItems(rawSlope, win);
+      const slopeMap = new Map();
+      let slopeAsof = '';
+      normSlope.forEach((s) => {
+        if (!s.board_code) return;
+        slopeMap.set(String(s.board_code), s);
+        if (s.slope_asof_date && (!slopeAsof || s.slope_asof_date > slopeAsof)) {
+          slopeAsof = s.slope_asof_date;
+        }
+      });
+
+      const flowMap = new Map();
+      flowItems.forEach((f) => {
+        if (!f || !f.board_code) return;
+        if (f.main_net_inflow == null || !Number.isFinite(Number(f.main_net_inflow))) return;
+        flowMap.set(String(f.board_code), f);
+      });
+
+      const matched = [];
+      let missSlope = 0;
+      let missFlow = 0;
+      flowMap.forEach((f, code) => {
+        const s = slopeMap.get(code);
+        if (!s) {
+          missSlope += 1;
+          return;
+        }
+        const ret = this.slopeWindowReturn(s.sector_slope, s.sector_slope_window || win);
+        if (ret == null) {
+          missSlope += 1;
+          return;
+        }
+        matched.push({
+          board_code: code,
+          board_name: String(f.board_name || s.board_name || code),
+          board_kind: kind,
+          flowYi: this.toYi(f.main_net_inflow) || 0,
+          main_net_inflow: Number(f.main_net_inflow),
+          windowReturn: ret,
+          sector_slope: s.sector_slope,
+          slope_r2: s.slope_r2,
+          board_env: this.slopeEnvKey(s),
+          board_env_label: s.board_env_label || '',
+          slope_asof_date: s.slope_asof_date || '',
+        });
+      });
+      slopeMap.forEach((_, code) => {
+        if (!flowMap.has(code)) missFlow += 1;
+      });
+
+      this._lastResonance = {
+        kind,
+        period,
+        window: win,
+        flowMeta,
+        slopeAsof,
+        matched,
+        missSlope,
+        missFlow,
+      };
+      this.markLoaded('board');
+
+      const kindLabel = kind === 'concept' ? '概念' : '行业';
+      const flowRange = this.fmtRange(flowMeta.start_date, flowMeta.end_date) || '—';
+      const metaText = `${kindLabel} · 资金区间 ${flowRange} · 斜率截至 ${slopeAsof || '—'} · 匹配 ${matched.length} 板（缺斜率 ${missSlope} / 缺资金 ${missFlow}）`;
+      if (metaEl) metaEl.textContent = metaText;
+      this.setMeta('maBoardFlowMeta', `${kindLabel} · 资金 × ${win}日斜率共振`);
+      this.renderResonanceChart();
+      this.setStatus(
+        statusId,
+        matched.length ? '' : '暂无同时具备资金与斜率的匹配板块',
+        false
+      );
+    } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('resonance', req.seq)) return;
+      this._lastResonance = null;
+      if (this.charts.board) this.charts.board.clear();
+      if (metaEl) metaEl.textContent = '';
+      this.setStatus(statusId, e.message || '共振加载失败', true);
+    }
+  },
+
+  renderResonanceChart() {
+    const el = document.getElementById('maBoardFlowChart');
+    const chart = this.ensureChart('board', el);
+    if (!chart) return;
+    const data = this._lastResonance;
+    if (!data || !data.matched || !data.matched.length) {
+      chart.clear();
+      return;
+    }
+    if (el) el.classList.add('ma-chart--clickable');
+    const pal = this.getChartPalette();
+    const win = data.window;
+    const strongDaily = this.slopeStrongThresholdForWindow(win);
+    const strongRet = this.slopeWindowReturn(strongDaily, win) || 0;
+    const r2Min = this.slopeR2MinForWindow(win);
+    const periodLabel = (data.flowMeta && data.flowMeta.period_label) || '周';
+
+    const points = data.matched.map((p) => {
+      const r2 = p.slope_r2;
+      const hasR2 = r2 != null && Number.isFinite(Number(r2));
+      const lowR2 = hasR2 && Number(r2) < r2Min;
+      const env = p.board_env;
+      const baseColor = this.SLOPE_ENV_COLOR[env] || this.SLOPE_ENV_COLOR.unknown;
+      const size = hasR2 ? Math.max(9, Math.min(22, 8 + Number(r2) * 14)) : 10;
+      return {
+        name: p.board_name,
+        value: [p.flowYi, p.windowReturn],
+        raw: p,
+        lowR2,
+        symbolSize: size,
+        itemStyle: lowR2
+          ? {
+              color: pal.dark ? 'rgba(15,23,42,0.4)' : 'rgba(255,255,255,0.65)',
+              borderColor: baseColor,
+              borderWidth: 2,
+              borderType: 'dashed',
+            }
+          : {
+              color: baseColor,
+              opacity: p.flowYi > 0 && p.windowReturn >= strongRet ? 0.92 : 0.72,
+              borderColor: pal.dark ? 'rgba(255,255,255,0.35)' : 'rgba(15,23,42,0.18)',
+              borderWidth: 1,
+            },
+      };
+    });
+
+    const option = {
+      backgroundColor: 'transparent',
+      title: {
+        text: `右上：资金+趋势共振 | 空心虚边：R² < ${r2Min.toFixed(2)}（低拟合脉冲） | 点击散点查看成分股`,
+        left: 16,
+        top: 2,
+        textStyle: { fontSize: 11, fontWeight: 'normal', color: pal.muted },
+      },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: pal.tooltipBg,
+        borderColor: pal.tooltipBorder,
+        textStyle: { color: pal.ink, fontSize: 12 },
+        formatter: (params) => {
+          const d = params && params.data && params.data.raw;
+          if (!d) return '';
+          const r2Txt = d.slope_r2 != null && Number.isFinite(Number(d.slope_r2))
+            ? `${Number(d.slope_r2).toFixed(3)}${Number(d.slope_r2) < r2Min ? '（低拟合）' : ''}`
+            : '--';
+          return [
+            `<strong>${this.escapeHtml(d.board_name)}</strong>（${this.escapeHtml(d.board_code)}）`,
+            `${periodLabel}主力净流入：${this.fmtYiSigned(d.flowYi)}`,
+            `约合${win}日涨跌幅：${this.fmtWindowPct(d.windowReturn)}`,
+            `日斜率：${this.fmtSlope(d.sector_slope)}（走强门槛 ${strongDaily}）`,
+            `R²：${r2Txt}`,
+            `环境：${this.escapeHtml(d.board_env_label || d.board_env || '--')}`,
+            `<span style="color:#94a3b8">点击查看成分股，可一键去板块分析</span>`,
+          ].join('<br/>');
+        },
+      },
+      grid: { left: 60, right: 28, top: 34, bottom: 44 },
+      xAxis: {
+        type: 'value',
+        name: `${periodLabel}主力净流入(亿)`,
+        nameLocation: 'middle',
+        nameGap: 26,
+        nameTextStyle: { color: pal.muted, fontSize: 11 },
+        axisLabel: { fontSize: 11, color: pal.muted },
+        axisLine: { lineStyle: { color: pal.split } },
+        splitLine: { lineStyle: { type: 'dashed', color: pal.split } },
+      },
+      yAxis: {
+        type: 'value',
+        name: `约合${win}日涨跌幅`,
+        nameTextStyle: { color: pal.muted, fontSize: 11 },
+        axisLabel: {
+          fontSize: 11,
+          color: pal.muted,
+          formatter: (v) => {
+            const pct = Number(v) * 100;
+            if (!Number.isFinite(pct)) return '';
+            return `${pct.toFixed(Math.abs(pct) >= 10 ? 0 : 1)}%`;
+          },
+        },
+        axisLine: { lineStyle: { color: pal.split } },
+        splitLine: { lineStyle: { type: 'dashed', color: pal.split } },
+      },
+      series: [
+        {
+          type: 'scatter',
+          data: points,
+          label: {
+            show: true,
+            position: 'top',
+            fontSize: 10,
+            color: pal.ink,
+            formatter: (p) => {
+              const d = p && p.data && p.data.raw;
+              if (!d) return '';
+              return d.flowYi > 0 && d.windowReturn >= strongRet ? d.board_name : '';
+            },
+          },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: [
+              {
+                xAxis: 0,
+                lineStyle: { color: pal.zeroLine, type: 'solid', width: 1.2 },
+                label: { show: false },
+              },
+              {
+                yAxis: strongRet,
+                lineStyle: { color: pal.strongLine, type: 'dashed', width: 1.4 },
+                label: {
+                  formatter: `走强门槛 ${this.fmtWindowPct(strongRet)}`,
+                  color: pal.strongLine,
+                  fontSize: 10,
+                  position: 'insideEndTop',
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    chart.setOption(option, true);
+    chart.resize();
   },
 
   updateBoardFlowHint(view) {
@@ -1166,9 +2100,12 @@ const MarketAnalysis = {
         '趋势：左轴看 Top5 板块波动，右轴看全板合计（虚线）；图例可开关系列；切回排行后可点击下钻成分股';
     } else if (view === 'structure') {
       hint.textContent = '结构：前5流入与前5流出瀑布拆解；列表行仍可点击查看成分股';
+    } else if (view === 'resonance') {
+      hint.textContent =
+        '共振：独立切换行业/概念、资金周期与斜率窗口；X=主力净流入，Y=约合窗口涨跌幅，虚线=分窗走强门槛；空心虚边表示 R² 低于该窗下限';
     } else {
       hint.textContent =
-        '排行/列表：点击图形或行可查看成分股资金流向；详情内可批量交易分析、进入比价选股';
+        '排行/列表：点击图形或行可查看成分股资金流向；列表右侧可直接带板进入「板块分析」';
     }
   },
 
@@ -1215,6 +2152,30 @@ const MarketAnalysis = {
       return;
     }
 
+    if (view === 'resonance') {
+      this.renderResonanceChart();
+      if (!this._boardClickBound) {
+        this._boardClickBound = true;
+        chart.on('click', (params) => {
+          const curView = this.normalizeView('board', this.views.board);
+          if (curView === 'resonance') {
+            const raw = params && params.data && params.data.raw;
+            if (raw && raw.board_code) {
+              this.openBoardConstituents(raw.board_code, raw.board_name || '', raw.board_kind);
+            }
+            return;
+          }
+          if (curView !== 'rank') return;
+          const idx = Number(params && params.dataIndex);
+          const row = Number.isFinite(idx) ? (this.cache.board.items || [])[idx] : null;
+          if (row && row.board_code) {
+            this.openBoardConstituents(row.board_code, row.board_name || '');
+          }
+        });
+      }
+      return;
+    }
+
     const items = this.cache.board.items || [];
     if (!items.length) {
       chart.clear();
@@ -1235,7 +2196,15 @@ const MarketAnalysis = {
     if (!this._boardClickBound) {
       this._boardClickBound = true;
       chart.on('click', (params) => {
-        if (this.normalizeView('board', this.views.board) !== 'rank') return;
+        const curView = this.normalizeView('board', this.views.board);
+        if (curView === 'resonance') {
+          const raw = params && params.data && params.data.raw;
+          if (raw && raw.board_code) {
+            this.openBoardConstituents(raw.board_code, raw.board_name || '', raw.board_kind);
+          }
+          return;
+        }
+        if (curView !== 'rank') return;
         const idx = Number(params && params.dataIndex);
         const row = Number.isFinite(idx) ? (this.cache.board.items || [])[idx] : null;
         if (row && row.board_code) {
@@ -1249,8 +2218,9 @@ const MarketAnalysis = {
     const tbody = document.getElementById('maBoardFlowTbody');
     if (!tbody) return;
     const items = this.cache.board.items || [];
+    const kind = (this.cache.board.meta && this.cache.board.meta.kind) || this.radioValue('maBoardKind', 'industry');
     if (!items.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="ma-empty">暂无数据</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="ma-empty">暂无数据</td></tr>';
       return;
     }
     const rows = [...items].sort(
@@ -1260,6 +2230,7 @@ const MarketAnalysis = {
       .map((r, i) => {
         const net = Number(r.main_net_inflow);
         const chg = r.change_percent;
+        const baHref = this.boardAnalysisHref(kind, r.board_code || '');
         return `<tr class="ma-row-clickable" data-board-code="${this.escapeHtml(r.board_code || '')}" data-board-name="${this.escapeHtml(r.board_name || '')}" title="点击查看成分股资金流向">
           <td>${i + 1}</td>
           <td>${this.escapeHtml(r.board_code || '--')}</td>
@@ -1269,6 +2240,7 @@ const MarketAnalysis = {
           <td class="ma-num">${this.fmtYi(r.outflow_amount)}</td>
           <td class="ma-num ${this.colorClass(chg)}">${chg == null || !Number.isFinite(Number(chg)) ? '--' : this.fmtNum(chg, 2)}</td>
           <td class="ma-num">${r.days_count != null ? r.days_count : '--'}</td>
+          <td><a class="ma-board-go-link" href="${this.escapeHtml(baHref)}" title="跳转到板块分析并预选该板块">去板块分析</a></td>
         </tr>`;
       })
       .join('');
@@ -1276,7 +2248,7 @@ const MarketAnalysis = {
 
   /* ---------- 板块成分股资金流向 ---------- */
 
-  openBoardConstituents(boardCode, boardName) {
+  openBoardConstituents(boardCode, boardName, overrideKind) {
     const code = String(boardCode || '').trim();
     if (!code) return;
     const modal = document.getElementById('maBoardConstituentsModal');
@@ -1288,7 +2260,7 @@ const MarketAnalysis = {
       modal.style.display = 'flex';
       modal.setAttribute('aria-hidden', 'false');
     }
-    this.loadBoardConstituents(code, boardName || '');
+    this.loadBoardConstituents(code, boardName || '', overrideKind);
   },
 
   closeBoardConstituents() {
@@ -1298,9 +2270,13 @@ const MarketAnalysis = {
     modal.setAttribute('aria-hidden', 'true');
   },
 
-  async loadBoardConstituents(boardCode, boardName) {
-    const kind = this.radioValue('maBoardKind', 'industry');
-    const period = this.radioValue('maBoardPeriod', 'day');
+  async loadBoardConstituents(boardCode, boardName, overrideKind) {
+    const kind = overrideKind === 'concept' || overrideKind === 'industry'
+      ? overrideKind
+      : this.radioValue('maBoardKind', 'industry');
+    const period = overrideKind && this.views.board === 'resonance'
+      ? this.resonanceState.period
+      : this.radioValue('maBoardPeriod', 'day');
     const statusId = 'maBoardConstituentsStatus';
     const token = ++this._constituentsToken;
     this.boardConstituents = {
@@ -1574,6 +2550,19 @@ const MarketAnalysis = {
     }
   },
 
+  goToBoardAnalysisFromConstituents() {
+    const board = (this.boardConstituents && this.boardConstituents.board) || {};
+    const kind = board.kind === 'concept' ? 'concept' : 'industry';
+    const code = String(board.code || '').trim();
+    if (!code) {
+      if (window.CommonUtils && CommonUtils.showToast) {
+        CommonUtils.showToast('缺少板块代码，无法跳转板块分析', 'warning');
+      }
+      return;
+    }
+    window.location.href = this.boardAnalysisHref(kind, code);
+  },
+
   goToRpeFromConstituents() {
     const board = (this.boardConstituents && this.boardConstituents.board) || {};
     const kind = board.kind === 'concept' ? 'concept' : 'industry';
@@ -1758,6 +2747,7 @@ const MarketAnalysis = {
   async loadSlope() {
     const kind = this.radioValue('maSlopeKind', 'industry');
     const statusId = 'maSlopeStatus';
+    const req = this.nextRequest('slope');
     this.setStatus(statusId, '加载中…', false);
     try {
       const path =
@@ -1765,18 +2755,42 @@ const MarketAnalysis = {
           ? '/api/market/concept_board/list'
           : '/api/market/industry_board/list';
       const q = new URLSearchParams({ board_code_source: this.BOARD_CODE_SOURCE });
-      const body = await this.fetchJson(`${this.API_BASE_URL}${path}?${q.toString()}`);
+      const body = await this.fetchJson(`${this.API_BASE_URL}${path}?${q.toString()}`, {
+        signal: req.signal,
+      });
+      if (!this.isCurrentReq('slope', req.seq)) return;
       if (!body.success) throw new Error(body.message || '加载失败');
       const raw = Array.isArray(body.data) ? body.data : [];
       this.cache.slope.raw = raw;
+      this.cache.slope.rawByKind[kind] = { raw, ts: Date.now() };
       this.cache.slope.meta = { kind };
+      this.markLoaded('slope');
+      if (kind === 'industry') {
+        this.updateKpiIndustryStrongFromRaw(raw);
+      } else if (!this.cache.slope.rawByKind.industry) {
+        this.loadKpiIndustryStrongFallback();
+      }
       this.applySlopeWindowAndRender();
     } catch (e) {
-      this.cache.slope = { items: [], meta: {}, raw: [] };
+      if (this.isAbortError(e) || !this.isCurrentReq('slope', req.seq)) return;
+      this.cache.slope = { ...this.cache.slope, items: [], meta: {}, raw: [] };
       this.renderSlopeTable();
       this.setStatus(statusId, e.message || '加载失败', true);
       if (window.CommonUtils) CommonUtils.showToast(e.message || '板块斜率加载失败', 'error');
     }
+  },
+
+  async loadKpiIndustryStrongFallback() {
+    try {
+      const q = new URLSearchParams({ board_code_source: this.BOARD_CODE_SOURCE });
+      const body = await this.fetchJson(
+        `${this.API_BASE_URL}/api/market/industry_board/list?${q.toString()}`
+      );
+      if (!body.success) return;
+      const raw = Array.isArray(body.data) ? body.data : [];
+      this.cache.slope.rawByKind.industry = { raw, ts: Date.now() };
+      this.updateKpiIndustryStrongFromRaw(raw);
+    } catch (_) { /* ignore */ }
   },
 
   renderSlopeChart() {
@@ -1789,12 +2803,15 @@ const MarketAnalysis = {
       chart.clear();
       return;
     }
+    const pal = this.getChartPalette();
     const items = [...rawItems].sort(
       (a, b) => Number(b.sector_slope || 0) - Number(a.sector_slope || 0)
     );
     const names = items.map((r) => String(r.board_name || r.board_code || '--'));
     const returns = items.map((r) => this.slopeWindowReturn(r.sector_slope, r.sector_slope_window || windowDays));
-    const strongRet = this.slopeWindowReturn(this.SLOPE_STRONG_DAILY, windowDays);
+    const strongDaily = this.slopeStrongThresholdForWindow(windowDays);
+    const r2Min = this.slopeR2MinForWindow(windowDays);
+    const strongRet = this.slopeWindowReturn(strongDaily, windowDays);
     const envKeys = items.map((r) => this.slopeEnvKey(r));
     let minV = 0;
     let maxV = strongRet != null ? strongRet : 0;
@@ -1814,23 +2831,30 @@ const MarketAnalysis = {
     const strongLabel = strongRet != null ? `走强 ${this.fmtWindowPct(strongRet)}` : '走强';
 
     const option = {
+      backgroundColor: 'transparent',
       title: {
-        text: '红走强 · 灰正常 · 绿走弱    虚线 = 走强门槛',
+        text: `红走强 · 灰正常 · 绿走弱    虚线 = ${windowDays}日走强门槛（R² 下限 ${r2Min.toFixed(2)}）`,
         left: 108,
         top: 0,
-        textStyle: { fontSize: 12, fontWeight: 'normal', color: '#64748b' },
+        textStyle: { fontSize: 12, fontWeight: 'normal', color: pal.muted },
       },
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: pal.tooltipBg,
+        borderColor: pal.tooltipBorder,
+        textStyle: { color: pal.ink, fontSize: 12 },
         formatter: (params) => {
           const list = Array.isArray(params) ? params : [params];
           const p = list[0] || {};
           const idx = Number(p.dataIndex);
           const row = Number.isFinite(idx) ? items[idx] : null;
           const win = row && row.sector_slope_window ? row.sector_slope_window : windowDays;
-          const r2 = row && row.slope_r2 != null && Number.isFinite(Number(row.slope_r2))
-            ? Number(row.slope_r2).toFixed(3)
+          const r2Num = row && row.slope_r2 != null && Number.isFinite(Number(row.slope_r2))
+            ? Number(row.slope_r2)
+            : null;
+          const r2 = r2Num != null
+            ? `${r2Num.toFixed(3)}${r2Num < r2Min ? '（低于下限）' : '（达标）'}`
             : '--';
           const env = (row && (row.board_env_label || row.board_env)) || '--';
           return [
@@ -1839,7 +2863,7 @@ const MarketAnalysis = {
             `斜率：${row ? this.fmtSlope(row.sector_slope) : '--'}`,
             `R²：${r2}`,
             `环境：${env}`,
-            `走强门槛：${this.fmtWindowPct(strongRet)}（日斜率 ${this.SLOPE_STRONG_DAILY}）`,
+            `走强门槛：${this.fmtWindowPct(strongRet)}（日斜率 ${strongDaily}）`,
           ].join('<br/>');
         },
       },
@@ -1859,6 +2883,10 @@ const MarketAnalysis = {
               start: 0,
               end: endPct,
               brushSelect: false,
+              backgroundColor: pal.zoomTrack,
+              fillerColor: pal.zoomFiller,
+              borderColor: pal.split,
+              textStyle: { color: pal.muted },
             },
             { type: 'inside', yAxisIndex: 0, start: 0, end: endPct },
           ]
@@ -1870,8 +2898,10 @@ const MarketAnalysis = {
         name: `约合${windowDays}日涨跌幅`,
         nameLocation: 'middle',
         nameGap: 24,
+        nameTextStyle: { color: pal.muted, fontSize: 11 },
         axisLabel: {
           fontSize: 11,
+          color: pal.muted,
           formatter: (v) => {
             const pct = Number(v) * 100;
             if (!Number.isFinite(pct)) return '';
@@ -1879,13 +2909,16 @@ const MarketAnalysis = {
             return `${pct.toFixed(digits)}%`;
           },
         },
-        splitLine: { lineStyle: { type: 'dashed', color: '#e5e7eb' } },
+        axisLine: { lineStyle: { color: pal.split } },
+        splitLine: { lineStyle: { type: 'dashed', color: pal.split } },
       },
       yAxis: {
         type: 'category',
         inverse: true,
         data: names,
-        axisLabel: { fontSize: 11, width: 96, overflow: 'truncate' },
+        axisLine: { lineStyle: { color: pal.split } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11, width: 96, overflow: 'truncate', color: pal.ink },
       },
       series: [
         {
@@ -1908,11 +2941,11 @@ const MarketAnalysis = {
                     xAxis: strongRet,
                     label: {
                       formatter: strongLabel,
-                      color: '#dc2626',
+                      color: pal.strongLine,
                       fontSize: 11,
                       position: 'insideEndTop',
                     },
-                    lineStyle: { color: '#dc2626', type: 'dashed', width: 1.5 },
+                    lineStyle: { color: pal.strongLine, type: 'dashed', width: 1.5 },
                   },
                 ],
               },
@@ -1998,14 +3031,12 @@ const MarketAnalysis = {
       const stamp = this.stamp();
       if (block === 'margin') {
         const metric = (this.cache.margin.meta && this.cache.margin.meta.metric) || 'rz_net';
-        const items = [...(this.cache.margin.items || [])].sort(
-          (a, b) => Number(b.value || 0) - Number(a.value || 0)
-        );
+        const items = this.sortMarginItemsForTable(this.cache.margin.items || []);
         if (!items.length) throw new Error('暂无两融排行数据可导出');
         const m = this.cache.margin.meta || {};
         aoa = [
           ['两融排行'],
-          ['指标', m.metric_label || metric, '披露日', m.trade_date || ''],
+          ['指标', m.metric_label || metric, '披露日', m.trade_date || '', '宇宙', m.universe === 'all' ? '全市场' : 'A股'],
           [],
           ['排名', '代码', '名称', '指标值', '融资余额(亿)', '融资净买入(亿)'],
           ...items.map((r, i) => [
@@ -2100,26 +3131,31 @@ const MarketAnalysis = {
         );
         if (!items.length) throw new Error('暂无板块斜率数据可导出');
         const m = this.cache.slope.meta || {};
+        const win = m.window || 60;
         const kindLabel = m.kind === 'concept' ? '概念' : '行业';
         aoa = [
           ['板块斜率趋势'],
-          ['类型', kindLabel, '窗口(日)', m.window || '', '截至', m.asof || ''],
+          ['类型', kindLabel, '窗口(日)', win, '截至', m.asof || '', '来源', this.BOARD_CODE_SOURCE],
           [],
-          ['排名', '代码', '名称', '斜率', 'R²', '环境', '窗口', '截至日', '来源'],
-          ...items.map((r, i) => [
-            i + 1,
-            r.board_code || '',
-            r.board_name || '',
-            r.sector_slope,
-            r.slope_r2,
-            r.board_env_label || r.board_env || '',
-            r.sector_slope_window,
-            r.slope_asof_date || '',
-            r.slope_source || '',
-          ]),
+          ['排名', '代码', '名称', '斜率', `约合${win}日涨跌幅(%)`, 'R²', '环境', '窗口', '截至日', '来源'],
+          ...items.map((r, i) => {
+            const ret = this.slopeWindowReturn(r.sector_slope, r.sector_slope_window || win);
+            return [
+              i + 1,
+              r.board_code || '',
+              r.board_name || '',
+              r.sector_slope,
+              ret != null ? Math.round(ret * 10000) / 100 : '',
+              r.slope_r2,
+              r.board_env_label || r.board_env || '',
+              r.sector_slope_window,
+              r.slope_asof_date || '',
+              r.slope_source || '',
+            ];
+          }),
         ];
         sheetName = '板块斜率';
-        filename = `板块斜率_${kindLabel}_${m.window || 60}日_${stamp}.xlsx`;
+        filename = `板块斜率_${kindLabel}_${win}日_${stamp}.xlsx`;
       }
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -2142,6 +3178,7 @@ const MarketAnalysis = {
     const tbody = document.getElementById('maGateTbody');
     const meta = document.getElementById('maGateMeta');
     const status = document.getElementById('maGateStatus');
+    const req = this.nextRequest('gate');
     if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="ma-empty">加载中…</td></tr>';
     if (status) {
       status.className = 'ma-status';
@@ -2153,15 +3190,21 @@ const MarketAnalysis = {
       const shortState = (document.getElementById('maGateShortState') || {}).value || '';
       const midState = (document.getElementById('maGateMidlongState') || {}).value || '';
       const observeOnly = !!(document.getElementById('maGateObserveOnly') || {}).checked;
-      const json = await BoardGateUI.fetchGateList({
-        board_kind: kind || undefined,
-        short_state: shortState || undefined,
-        midlong_state: midState || undefined,
-        observe_only: observeOnly,
-        limit: 200,
-      });
+      const json = await BoardGateUI.fetchGateList(
+        {
+          board_kind: kind || undefined,
+          board_code_source: this.BOARD_CODE_SOURCE || 'tonghuashun',
+          short_state: shortState || undefined,
+          midlong_state: midState || undefined,
+          observe_only: observeOnly,
+          limit: 200,
+        },
+        { signal: req.signal }
+      );
+      if (!this.isCurrentReq('gate', req.seq)) return;
       const items = json.data || [];
       this.cache.gate = { items, meta: { trade_date: json.trade_date, count: json.count } };
+      this.markLoaded('gate');
       const shortAlloc = items.filter((r) => r.short_state === '可配').length;
       const midAlloc = items.filter((r) => r.midlong_state === '可配').length;
       if (meta) {
@@ -2169,6 +3212,7 @@ const MarketAnalysis = {
       }
       this.renderBoardGates(items);
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('gate', req.seq)) return;
       console.error(e);
       if (tbody) {
         tbody.innerHTML = `<tr><td colspan="8" class="ma-empty">${this.escapeHtml(e.message || '加载失败')}</td></tr>`;
@@ -2258,13 +3302,13 @@ const MarketAnalysis = {
       btn.textContent = '重算中…';
     }
     try {
-      const resp = await fetch(`${this.API_BASE_URL}/api/board_gate/compute?sync=true`, {
+      const json = await this.fetchJson(`${this.API_BASE_URL}/api/board_gate/compute?sync=true`, {
         method: 'POST',
       });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.success) {
-        throw new Error((json && json.message) || `重算失败 HTTP ${resp.status}`);
+      if (!json.success) {
+        throw new Error((json && json.message) || '重算失败');
       }
+      this.invalidate(['gate']);
       if (window.CommonUtils) CommonUtils.showToast('闸门已重算', 'success');
       await this.loadBoardGates();
     } catch (e) {
@@ -2292,6 +3336,7 @@ const MarketAnalysis = {
     const tbody = document.getElementById('maObserveCandTbody');
     const meta = document.getElementById('maObserveCandMeta');
     const status = document.getElementById('maObserveCandStatus');
+    const req = this.nextRequest('observeCand');
     if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="ma-empty">加载中…</td></tr>';
     if (status) {
       status.className = 'ma-status';
@@ -2303,10 +3348,13 @@ const MarketAnalysis = {
       const q = new URLSearchParams({ limit: '100' });
       if (action) q.set('action', action);
       if (adoptableOnly) q.set('adoptable_only', 'true');
-      const resp = await fetch(`${this.API_BASE_URL}/api/board_observe/candidates?${q}`);
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.success) {
-        throw new Error((json && json.message) || `加载失败 HTTP ${resp.status}`);
+      const json = await this.fetchJson(
+        `${this.API_BASE_URL}/api/board_observe/candidates?${q}`,
+        { signal: req.signal }
+      );
+      if (!this.isCurrentReq('observeCand', req.seq)) return;
+      if (!json.success) {
+        throw new Error((json && json.message) || '加载失败');
       }
       let items = json.data || [];
       if (!action) {
@@ -2315,6 +3363,7 @@ const MarketAnalysis = {
         );
       }
       this.cache.observeCand = { items, meta: { trade_date: json.trade_date } };
+      this.markLoaded('observeCand');
       const nIn = items.filter((r) => r.action === 'suggest_in').length;
       const nOut = items.filter((r) => r.action === 'suggest_out').length;
       const nAd = items.filter((r) => r.adoptable).length;
@@ -2323,6 +3372,7 @@ const MarketAnalysis = {
       }
       this.renderObserveCandidates(items);
     } catch (e) {
+      if (this.isAbortError(e) || !this.isCurrentReq('observeCand', req.seq)) return;
       console.error(e);
       if (tbody) {
         tbody.innerHTML = `<tr><td colspan="8" class="ma-empty">${this.escapeHtml(e.message || '加载失败')}</td></tr>`;
@@ -2342,6 +3392,7 @@ const MarketAnalysis = {
         '<tr><td colspan="8" class="ma-empty">暂无候选。点「重算」生成；首日纳入多为粘性未满。</td></tr>';
       return;
     }
+    const canAdopt = this.hasPerm('channel.analyze.tab.market.btn.observe_adopt');
     const lockLabel = { follow: '跟随', include: '锁入', exclude: '锁出' };
     tbody.innerHTML = items
       .map((r) => {
@@ -2352,7 +3403,7 @@ const MarketAnalysis = {
         const adoptable = r.adoptable
           ? '<span class="bgate-chip bgate-alloc">是</span>'
           : '<span class="bgate-chip bgate-muted">否</span>';
-        const adoptBtn = r.adoptable
+        const adoptBtn = r.adoptable && canAdopt
           ? `<button type="button" class="btn btn-secondary btn-sm ma-obs-adopt-one" data-code="${code}" data-action="${this.escapeHtml(r.action || '')}">采纳</button>`
           : '—';
         return `<tr>
@@ -2387,14 +3438,14 @@ const MarketAnalysis = {
       btn.textContent = '重算中…';
     }
     try {
-      const resp = await fetch(
+      const json = await this.fetchJson(
         `${this.API_BASE_URL}/api/board_observe/compute?sync=true`,
         { method: 'POST' }
       );
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.success) {
-        throw new Error((json && json.message) || `重算失败 HTTP ${resp.status}`);
+      if (!json.success) {
+        throw new Error((json && json.message) || '重算失败');
       }
+      this.invalidate(['observeCand']);
       if (window.CommonUtils) CommonUtils.showToast('观察池候选已重算', 'success');
       await this.loadObserveCandidates();
     } catch (e) {
@@ -2426,17 +3477,17 @@ const MarketAnalysis = {
         actions: o.actions || ['suggest_in', 'suggest_out'],
         allow_over_cap: !!o.allowOverCap,
       };
-      const resp = await fetch(`${this.API_BASE_URL}/api/board_observe/adopt`, {
+      const json = await this.fetchJson(`${this.API_BASE_URL}/api/board_observe/adopt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.success) {
-        throw new Error((json && json.message) || `采纳失败 HTTP ${resp.status}`);
+      if (!json.success) {
+        throw new Error((json && json.message) || '采纳失败');
       }
       const n = (json.adopted || []).length;
       const skip = (json.skipped || []).length;
+      this.invalidate(['observeCand', 'gate']);
       if (window.CommonUtils) {
         CommonUtils.showToast(`已采纳 ${n} 条` + (skip ? `，跳过 ${skip}` : ''), 'success');
       }

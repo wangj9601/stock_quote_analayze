@@ -2172,3 +2172,147 @@ body.ops-map[data-channel="analyze"] .dr-collapse-btn:focus-visible {
     box-shadow: var(--ops-focus) !important;
 }
 
+/* 市场分析 v2：二级子页签、顶部 KPI 条、四象限共振控制栏、复盘跳转链接 */
+.ma-subnav {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.ma-subtab {
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    border-radius: 4px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.ma-subtab.active {
+    border-color: #d97706;
+    color: #d97706;
+    background: rgba(217, 119, 6, 0.1);
+}
+
+body.ops-map .ma-subtab {
+    color: var(--ops-ink-muted);
+    border-color: rgba(217, 226, 236, 0.24);
+    border-radius: 2px;
+}
+
+body.ops-map .ma-subtab.active {
+    color: var(--ops-gold);
+    border-color: var(--ops-gold);
+    background: rgba(201, 162, 39, 0.14);
+}
+
+.ma-kpi-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+@media (max-width: 960px) {
+    .ma-kpi-bar {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.ma-kpi-card {
+    padding: 10px 12px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.06);
+}
+
+body.ops-map .ma-kpi-card {
+    background: var(--ops-ground-elevated);
+    border-color: var(--color-border);
+    border-radius: 2px;
+}
+
+.ma-kpi-label {
+    font-size: 12px;
+    color: #64748b;
+    margin-bottom: 4px;
+}
+
+body.ops-map .ma-kpi-label {
+    color: var(--ops-ink-muted);
+}
+
+.ma-kpi-value {
+    font-size: 17px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+}
+
+.ma-kpi-sub {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-top: 4px;
+}
+
+.ma-res-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.06);
+}
+
+body.ops-map .ma-res-bar {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(217, 226, 236, 0.16);
+}
+
+.ma-res-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+}
+
+.ma-board-go-link {
+    font-size: 12px;
+    color: #2563eb;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+body.ops-map .ma-board-go-link {
+    color: var(--ops-gold);
+}
+
+.ma-board-go-link:hover {
+    text-decoration: underline;
+}
+
+.dr-inline-link {
+    margin-left: 6px;
+    color: #2563eb;
+    text-decoration: none;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+body.ops-map .dr-inline-link {
+    color: var(--ops-gold);
+}
+
+.dr-inline-link:hover {
+    text-decoration: underline;
+}
+

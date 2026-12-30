@@ -89,6 +89,8 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.analyze.tab.board.btn.gms_watchlist", "name": "加入GMS策略观察股", "level": 3, "parent_code": "channel.analyze.tab.board", "channel_code": "analyze", "sort_order": 25},
     {"code": "channel.analyze.tab.leader_mid.btn.run", "name": "查询龙头中军命中", "level": 3, "parent_code": "channel.analyze.tab.leader_mid", "channel_code": "analyze", "sort_order": 10},
     {"code": "channel.analyze.tab.leader_mid.btn.gms_watchlist", "name": "加入GMS策略观察股", "level": 3, "parent_code": "channel.analyze.tab.leader_mid", "channel_code": "analyze", "sort_order": 20},
+    {"code": "channel.analyze.tab.market.btn.gate_compute", "name": "重算板块闸门与候选", "level": 3, "parent_code": "channel.analyze.tab.market", "channel_code": "analyze", "sort_order": 10},
+    {"code": "channel.analyze.tab.market.btn.observe_adopt", "name": "采纳行业观察池候选", "level": 3, "parent_code": "channel.analyze.tab.market", "channel_code": "analyze", "sort_order": 20},
     {"code": "channel.analyze.tab.stock_ai.btn.analyze", "name": "个股四策略分析", "level": 3, "parent_code": "channel.analyze.tab.stock_ai", "channel_code": "analyze", "sort_order": 10},
     {"code": "channel.analyze.tab.technical.btn.analyze", "name": "开始分析", "level": 3, "parent_code": "channel.analyze.tab.technical", "channel_code": "analyze", "sort_order": 10},
     {"code": "channel.analyze.tab.technical.btn.calc", "name": "计算支撑压力", "level": 3, "parent_code": "channel.analyze.tab.technical", "channel_code": "analyze", "sort_order": 20},
@@ -116,6 +118,14 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.watchlist.tab.default.btn.delete", "name": "删除自选股", "level": 3, "parent_code": "channel.watchlist.tab.default", "channel_code": "watchlist", "sort_order": 20},
     {"code": "channel.watchlist.tab.default.btn.import", "name": "导入自选股", "level": 3, "parent_code": "channel.watchlist.tab.default", "channel_code": "watchlist", "sort_order": 30},
 ]
+
+# 敏感管理/写库按钮权限：sync/ensure 时仅默认授予 admin 角色，不默认授予 standard 角色
+ADMIN_ONLY_PERMISSION_CODES = frozenset(
+    {
+        "channel.analyze.tab.market.btn.gate_compute",
+        "channel.analyze.tab.market.btn.observe_adopt",
+    }
+)
 
 DEFAULT_ROLES = [
     {"code": "standard", "name": "标准用户", "description": "默认角色，含全部已注册权限", "is_system": True},

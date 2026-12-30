@@ -11,7 +11,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from backend_api.auth import AuthUserOrAdmin, get_current_user_or_admin
 from backend_api.database import get_db
+from backend_api.permissions import require_admin_or_permission
 from backend_api.utils.board_code_source import DEFAULT_BOARD_CODE_SOURCE
 
 router = APIRouter(prefix="/api/board_gate", tags=["board_gate"])
@@ -92,18 +94,23 @@ def get_board_gate_daily(
 def list_board_gates(
     trade_date: Optional[str] = Query(None),
     board_kind: Optional[str] = Query(None),
+    board_code_source: str = Query(
+        DEFAULT_BOARD_CODE_SOURCE, description="板块代码来源，默认 tonghuashun"
+    ),
     short_state: Optional[str] = Query(None),
     midlong_state: Optional[str] = Query(None),
     observe_only: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
+    _actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
     db: Session = Depends(get_db),
 ):
     try:
         from backend_core.board_gates.storage import resolve_asof_trade_date
 
         asof = resolve_asof_trade_date(db, trade_date)
-        clauses = ["trade_date = CAST(:td AS date)"]
-        params: dict = {"td": asof, "lim": int(limit)}
+        src = str(board_code_source or DEFAULT_BOARD_CODE_SOURCE).strip() or DEFAULT_BOARD_CODE_SOURCE
+        clauses = ["trade_date = CAST(:td AS date)", "board_code_source = :src"]
+        params: dict = {"td": asof, "src": src, "lim": int(limit)}
         if board_kind:
             clauses.append("board_kind = :kind")
             params["kind"] = board_kind.strip().lower()
@@ -150,6 +157,9 @@ async def trigger_board_gate_compute(
     background_tasks: BackgroundTasks,
     trade_date: Optional[str] = Query(None),
     sync: bool = Query(False, description="true 则同步执行"),
+    _actor: AuthUserOrAdmin = Depends(
+        require_admin_or_permission("channel.analyze.tab.market.btn.gate_compute")
+    ),
 ):
     def _job():
         from backend_core.board_gates.compute_daily import run_board_gates_daily

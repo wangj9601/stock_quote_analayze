@@ -992,8 +992,25 @@ def scheduled_smc_monthly_zone_observe_cn(
     *,
     trade_date: Optional[str] = None,
     max_near_pct: float = MAX_STORED_NEAR_PCT,
+    force: bool = False,
 ) -> Dict[str, Any]:
     """日终定时任务：全 A 股分批扫描并入库月线看涨 OB/FVG 观察池。"""
+    import os
+
+    explicit_date = bool((trade_date or "").strip())
+    if not explicit_date and not force:
+        raw_flag = (os.getenv("ENABLE_SMC_MONTHLY_OBSERVE") or "").strip().lower()
+        if raw_flag in ("0", "false", "no", "off", "n"):
+            logger.info("SMC 月线看涨 OB/FVG 观察定时任务已禁用（ENABLE_SMC_MONTHLY_OBSERVE=false）")
+            return {"skipped": True, "reason": "ENABLE_SMC_MONTHLY_OBSERVE=false"}
+        from backend_core.data_collectors.workflow.session_guard import (
+            cn_session_closed_today,
+        )
+
+        if cn_session_closed_today():
+            logger.info("SMC 月线看涨 OB/FVG 观察定时任务：A 股休市/节假日跳过")
+            return {"skipped": True, "reason": "A股休市/节假日跳过"}
+
     acquired, _ = _try_start_scan_state(
         trade_date, "定时任务：正在准备全 A 股分批扫描…"
     )

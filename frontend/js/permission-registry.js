@@ -61,6 +61,8 @@ window.PERMISSION_REGISTRY = [
   { code: 'channel.analyze.tab.leader_mid.btn.observe', name: '加入交易观察', level: 3, parent_code: 'channel.analyze.tab.leader_mid', channel_code: 'analyze', sort_order: 15 },
   { code: 'channel.analyze.tab.leader_mid.btn.gms_watchlist', name: '加入GMS策略观察股', level: 3, parent_code: 'channel.analyze.tab.leader_mid', channel_code: 'analyze', sort_order: 20 },
   { code: 'channel.analyze.tab.market', name: '市场分析', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 10 },
+  { code: 'channel.analyze.tab.market.btn.gate_compute', name: '重算板块闸门与候选', level: 3, parent_code: 'channel.analyze.tab.market', channel_code: 'analyze', sort_order: 10 },
+  { code: 'channel.analyze.tab.market.btn.observe_adopt', name: '采纳行业观察池候选', level: 3, parent_code: 'channel.analyze.tab.market', channel_code: 'analyze', sort_order: 20 },
   { code: 'channel.analyze.tab.technical', name: '技术工具', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 20 },
   { code: 'channel.analyze.tab.strategy', name: '投资策略', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 30 },
   { code: 'channel.analyze.tab.report', name: '分析报告', level: 2, parent_code: 'channel.analyze', channel_code: 'analyze', sort_order: 40 },

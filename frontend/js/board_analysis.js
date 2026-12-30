@@ -348,9 +348,58 @@ const BoardAnalysis = {
       this._sortedCatalogCache = { industry: null, concept: null };
       this.catalogsLoaded = true;
       this.updateBoardSummary();
+      this.applyUrlDeepLinkIfAny();
     } catch (e) {
       console.error(e);
       if (window.CommonUtils) CommonUtils.showToast('加载板块列表失败', 'error');
+    }
+  },
+
+  applyUrlDeepLinkIfAny() {
+    if (this._urlDeepLinkApplied) return;
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      const rawCodes = (params.get('board_codes') || params.get('board_code') || '').trim();
+      if (!rawCodes) return;
+      this._urlDeepLinkApplied = true;
+      const reqKind = (params.get('board_kind') || 'industry').trim().toLowerCase() === 'concept'
+        ? 'concept'
+        : 'industry';
+      if (this.boardKind !== reqKind) {
+        this.boardKind = reqKind;
+        const radio = document.querySelector(`input[name="baBoardKind"][value="${reqKind}"]`);
+        if (radio) radio.checked = true;
+      }
+      const catalogCodes = new Set(this.catalog().map((x) => String(x.board_code || '').trim()));
+      const requested = rawCodes
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const valid = [];
+      const invalid = [];
+      const seen = new Set();
+      requested.forEach((c) => {
+        if (seen.has(c)) return;
+        seen.add(c);
+        if (catalogCodes.has(c)) valid.push(c);
+        else invalid.push(c);
+      });
+      if (invalid.length && window.CommonUtils) {
+        const kindTxt = reqKind === 'concept' ? '概念' : '行业';
+        CommonUtils.showToast(
+          `以下板块代码不在${kindTxt}目录中，已忽略：${invalid.slice(0, 5).join('、')}${invalid.length > 5 ? ' 等' : ''}`,
+          'warning'
+        );
+      }
+      if (valid.length) {
+        // 仅预选，不自动开跑四策略，等待用户确认后点击「开始板块分析」
+        this.applySelectedBoardCodes(valid);
+        if (window.CommonUtils) {
+          CommonUtils.showToast(`已预选 ${valid.length} 个板块，确认策略后点击「开始板块分析」`, 'info');
+        }
+      }
+    } catch (e) {
+      console.warn('BoardAnalysis applyUrlDeepLinkIfAny error:', e);
     }
   },
 

@@ -301,12 +301,13 @@
     };
   }
 
-  async function fetchJson(url) {
+  async function fetchJson(url, opts) {
     const fetcher =
       typeof authFetch === 'function'
         ? authFetch
         : (u, o) => fetch(u, o);
-    const resp = await fetcher(url);
+    const fetchOpts = opts && opts.signal ? { signal: opts.signal } : undefined;
+    const resp = await fetcher(url, fetchOpts);
     const payload = await resp.json().catch(() => ({}));
     return { ok: resp.ok, status: resp.status, payload };
   }
@@ -343,11 +344,14 @@
     return fetchJson(`${apiBase}/api/stock/margin/signals?${q}`);
   }
 
-  async function loadMarketSummary(apiBase, tradeDate) {
+  async function loadMarketSummary(apiBase, tradeDate, opts) {
     const q = new URLSearchParams();
     if (tradeDate) q.set('trade_date', tradeDate);
     const qs = q.toString();
-    return fetchJson(`${apiBase}/api/stock/margin/market/summary${qs ? `?${qs}` : ''}`);
+    return fetchJson(
+      `${apiBase}/api/stock/margin/market/summary${qs ? `?${qs}` : ''}`,
+      opts
+    );
   }
 
   async function loadRank(apiBase, metric, opts) {
@@ -356,9 +360,10 @@
       metric: metric || 'rz_net',
       limit: String(o.limit || 40),
       side: o.side || 'top',
+      universe: o.universe || 'ashare',
     });
     if (o.trade_date) q.set('trade_date', o.trade_date);
-    return fetchJson(`${apiBase}/api/stock/margin/rank?${q}`);
+    return fetchJson(`${apiBase}/api/stock/margin/rank?${q}`, { signal: o.signal });
   }
 
   global.MarginUI = {

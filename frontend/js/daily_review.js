@@ -1915,11 +1915,21 @@ const DailyReviewPage = {
                     ? ` ${m.disclaimer}`
                     : ' 旁证不能证明机构爆仓。';
                 marginSum.textContent = ml;
+                const link = document.createElement('a');
+                link.className = 'dr-inline-link';
+                link.href = 'analysis.html?tab=market-analysis#maMarginSection';
+                link.textContent = ' 查看两融排行明细 →';
+                marginSum.appendChild(link);
                 marginSum.hidden = false;
             } else {
                 marginSum.textContent = m.error
                     ? `两融：${m.error}`
                     : '两融：暂无披露数据（T+1，可重算后刷新）。';
+                const link = document.createElement('a');
+                link.className = 'dr-inline-link';
+                link.href = 'analysis.html?tab=market-analysis#maMarginSection';
+                link.textContent = ' 查看两融排行 →';
+                marginSum.appendChild(link);
                 marginSum.hidden = false;
             }
         }
