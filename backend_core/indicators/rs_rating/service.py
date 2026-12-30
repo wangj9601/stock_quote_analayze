@@ -347,6 +347,73 @@ def _list_rs_rating_history_hk(
     }
 
 
+_RS_SORT_WHITELIST: Dict[str, str] = {
+    "rs_rating": "r.rs_rating",
+    "rps_20": "r.rps_20",
+    "rps_50": "r.rps_50",
+    "rps_120": "r.rps_120",
+    "rs_delta_5": "r.rs_delta_5",
+    "rs_delta_10": "r.rs_delta_10",
+    "rps20_delta_5": "r.rps20_delta_5",
+    "rps20_delta_10": "r.rps20_delta_10",
+    "roc_63": "r.roc_63",
+    "roc_126": "r.roc_126",
+    "roc_189": "r.roc_189",
+    "roc_252": "r.roc_252",
+    "avg_amount_20": "r.avg_amount_20",
+    "bias_20": "r.bias_20",
+    "drawdown_250": "r.drawdown_250",
+}
+
+_RS_PRESET_SQL: Dict[str, str] = {
+    "startup": "r.rps_20 >= 85 AND r.rps_50 >= 75 AND r.rps20_delta_10 >= 10",
+    "uptrend_pullback": "r.rs_rating >= 85 AND r.bias_20 >= -0.03 AND r.bias_20 <= 0.05",
+    "resonance": "r.rps_20 >= 85 AND r.rps_50 >= 85 AND r.rps_120 >= 85",
+}
+
+_GENERIC_CONCEPT_KEYWORDS = (
+    "融资融券",
+    "沪股通",
+    "深股通",
+    "转融券",
+    "富时罗素",
+    "标普概念",
+    "标准普尔",
+    "MSCI",
+    "昨日涨停",
+    "昨日连板",
+    "昨日触板",
+    "百元股",
+    "机构重仓",
+    "基金重仓",
+    "社保重仓",
+    "QFII重仓",
+    "HS300_",
+    "ZZ500_",
+    "SZ50_",
+    "上证50",
+    "沪深300",
+    "中证500",
+    "创业板综",
+    "AH股",
+    "AB股",
+    "ST股",
+    "预盈预增",
+    "预亏预减",
+    "股权激励",
+    "破净股",
+    "高送转",
+    "送转预期",
+)
+
+
+def _is_generic_concept(board_name: str) -> bool:
+    name = (board_name or "").strip()
+    if not name:
+        return True
+    return any(kw in name for kw in _GENERIC_CONCEPT_KEYWORDS)
+
+
 def list_rs_ratings_page(
     db: Session,
     *,
@@ -355,13 +422,21 @@ def list_rs_ratings_page(
     date: Optional[str] = None,
     min_rating: Optional[int] = None,
     cn_board_segments: Optional[List[str]] = None,
+    sort_by: Optional[str] = None,
+    sort_dir: str = "desc",
+    preset: Optional[str] = None,
+    min_amount: Optional[float] = None,
+    max_bias_20: Optional[float] = None,
+    industry: Optional[str] = None,
+    concept_code: Optional[str] = None,
+    include_short_history: bool = False,
     page: int = 1,
     page_size: int = 50,
 ) -> Dict[str, Any]:
     """
-    分页列出预计算 RS 排行（按 rs_rating 降序）。
-    market=CN → rs_ratings + stock_basic_info；
-    market=HK → rs_ratings_hk + stock_basic_info_hk。
+    分页列出预计算 RS 排行。
+    market=CN → rs_ratings + stock_basic_info（支持多周期 RPS、策略预设、行业/概念共振聚合）；
+    market=HK → rs_ratings_hk + stock_basic_info_hk（忽略 CN 专用参数，保持旧结构）。
     """
     from sqlalchemy import text
 
@@ -412,13 +487,14 @@ def list_rs_ratings_page(
             "asof": None,
             "market": mkt,
             "cn_board_segments": [],
+            "sector_summary": [],
+            "concept_summary": [],
             "message": "尚无 RS 预计算数据",
         }
 
-    where_parts = [f"r.date = :asof"]
+    where_parts = ["r.date = :asof"]
     params: Dict[str, Any] = {"asof": asof, **market_params}
     if market_filter_sql:
-        # already AND-prefixed fragment without leading AND for first join — inject as clause
         where_parts.insert(0, "r.market_type = 'CN'")
 
     kw = (keyword or "").strip()
@@ -431,7 +507,12 @@ def list_rs_ratings_page(
 
     board_keys: List[str] = []
     board_out: List[str] = []
+    order_sql = "r.rs_rating DESC NULLS LAST, r.rs_raw DESC NULLS LAST, r.code ASC"
+
     if mkt == "CN":
+        if not include_short_history:
+            where_parts.append("r.rs_rating IS NOT NULL")
+
         board_keys = normalize_multi_board_segments(cn_board_segments)
         if board_keys:
             prefix_conds: List[str] = []
@@ -451,6 +532,39 @@ def list_rs_ratings_page(
                     seen_b.add(label_key)
                     board_out.append(label_key)
 
+        preset_key = (preset or "").strip().lower()
+        if preset_key in _RS_PRESET_SQL:
+            where_parts.append(_RS_PRESET_SQL[preset_key])
+
+        if min_amount is not None:
+            where_parts.append("r.avg_amount_20 IS NOT NULL AND r.avg_amount_20 >= :min_amount")
+            params["min_amount"] = float(min_amount)
+
+        if max_bias_20 is not None:
+            where_parts.append("r.bias_20 IS NOT NULL AND r.bias_20 <= :max_bias_20")
+            params["max_bias_20"] = float(max_bias_20)
+
+        ind = (industry or "").strip()
+        if ind:
+            where_parts.append("COALESCE(NULLIF(TRIM(b.industry), ''), '未分类') = :industry")
+            params["industry"] = ind
+
+        cc = (concept_code or "").strip()
+        if cc:
+            where_parts.append(
+                "EXISTS (SELECT 1 FROM concept_board_constituents cbc "
+                "WHERE cbc.stock_code = r.code AND cbc.board_code = :concept_code)"
+            )
+            params["concept_code"] = cc
+
+        sort_key = (sort_by or "rs_rating").strip().lower()
+        sort_col = _RS_SORT_WHITELIST.get(sort_key, "r.rs_rating")
+        dir_sql = "ASC" if str(sort_dir or "").strip().lower() == "asc" else "DESC"
+        if sort_col == "r.rs_rating" and dir_sql == "DESC":
+            order_sql = "r.rs_rating DESC NULLS LAST, r.rs_raw DESC NULLS LAST, r.code ASC"
+        else:
+            order_sql = f"{sort_col} {dir_sql} NULLS LAST, r.rs_raw DESC NULLS LAST, r.code ASC"
+
     where_sql = " AND ".join(where_parts)
     total = (
         db.execute(
@@ -466,33 +580,64 @@ def list_rs_ratings_page(
         ).scalar()
         or 0
     )
+
+    select_cols = (
+        """
+        r.code,
+        b.name,
+        r.date,
+        r.rs_rating,
+        r.rs_raw,
+        r.roc_63,
+        r.roc_126,
+        r.roc_189,
+        r.roc_252,
+        r.universe_size,
+        r.coverage_ratio
+        """
+        if mkt == "HK"
+        else """
+        r.code,
+        b.name,
+        b.industry,
+        r.date,
+        r.rs_rating,
+        r.rs_raw,
+        r.roc_63,
+        r.roc_126,
+        r.roc_189,
+        r.roc_252,
+        r.rps_20,
+        r.rps_50,
+        r.rps_120,
+        r.rs_delta_5,
+        r.rs_delta_10,
+        r.rps20_delta_5,
+        r.rps20_delta_10,
+        r.avg_amount_20,
+        r.bias_20,
+        r.drawdown_250,
+        r.universe_size,
+        r.coverage_ratio
+        """
+    )
+
     offset = (page - 1) * page_size
-    params["limit"] = page_size
-    params["offset"] = offset
+    query_params = {**params, "limit": page_size, "offset": offset}
     rows = (
         db.execute(
             text(
                 f"""
                 SELECT
-                    r.code,
-                    b.name,
-                    r.date,
-                    r.rs_rating,
-                    r.rs_raw,
-                    r.roc_63,
-                    r.roc_126,
-                    r.roc_189,
-                    r.roc_252,
-                    r.universe_size,
-                    r.coverage_ratio
+                    {select_cols}
                 FROM {rating_table} r
                 LEFT JOIN {basic_table} b ON b.code = r.code
                 WHERE {where_sql}
-                ORDER BY r.rs_rating DESC NULLS LAST, r.rs_raw DESC NULLS LAST, r.code ASC
+                ORDER BY {order_sql}
                 LIMIT :limit OFFSET :offset
                 """
             ),
-            params,
+            query_params,
         )
         .mappings()
         .all()
@@ -501,25 +646,148 @@ def list_rs_ratings_page(
     data: List[Dict[str, Any]] = []
     for r in rows:
         rating = r.get("rs_rating")
-        data.append(
-            {
-                "code": r.get("code"),
-                "name": r.get("name"),
-                "date": str(r.get("date") or "")[:10],
-                "market": mkt,
-                "rs_rating": int(rating) if rating is not None else None,
-                "rs_raw": r.get("rs_raw"),
-                "roc_63": r.get("roc_63"),
-                "roc_126": r.get("roc_126"),
-                "roc_189": r.get("roc_189"),
-                "roc_252": r.get("roc_252"),
-                "universe_size": r.get("universe_size"),
-                "coverage_ratio": r.get("coverage_ratio"),
-                "strength_label": strength_label(
-                    int(rating) if rating is not None else None
-                ),
-            }
-        )
+        item: Dict[str, Any] = {
+            "code": r.get("code"),
+            "name": r.get("name"),
+            "date": str(r.get("date") or "")[:10],
+            "market": mkt,
+            "rs_rating": int(rating) if rating is not None else None,
+            "rs_raw": r.get("rs_raw"),
+            "roc_63": r.get("roc_63"),
+            "roc_126": r.get("roc_126"),
+            "roc_189": r.get("roc_189"),
+            "roc_252": r.get("roc_252"),
+            "universe_size": r.get("universe_size"),
+            "coverage_ratio": r.get("coverage_ratio"),
+            "strength_label": strength_label(
+                int(rating) if rating is not None else None
+            ),
+        }
+        if mkt == "CN":
+            ind_val = (r.get("industry") or "").strip() or "未分类"
+            avg_amt = r.get("avg_amount_20")
+            item.update(
+                {
+                    "industry": ind_val,
+                    "rps_20": int(r["rps_20"]) if r.get("rps_20") is not None else None,
+                    "rps_50": int(r["rps_50"]) if r.get("rps_50") is not None else None,
+                    "rps_120": int(r["rps_120"]) if r.get("rps_120") is not None else None,
+                    "rs_delta_5": int(r["rs_delta_5"]) if r.get("rs_delta_5") is not None else None,
+                    "rs_delta_10": int(r["rs_delta_10"]) if r.get("rs_delta_10") is not None else None,
+                    "rps20_delta_5": int(r["rps20_delta_5"]) if r.get("rps20_delta_5") is not None else None,
+                    "rps20_delta_10": int(r["rps20_delta_10"]) if r.get("rps20_delta_10") is not None else None,
+                    "avg_amount_20": float(avg_amt) if avg_amt is not None else None,
+                    "avg_amount_20_yi": round(float(avg_amt) / 1e8, 2) if avg_amt is not None else None,
+                    "bias_20": r.get("bias_20"),
+                    "drawdown_250": r.get("drawdown_250"),
+                }
+            )
+        data.append(item)
+
+    sector_summary: List[Dict[str, Any]] = []
+    concept_summary: List[Dict[str, Any]] = []
+    if mkt == "CN" and int(total) > 0:
+        try:
+            sec_rows = (
+                db.execute(
+                    text(
+                        f"""
+                        SELECT
+                            COALESCE(NULLIF(TRIM(b.industry), ''), '未分类') AS sector_name,
+                            COUNT(1) AS sector_cnt
+                        FROM rs_ratings r
+                        LEFT JOIN stock_basic_info b ON b.code = r.code
+                        WHERE {where_sql}
+                        GROUP BY COALESCE(NULLIF(TRIM(b.industry), ''), '未分类')
+                        ORDER BY sector_cnt DESC, sector_name ASC
+                        LIMIT 10
+                        """
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+            for sr in sec_rows:
+                sname = sr.get("sector_name")
+                scnt = sr.get("sector_cnt")
+                if sname is None or scnt is None:
+                    continue
+                cnt_i = int(scnt)
+                sector_summary.append(
+                    {
+                        "name": str(sname),
+                        "count": cnt_i,
+                        "ratio": round(cnt_i / float(total), 4),
+                    }
+                )
+        except Exception as e:
+            logger.warning("rs_ratings sector_summary failed: %s", e)
+
+        try:
+            con_rows = (
+                db.execute(
+                    text(
+                        f"""
+                        WITH filtered_codes AS (
+                            SELECT DISTINCT r.code
+                            FROM rs_ratings r
+                            LEFT JOIN stock_basic_info b ON b.code = r.code
+                            WHERE {where_sql}
+                        ),
+                        board_totals AS (
+                            SELECT board_code, COUNT(DISTINCT stock_code) AS total_count
+                            FROM concept_board_constituents
+                            GROUP BY board_code
+                            HAVING COUNT(DISTINCT stock_code) BETWEEN 3 AND 500
+                        )
+                        SELECT
+                            cb.board_code AS board_code,
+                            COALESCE(NULLIF(TRIM(cb.board_name), ''), cb.board_code) AS board_name,
+                            COUNT(DISTINCT cbc.stock_code) AS hit_count,
+                            bt.total_count AS total_count
+                        FROM filtered_codes fc
+                        INNER JOIN concept_board_constituents cbc ON cbc.stock_code = fc.code
+                        INNER JOIN board_totals bt ON bt.board_code = cbc.board_code
+                        INNER JOIN concept_board_basic_info cb ON cb.board_code = cbc.board_code
+                        GROUP BY cb.board_code, cb.board_name, bt.total_count
+                        HAVING COUNT(DISTINCT cbc.stock_code) >= 2
+                        ORDER BY (COUNT(DISTINCT cbc.stock_code)::float * COUNT(DISTINCT cbc.stock_code)::float / bt.total_count) DESC,
+                                 hit_count DESC,
+                                 cb.board_code ASC
+                        LIMIT 30
+                        """
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+            for cr in con_rows:
+                bcode = cr.get("board_code")
+                bname = cr.get("board_name")
+                hcnt = cr.get("hit_count")
+                tcnt = cr.get("total_count")
+                if not bcode or hcnt is None or tcnt is None or int(tcnt) <= 0:
+                    continue
+                if _is_generic_concept(str(bname or "")):
+                    continue
+                hi = int(hcnt)
+                ti = int(tcnt)
+                concept_summary.append(
+                    {
+                        "board_code": str(bcode),
+                        "board_name": str(bname or bcode),
+                        "hit_count": hi,
+                        "total_count": ti,
+                        "hit_ratio": round(hi / float(ti), 4),
+                    }
+                )
+                if len(concept_summary) >= 10:
+                    break
+        except Exception as e:
+            logger.warning("rs_ratings concept_summary failed: %s", e)
+
     return {
         "success": True,
         "data": data,
@@ -529,5 +797,7 @@ def list_rs_ratings_page(
         "asof": asof,
         "market": mkt,
         "cn_board_segments": board_out,
+        "sector_summary": sector_summary,
+        "concept_summary": concept_summary,
         "message": "ok" if data else "当前条件下无数据",
     }

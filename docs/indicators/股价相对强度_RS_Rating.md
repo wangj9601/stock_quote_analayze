@@ -120,6 +120,10 @@ python scripts/batch_rs_rating_hk_precompute.py --dry-run
 | `rs_raw` | 多周期加权得分（前复权 ROC） |
 | `rs_rating` | 1–99；覆盖率不足时可为 NULL |
 | `roc_63/126/189/252` | 四分期收益率 |
+| `rps_20/50/120` | （仅 A 股）独立宇宙单周期分位 1–99；`rps_20/50` 要求有效前复权 K 线 ≥ 60 根，`rps_120` ≥ 121 根 |
+| `rs_delta_5/10`、`rps20_delta_5/10` | （仅 A 股）相对前第 5 / 10 个已发布交易日的综合 RS / RPS20 变化 |
+| `avg_amount_20` | （仅 A 股）近 20 个有效交易日日均成交额（单位：**元**，有效天数 <10 为 NULL） |
+| `bias_20` / `drawdown_250` | （仅 A 股）20 日均线乖离率 / 相对近 250 根前复权收盘高点回撤（小数） |
 | `universe_size` / `coverage_ratio` | 当日有效宇宙与覆盖率 |
 
 迁移：
@@ -129,9 +133,22 @@ python migrations/add_rs_ratings_table.py
 python migrations/add_rs_rating_workflow_node.py
 python migrations/add_rs_ratings_hk_table.py
 python migrations/add_rs_rating_hk_workflow_node.py
+# A 股多周期 RPS 与技术字段列（Alembic 0029）
+python scripts/db_migrate.py upgrade
 ```
 
 ## API
+
+### 全市场排行列表（分析频道）
+
+`GET /api/analysis/rs-ratings`
+
+- 基础参数：`market`（`CN`|`HK`）、`keyword`、`date`、`min_rating`、`cn_board_segments`、`page`、`page_size`
+- A 股扩展参数（`market=HK` 时自动忽略，保持旧结构）：
+  - `sort_by`（白名单：`rs_rating`、`rps_20`、`rps_50`、`rps_120`、`rs_delta_5/10`、`rps20_delta_5/10`、`roc_63/126/189/252`、`avg_amount_20`、`bias_20`、`drawdown_250`）、`sort_dir`（`desc`|`asc`）
+  - `preset`（观察池：`startup` 主线启动 / `uptrend_pullback` 强势回踩 / `resonance` 三线共振）
+  - `min_amount`（元）、`max_bias_20`（小数）、`industry`、`concept_code`、`include_short_history`（默认 `false`）
+- A 股返回附加：`sector_summary`（Top 10 行业分布）与 `concept_summary`（Top 10 概念共振分布，排除成分股 >500 与泛概念，含 `hit_count` / `total_count` / `hit_ratio`）
 
 ### 个股最新（分析频道）
 
@@ -176,7 +193,7 @@ python migrations/add_rs_rating_hk_workflow_node.py
 |------|------|
 | 个股分析 | `stock.html?tab=analysis`：RS 区块含「历史追溯」链接与「展开近期历史」；标题栏亦可进追溯页 |
 | 追溯页 | `stock_rs_trace.html`：历史查询 +「强制重算区间（全市场）」（起止日，最多 10 个交易日） |
-| 分析工作台 | `analysis.html` 同构区块 |
+| 分析工作台 | `analysis.html?tab=rs-rating`：A 股支持观察池、行业/概念共振条、实战视图（多周期 RPS、Δ10、20日均额、乖离/回撤）与经典视图切换；港股自动切回经典视图 |
 | 管理端 | **股票基本信息** → **股价相对强度**：列表/追溯对话框均可按区间强制重算全市场 |
 
 ## 模块结构

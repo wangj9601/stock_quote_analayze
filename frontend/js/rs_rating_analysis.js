@@ -51,7 +51,17 @@
     total: 0,
     asof: null,
     rows: [],
+    sectorSummary: [],
+    conceptSummary: [],
     selected: new Map(), // code -> { code, name, market }
+    preset: '',
+    sortBy: 'rs_rating',
+    sortDir: 'desc',
+    industry: '',
+    conceptCode: '',
+    conceptName: '',
+    viewMode: 'pro', // 'pro' | 'classic'
+    resonanceTab: 'concept', // 'concept' | 'industry'
     loaded: false,
     loading: false,
     binding: false,
@@ -118,10 +128,79 @@
     return el && el.value === 'HK' ? 'HK' : 'CN';
   }
 
+  function isProView() {
+    return currentMarket() === 'CN' && state.viewMode === 'pro';
+  }
+
+  function currentColSpan() {
+    return isProView() ? 9 : 13;
+  }
+
+  function fmtDeltaBadge(v, titlePrefix) {
+    if (v == null || v === '' || Number.isNaN(Number(v))) return '';
+    const n = Number(v);
+    if (n === 0) return '<span class="rsa-delta rsa-delta--flat" title="10日无变化">0</span>';
+    const cls = n > 0 ? 'rsa-delta--up' : 'rsa-delta--down';
+    const arrow = n > 0 ? '↑' : '↓';
+    const title = `${titlePrefix || '10日变化'} ${n > 0 ? '+' : ''}${n}`;
+    return `<span class="rsa-delta ${cls}" title="${esc(title)}">${arrow}${Math.abs(n)}</span>`;
+  }
+
+  function fmtRpsBadge(v, label) {
+    if (v == null || v === '' || Number.isNaN(Number(v))) {
+      return `<span class="rsa-rps-chip rsa-rps-chip--na" title="${esc(label)}">--</span>`;
+    }
+    const n = Number(v);
+    let cls = 'rsa-rps-chip--mid';
+    if (n >= 90) cls = 'rsa-rps-chip--hot';
+    else if (n >= 85) cls = 'rsa-rps-chip--strong';
+    else if (n < 50) cls = 'rsa-rps-chip--weak';
+    return `<span class="rsa-rps-chip ${cls}" title="${esc(label)}: ${n}">${n}</span>`;
+  }
+
+  function fmtAmountYi(yi) {
+    if (yi == null || yi === '' || Number.isNaN(Number(yi))) return '--';
+    return `${Number(yi).toFixed(2)}亿`;
+  }
+
+  function fmtPct(v) {
+    if (v == null || v === '' || Number.isNaN(Number(v))) return '--';
+    const n = Number(v) * 100;
+    const sign = n > 0 ? '+' : '';
+    return `${sign}${n.toFixed(1)}%`;
+  }
+
+  function biasClass(v) {
+    if (v == null || v === '' || Number.isNaN(Number(v))) return '';
+    const n = Number(v);
+    if (n > 0.15) return 'rsa-bias-high';
+    if (n >= -0.03 && n <= 0.05) return 'rsa-bias-buy';
+    return '';
+  }
+
   function syncBoardWrap() {
+    const isCn = currentMarket() === 'CN';
     const wrap = document.getElementById('rsaBoardWrap');
-    if (!wrap) return;
-    wrap.style.display = currentMarket() === 'CN' ? '' : 'none';
+    if (wrap) wrap.style.display = isCn ? '' : 'none';
+    const cnTools = document.getElementById('rsaCnToolsWrap');
+    if (cnTools) cnTools.style.display = isCn ? '' : 'none';
+    const resBar = document.getElementById('rsaResonanceBar');
+    if (resBar) resBar.hidden = !isCn || (!state.conceptSummary.length && !state.sectorSummary.length);
+  }
+
+  function syncActiveScopeTag() {
+    const el = document.getElementById('rsaActiveScopeTag');
+    if (!el) return;
+    if (currentMarket() !== 'CN' || (!state.industry && !state.conceptCode)) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const label = state.conceptCode
+      ? `概念：${state.conceptName || state.conceptCode}`
+      : `行业：${state.industry}`;
+    el.hidden = false;
+    el.innerHTML = `<span>${esc(label)}</span><button type="button" class="rsa-scope-clear" title="清除板块过滤" aria-label="清除板块过滤">×</button>`;
   }
 
   function selectedBoardSegments() {
@@ -148,7 +227,8 @@
 
   function buildQueryFixed() {
     const params = new URLSearchParams();
-    params.set('market', currentMarket());
+    const mkt = currentMarket();
+    params.set('market', mkt);
     params.set('page', String(state.page));
     params.set('page_size', String(state.pageSize));
     const kw = document.getElementById('rsaKeyword');
@@ -158,17 +238,119 @@
     const minEl = document.getElementById('rsaMinRating');
     if (minEl && minEl.value) params.set('min_rating', minEl.value);
     selectedBoardSegments().forEach((s) => params.append('cn_board_segments', s));
+    if (mkt === 'CN') {
+      if (state.sortBy) params.set('sort_by', state.sortBy);
+      if (state.sortDir) params.set('sort_dir', state.sortDir);
+      if (state.preset) params.set('preset', state.preset);
+      const minAmt = document.getElementById('rsaMinAmount');
+      if (minAmt && minAmt.value) params.set('min_amount', minAmt.value);
+      const maxBiasCb = document.getElementById('rsaMaxBiasCb');
+      if (maxBiasCb && maxBiasCb.checked) params.set('max_bias_20', '0.15');
+      const shortCb = document.getElementById('rsaShortHistCb');
+      if (shortCb && shortCb.checked) params.set('include_short_history', 'true');
+      if (state.industry) params.set('industry', state.industry);
+      if (state.conceptCode) params.set('concept_code', state.conceptCode);
+    }
     return params;
   }
 
+  function renderSortTh(label, sortKey, extraCls, title) {
+    const isCn = currentMarket() === 'CN';
+    const cls = [extraCls || '', isCn ? 'rsa-sortable' : ''].filter(Boolean).join(' ');
+    if (!isCn) {
+      return `<th class="${esc(cls)}"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</th>`;
+    }
+    const active = state.sortBy === sortKey;
+    const arrow = active ? (state.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
+    return `<th class="${esc(cls)}${active ? ' is-sorted' : ''}" data-sort="${esc(sortKey)}"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}<span class="rsa-sort-ind">${arrow}</span></th>`;
+  }
+
+  function renderTableHead() {
+    const head = document.getElementById('rsaTableHead');
+    if (!head) return;
+    if (isProView()) {
+      head.innerHTML = `<tr>
+        <th class="rsa-col-check"><input type="checkbox" id="rsaSelectAllCb" title="全选/取消全选本页" aria-label="全选本页"></th>
+        ${renderSortTh('综合RS', 'rs_rating', 'rsa-num', 'IBD综合RS Rating（附10日变化）')}
+        <th class="rsa-rps-th">
+          <span class="rsa-rps-hlink${state.sortBy === 'rps_20' ? ' is-sorted' : ''}" data-sort="rps_20" title="按RPS20排序">RPS20</span> /
+          <span class="rsa-rps-hlink${state.sortBy === 'rps_50' ? ' is-sorted' : ''}" data-sort="rps_50" title="按RPS50排序">50</span> /
+          <span class="rsa-rps-hlink${state.sortBy === 'rps_120' ? ' is-sorted' : ''}" data-sort="rps_120" title="按RPS120排序">120</span>
+        </th>
+        <th>代码</th>
+        <th>名称 / 行业</th>
+        ${renderSortTh('20日均额', 'avg_amount_20', 'rsa-num', '近20个有效交易日日均成交额（亿元）')}
+        ${renderSortTh('乖离 / 回撤', 'bias_20', 'rsa-num', '20日均线乖离率 / 距近250日高点回撤')}
+        <th>基准日</th>
+        <th class="rsa-col-ops">操作</th>
+      </tr>`;
+    } else {
+      head.innerHTML = `<tr>
+        <th class="rsa-col-check"><input type="checkbox" id="rsaSelectAllCb" title="全选/取消全选本页" aria-label="全选本页"></th>
+        ${renderSortTh('RS', 'rs_rating', 'rsa-num')}
+        <th>强弱</th>
+        <th>代码</th>
+        <th>名称</th>
+        <th>基准日</th>
+        ${renderSortTh('近63日', 'roc_63', 'rsa-num')}
+        ${renderSortTh('近126日', 'roc_126', 'rsa-num')}
+        ${renderSortTh('近189日', 'roc_189', 'rsa-num')}
+        ${renderSortTh('近252日', 'roc_252', 'rsa-num')}
+        <th class="rsa-num">RS_Raw</th>
+        <th class="rsa-num" title="参与排名的股票总数">样本数</th>
+        <th class="rsa-col-ops">操作</th>
+      </tr>`;
+    }
+  }
+
+  function renderResonanceBar() {
+    const bar = document.getElementById('rsaResonanceBar');
+    const chips = document.getElementById('rsaResonanceChips');
+    if (!bar || !chips) return;
+    if (currentMarket() !== 'CN' || (!state.conceptSummary.length && !state.sectorSummary.length)) {
+      bar.hidden = true;
+      chips.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    if (state.resonanceTab === 'industry') {
+      if (!state.sectorSummary.length) {
+        chips.innerHTML = '<span class="rsa-res-empty">暂无行业共振数据</span>';
+        return;
+      }
+      chips.innerHTML = state.sectorSummary
+        .map((s) => {
+          const active = state.industry === s.name;
+          const pct = Math.round((Number(s.ratio) || 0) * 100);
+          return `<button type="button" class="rsa-res-chip${active ? ' is-active' : ''}" data-res-kind="industry" data-res-val="${esc(s.name)}">${esc(s.name)} <b>${esc(s.count)}</b><span class="rsa-res-pct">(${pct}%)</span></button>`;
+        })
+        .join('');
+    } else {
+      if (!state.conceptSummary.length) {
+        chips.innerHTML = '<span class="rsa-res-empty">暂无概念共振数据</span>';
+        return;
+      }
+      chips.innerHTML = state.conceptSummary
+        .map((c) => {
+          const active = state.conceptCode === c.board_code;
+          const pct = Math.round((Number(c.hit_ratio) || 0) * 100);
+          return `<button type="button" class="rsa-res-chip${active ? ' is-active' : ''}" data-res-kind="concept" data-res-val="${esc(c.board_code)}" data-res-name="${esc(c.board_name)}">${esc(c.board_name)} <b>${esc(c.hit_count)}/${esc(c.total_count)}</b><span class="rsa-res-pct">(${pct}%)</span></button>`;
+        })
+        .join('');
+    }
+  }
+
   function renderRows(rows) {
+    renderTableHead();
     const body = document.getElementById('rsaResultsBody');
     if (!body) return;
+    const colspan = currentColSpan();
     if (!rows || !rows.length) {
-      body.innerHTML = '<tr><td colspan="13" class="empty-state">当前条件下无数据</td></tr>';
+      body.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">当前条件下无数据</td></tr>`;
       return;
     }
     const mkt = currentMarket();
+    const pro = isProView();
     body.innerHTML = rows
       .map((r) => {
         const code = String(r.code || '').trim();
@@ -182,6 +364,41 @@
             : `stock.html?code=${encodeURIComponent(code)}`;
         const traceHref = `${TRACE_PAGE}?code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`;
         const label = esc(name || code);
+        const opsTd = `<td class="rsa-col-ops">
+            <div class="rsa-ops">
+              <button type="button" class="rsa-op rsa-op--primary rsa-analyze-one" data-code="${esc(code)}" data-name="${esc(name)}" title="新标签打开个股分析" aria-label="分析 ${label}">分析</button>
+              <a class="rsa-op" href="${esc(traceHref)}" target="_blank" rel="noopener" title="RS 信号追溯" aria-label="追溯 ${label}">追溯</a>
+              <button type="button" class="rsa-op rsa-watchlist-one" data-code="${esc(code)}" data-name="${esc(name)}" data-perm="channel.watchlist.tab.default.btn.add" title="加入自选股" aria-label="${label} 加入自选">自选</button>
+            </div>
+          </td>`;
+
+        if (pro) {
+          const rsDelta = fmtDeltaBadge(r.rs_delta_10, '综合RS 10日变化');
+          const rps20Delta = fmtDeltaBadge(r.rps20_delta_10, 'RPS20 10日变化');
+          const ind = r.industry ? `<span class="rsa-ind-tag">${esc(r.industry)}</span>` : '';
+          const bCls = biasClass(r.bias_20);
+          const biasStr = fmtPct(r.bias_20);
+          const ddStr = fmtPct(r.drawdown_250);
+          return `<tr data-code="${esc(code)}">
+            <td class="rsa-col-check"><input type="checkbox" class="rsa-row-cb" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="勾选 ${label}"${checked}></td>
+            <td class="rsa-num rsa-rating ${tone}">${esc(rating)}${rsDelta}</td>
+            <td class="rsa-rps-cell">
+              <div class="rsa-rps-matrix">
+                ${fmtRpsBadge(r.rps_20, 'RPS20')}${fmtRpsBadge(r.rps_50, 'RPS50')}${fmtRpsBadge(r.rps_120, 'RPS120')}${rps20Delta}
+              </div>
+            </td>
+            <td><a class="ba-stock-code-link" href="${esc(detailHref)}" target="_blank" rel="noopener">${esc(code)}</a></td>
+            <td><div class="rsa-name-cell"><span>${esc(name || '--')}</span>${ind}</div></td>
+            <td class="rsa-num">${esc(fmtAmountYi(r.avg_amount_20_yi))}</td>
+            <td class="rsa-num">
+              <span class="rsa-bias-val ${bCls}" title="相对20日均线乖离率">${esc(biasStr)}</span>
+              <span class="rsa-dd-val" title="相对近250日收盘高点回撤"> / ${esc(ddStr)}</span>
+            </td>
+            <td class="rsa-date">${esc((r.date || '').slice(0, 10) || '--')}</td>
+            ${opsTd}
+          </tr>`;
+        }
+
         const rocTd = (v) => `<td class="rsa-num ${rocClass(v)}">${esc(fmtRoc(v))}</td>`;
         return `<tr data-code="${esc(code)}">
           <td class="rsa-col-check"><input type="checkbox" class="rsa-row-cb" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="勾选 ${label}"${checked}></td>
@@ -196,13 +413,7 @@
           ${rocTd(r.roc_252)}
           <td class="rsa-num">${esc(fmtRaw(r.rs_raw))}</td>
           <td class="rsa-num">${r.universe_size != null ? esc(r.universe_size) : '--'}</td>
-          <td class="rsa-col-ops">
-            <div class="rsa-ops">
-              <button type="button" class="rsa-op rsa-op--primary rsa-analyze-one" data-code="${esc(code)}" data-name="${esc(name)}" title="新标签打开个股分析" aria-label="分析 ${label}">分析</button>
-              <a class="rsa-op" href="${esc(traceHref)}" target="_blank" rel="noopener" title="RS 信号追溯" aria-label="追溯 ${label}">追溯</a>
-              <button type="button" class="rsa-op rsa-watchlist-one" data-code="${esc(code)}" data-name="${esc(name)}" data-perm="channel.watchlist.tab.default.btn.add" title="加入自选股" aria-label="${label} 加入自选">自选</button>
-            </div>
-          </td>
+          ${opsTd}
         </tr>`;
       })
       .join('');
@@ -235,8 +446,9 @@
     state.market = currentMarket();
     syncBoardWrap();
     const body = document.getElementById('rsaResultsBody');
+    const colspan = currentColSpan();
     if (body) {
-      body.innerHTML = '<tr><td colspan="13" class="empty-state">加载中…</td></tr>';
+      body.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">加载中…</td></tr>`;
     }
     const qs = buildQueryFixed().toString();
     const url = `${apiUrl('/api/analysis/rs-ratings')}?${qs}`;
@@ -248,7 +460,7 @@
       if (!resp.ok || data.success === false) {
         const msg = data.message || data.detail || `加载失败 ${resp.status}`;
         if (body) {
-          body.innerHTML = `<tr><td colspan="13" class="empty-state">${esc(msg)}</td></tr>`;
+          body.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">${esc(msg)}</td></tr>`;
         }
         toast(msg, 'error');
         state.loaded = false;
@@ -261,7 +473,11 @@
       state.page = Number(data.page) || state.page;
       state.pageSize = Number(data.page_size) || state.pageSize;
       state.asof = data.asof || null;
+      state.sectorSummary = Array.isArray(data.sector_summary) ? data.sector_summary : [];
+      state.conceptSummary = Array.isArray(data.concept_summary) ? data.concept_summary : [];
       state.loaded = true;
+      renderResonanceBar();
+      syncActiveScopeTag();
       renderRows(state.rows);
       renderPager();
       updateBatchBtn();
@@ -270,7 +486,7 @@
     } catch (e) {
       const msg = (e && e.message) || '网络错误';
       if (body) {
-        body.innerHTML = `<tr><td colspan="13" class="empty-state">${esc(msg)}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">${esc(msg)}</td></tr>`;
       }
       toast(msg, 'error');
     } finally {
@@ -485,9 +701,109 @@
     document.querySelectorAll('input[name="rsaMarket"]').forEach((radio) => {
       radio.addEventListener('change', () => {
         clearSelection();
+        state.industry = '';
+        state.conceptCode = '';
+        state.conceptName = '';
         syncBoardWrap();
+        syncActiveScopeTag();
         void load({ resetPage: true });
       });
+    });
+
+    document.getElementById('rsaCnToolsWrap')?.addEventListener('click', (e) => {
+      const pill = e.target.closest('.rsa-preset-pill');
+      if (pill) {
+        state.preset = pill.getAttribute('data-preset') || '';
+        document.querySelectorAll('.rsa-preset-pill').forEach((p) => {
+          p.classList.toggle('is-active', p === pill);
+        });
+        void load({ resetPage: true });
+        return;
+      }
+      const vbtn = e.target.closest('.rsa-view-btn');
+      if (vbtn) {
+        const mode = vbtn.getAttribute('data-view') === 'classic' ? 'classic' : 'pro';
+        if (state.viewMode !== mode) {
+          state.viewMode = mode;
+          document.querySelectorAll('.rsa-view-btn').forEach((b) => {
+            b.classList.toggle('is-active', b === vbtn);
+          });
+          renderRows(state.rows);
+        }
+      }
+    });
+
+    document.getElementById('rsaMinAmount')?.addEventListener('change', () => {
+      void load({ resetPage: true });
+    });
+    document.getElementById('rsaMaxBiasCb')?.addEventListener('change', () => {
+      void load({ resetPage: true });
+    });
+    document.getElementById('rsaShortHistCb')?.addEventListener('change', () => {
+      void load({ resetPage: true });
+    });
+
+    document.getElementById('rsaResonanceBar')?.addEventListener('click', (e) => {
+      const tab = e.target.closest('.rsa-res-tab');
+      if (tab) {
+        state.resonanceTab = tab.getAttribute('data-res-tab') === 'industry' ? 'industry' : 'concept';
+        document.querySelectorAll('.rsa-res-tab').forEach((t) => {
+          t.classList.toggle('is-active', t === tab);
+        });
+        renderResonanceBar();
+        return;
+      }
+      const chip = e.target.closest('.rsa-res-chip');
+      if (chip) {
+        const kind = chip.getAttribute('data-res-kind');
+        const val = chip.getAttribute('data-res-val') || '';
+        if (kind === 'industry') {
+          state.conceptCode = '';
+          state.conceptName = '';
+          state.industry = state.industry === val ? '' : val;
+        } else {
+          state.industry = '';
+          if (state.conceptCode === val) {
+            state.conceptCode = '';
+            state.conceptName = '';
+          } else {
+            state.conceptCode = val;
+            state.conceptName = chip.getAttribute('data-res-name') || val;
+          }
+        }
+        syncActiveScopeTag();
+        void load({ resetPage: true });
+      }
+    });
+
+    document.getElementById('rsaActiveScopeTag')?.addEventListener('click', (e) => {
+      if (!e.target.closest('.rsa-scope-clear')) return;
+      state.industry = '';
+      state.conceptCode = '';
+      state.conceptName = '';
+      syncActiveScopeTag();
+      void load({ resetPage: true });
+    });
+
+    document.getElementById('rsaTableHead')?.addEventListener('click', (e) => {
+      if (currentMarket() !== 'CN') return;
+      const target = e.target.closest('[data-sort]');
+      if (!target) return;
+      const key = target.getAttribute('data-sort');
+      if (!key) return;
+      if (state.sortBy === key) {
+        state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        state.sortBy = key;
+        state.sortDir = 'desc';
+      }
+      void load({ resetPage: true });
+    });
+
+    document.getElementById('rsaTableHead')?.addEventListener('change', (e) => {
+      if (e.target && e.target.id === 'rsaSelectAllCb') {
+        selectPage(!!e.target.checked);
+      }
     });
 
     document.getElementById('rsaQueryBtn')?.addEventListener('click', () => {

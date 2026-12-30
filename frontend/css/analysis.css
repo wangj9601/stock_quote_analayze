@@ -5595,3 +5595,42 @@ html.analysis-popup-window .analysis-tabs {
 .isa-table th, .isa-table td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--color-border, #e2e8f0); text-align: left; }
 .isa-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .isa-meta-row { display: flex; flex-wrap: wrap; gap: 0.65rem 1rem; align-items: baseline; }
+
+/* RS 工作台：策略栏、行业/概念共振条与 RPS 矩阵 */
+.rsa-cn-tools { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between; padding-top: .5rem; border-top: 1px dashed #e2e8f0; }
+.rsa-presets, .rsa-cn-extra-filters { display: flex; flex-wrap: wrap; gap: .45rem .65rem; align-items: center; }
+.rsa-tools-label { color: #64748b; font-size: .85rem; }
+.rsa-preset-pill, .rsa-view-btn, .rsa-res-tab, .rsa-res-chip {
+  padding: .3rem .68rem; font-size: .82rem; border-radius: 4px; border: 1px solid #cbd5e1;
+  background: transparent; color: #334155; cursor: pointer; transition: all .15s ease;
+}
+.rsa-preset-pill.is-active, .rsa-view-btn.is-active, .rsa-res-tab.is-active, .rsa-res-chip.is-active {
+  border-color: #2563eb; background: #eff6ff; color: #1d4ed8; font-weight: 600;
+}
+.rsa-input--sm { min-width: 110px; padding: .3rem .5rem; font-size: .84rem; }
+.rsa-check-opt { display: inline-flex; align-items: center; gap: .3rem; font-size: .84rem; cursor: pointer; color: #475569; }
+.rsa-view-switch { display: inline-flex; gap: 2px; margin-left: .25rem; }
+.rsa-resonance-bar { display: flex; flex-wrap: wrap; gap: .5rem .85rem; align-items: center; padding: .55rem .75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
+.rsa-res-tabs { display: inline-flex; gap: .35rem; flex-shrink: 0; }
+.rsa-res-chips { display: flex; flex-wrap: wrap; gap: .35rem .45rem; align-items: center; }
+.rsa-res-pct { opacity: .75; font-size: .78rem; margin-left: 2px; }
+.rsa-res-empty { color: #94a3b8; font-size: .82rem; }
+.rsa-active-scope { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem; border-radius: 4px; background: #eff6ff; border: 1px solid #93c5fd; color: #1d4ed8; font-size: .82rem; }
+.rsa-scope-clear { border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 700; padding: 0 2px; }
+.rsa-sortable, .rsa-rps-hlink { cursor: pointer; user-select: none; }
+.rsa-sortable.is-sorted, .rsa-rps-hlink.is-sorted { color: #1d4ed8; }
+.rsa-rps-matrix { display: inline-flex; align-items: center; gap: 4px; }
+.rsa-rps-chip { display: inline-block; min-width: 24px; text-align: center; padding: 1px 4px; border-radius: 3px; font-size: .78rem; font-variant-numeric: tabular-nums; background: #f1f5f9; color: #334155; }
+.rsa-rps-chip--hot { background: #fee2e2; color: #b91c1c; font-weight: 700; }
+.rsa-rps-chip--strong { background: #ffedd5; color: #c2410c; font-weight: 600; }
+.rsa-rps-chip--weak { color: #94a3b8; }
+.rsa-rps-chip--na { color: #94a3b8; background: transparent; }
+.rsa-delta { font-size: .72rem; margin-left: 4px; font-weight: 600; }
+.rsa-delta--up { color: #dc2626; }
+.rsa-delta--down { color: #16a34a; }
+.rsa-delta--flat { color: #94a3b8; }
+.rsa-name-cell { display: flex; align-items: center; gap: 6px; }
+.rsa-ind-tag { font-size: .74rem; padding: 1px 5px; border-radius: 3px; background: #f1f5f9; color: #475569; }
+.rsa-bias-buy { color: #16a34a; font-weight: 600; }
+.rsa-bias-high { color: #d97706; font-weight: 600; }
+.rsa-dd-val { color: #64748b; font-size: .8rem; }

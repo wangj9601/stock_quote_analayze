@@ -53,8 +53,9 @@ def preload_raw_bars(
     lookback_calendar_days: int,
     batch_size: int = 500,
     quotes_table: str = QUOTES_TABLE_CN,
+    include_amount: bool = False,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """批量预加载不复权 bars：[{date, close}, ...] 升序。"""
+    """批量预加载不复权 bars：[{date, close(, amount)}, ...] 升序。"""
     if not codes:
         return {}
     table = str(quotes_table or QUOTES_TABLE_CN).strip()
@@ -65,9 +66,10 @@ def preload_raw_bars(
         - dt.timedelta(days=lookback_calendar_days)
     ).strftime("%Y-%m-%d")
     out: Dict[str, List[Dict[str, Any]]] = {}
+    select_cols = "code, date, close, amount" if include_amount else "code, date, close"
     stmt = text(
         f"""
-        SELECT code, date, close
+        SELECT {select_cols}
         FROM {table}
         WHERE code IN :codes
           AND date >= :min_date
@@ -83,7 +85,8 @@ def preload_raw_bars(
             stmt,
             {"codes": batch, "min_date": min_date, "trade_date": trade_date[:10]},
         ).fetchall()
-        for code, d, close in rows:
+        for row in rows:
+            code, d, close = row[0], row[1], row[2]
             c = str(code).strip()
             bd = _parse_date(d)
             try:
@@ -92,7 +95,14 @@ def preload_raw_bars(
                 continue
             if bd is None or px <= 0:
                 continue
-            out.setdefault(c, []).append({"date": bd, "close": px})
+            item: Dict[str, Any] = {"date": bd, "close": px}
+            if include_amount:
+                amt = row[3]
+                try:
+                    item["amount"] = float(amt) if amt is not None else None
+                except (TypeError, ValueError):
+                    item["amount"] = None
+            out.setdefault(c, []).append(item)
     return out
 
 
@@ -258,6 +268,71 @@ def build_qfq_close_map(
         skipped_qfq_fail,
     )
     return qfq_map, stats
+
+
+def build_qfq_close_and_amount_map(
+    session: Session,
+    codes: Sequence[str],
+    trade_date: str,
+    *,
+    lookback_calendar_days: int,
+    batch_size: int = 500,
+    quotes_table: str = QUOTES_TABLE_CN,
+    preferred_sources: Sequence[str] = PREFERRED_SOURCES,
+) -> Tuple[Dict[str, List[float]], Dict[str, List[Optional[float]]], Dict[str, int]]:
+    """
+    返回 (code -> 前复权收盘升序, code -> 成交额升序(元), 统计)。
+    无行情或无因子的代码不会出现在 qfq_map 中。
+    """
+    raw = preload_raw_bars(
+        session,
+        codes,
+        trade_date,
+        lookback_calendar_days=lookback_calendar_days,
+        batch_size=batch_size,
+        quotes_table=quotes_table,
+        include_amount=True,
+    )
+    factors = preload_adj_factors(
+        session,
+        list(raw.keys()),
+        batch_size=batch_size,
+        preferred_sources=preferred_sources,
+    )
+    qfq_map: Dict[str, List[float]] = {}
+    amount_map: Dict[str, List[Optional[float]]] = {}
+    skipped_no_factor = 0
+    skipped_qfq_fail = 0
+    for code, bars in raw.items():
+        fac = factors.get(code)
+        if not fac:
+            skipped_no_factor += 1
+            continue
+        series = apply_qfq_closes(bars, fac)
+        if not series:
+            skipped_qfq_fail += 1
+            continue
+        qfq_map[code] = series
+        amount_map[code] = [b.get("amount") for b in bars]
+    stats = {
+        "raw_codes": len(raw),
+        "factor_codes": len(factors),
+        "qfq_codes": len(qfq_map),
+        "skipped_no_factor": skipped_no_factor,
+        "skipped_qfq_fail": skipped_qfq_fail,
+        "quotes_table": quotes_table,
+    }
+    logger.info(
+        "RS qfq+amount preload trade_date=%s table=%s raw=%s factors=%s qfq=%s no_factor=%s fail=%s",
+        trade_date,
+        quotes_table,
+        stats["raw_codes"],
+        stats["factor_codes"],
+        stats["qfq_codes"],
+        skipped_no_factor,
+        skipped_qfq_fail,
+    )
+    return qfq_map, amount_map, stats
 
 
 def build_qfq_close_map_hk(

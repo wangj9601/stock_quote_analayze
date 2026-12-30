@@ -8,6 +8,15 @@ from typing import Dict, List, Optional, Tuple
 RS_WINDOWS: Tuple[int, ...] = (63, 126, 189, 252)
 RS_WEIGHTS: Tuple[float, ...] = (0.4, 0.2, 0.2, 0.2)
 
+# A 股多周期独立 RPS 与技术因子参数（仅 CN 使用）
+RPS_WINDOWS: Tuple[int, ...] = (20, 50, 120)
+RPS_MIN_BARS_SHORT = 60  # 有效前复权收盘根数 >= 60 才进入 rps_20 / rps_50 排名
+RPS_MIN_BARS_120 = 121   # rps_120 需 >= 120 + 1 根
+AVG_AMOUNT_WINDOW = 20
+AVG_AMOUNT_MIN_DAYS = 10
+BIAS_WINDOW = 20
+DRAWDOWN_WINDOW = 250
+
 # 相对候选池的有效 RS_Raw 覆盖率；低于此值不发布 1–99 评级
 COVERAGE_THRESHOLD = 0.90
 # 港股：分母用「已有前复权序列」的股票数（无因子无法入评，不宜与全日候选硬比 90%）

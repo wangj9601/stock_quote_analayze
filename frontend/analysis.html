@@ -722,6 +722,40 @@
                                 </div>
                                 <button type="button" class="btn btn-primary" id="rsaQueryBtn" data-perm="channel.analyze.tab.rs.btn.query">查询</button>
                             </div>
+                            <div class="rsa-cn-tools" id="rsaCnToolsWrap">
+                                <div class="rsa-presets" role="group" aria-label="快捷观察池">
+                                    <span class="rsa-tools-label">观察池</span>
+                                    <button type="button" class="rsa-preset-pill is-active" data-preset="">全部排名</button>
+                                    <button type="button" class="rsa-preset-pill" data-preset="startup" title="RPS20≥85 且 RPS50≥75 且 10日RPS20提升≥10">🔥 主线启动</button>
+                                    <button type="button" class="rsa-preset-pill" data-preset="uptrend_pullback" title="综合RS≥85 且 20日乖离率在 -3%~+5%">🎯 强势回踩</button>
+                                    <button type="button" class="rsa-preset-pill" data-preset="resonance" title="RPS20 / RPS50 / RPS120 均≥85">🚀 三线共振</button>
+                                </div>
+                                <div class="rsa-cn-extra-filters">
+                                    <select id="rsaMinAmount" class="rsa-input rsa-input--sm" title="近20日日均成交额门槛" aria-label="20日均额">
+                                        <option value="">20日均额（不限）</option>
+                                        <option value="300000000">均额 ≥ 3亿</option>
+                                        <option value="500000000">均额 ≥ 5亿</option>
+                                        <option value="1000000000">均额 ≥ 10亿</option>
+                                    </select>
+                                    <label class="rsa-check-opt" title="过滤20日均线乖离率超过15%的高位标的">
+                                        <input type="checkbox" id="rsaMaxBiasCb"> 排除高乖离(&gt;15%)
+                                    </label>
+                                    <label class="rsa-check-opt" title="包含有效K线60~252根的次新股（仅含RPS，综合RS为空）">
+                                        <input type="checkbox" id="rsaShortHistCb"> 包含次新(60~252日)
+                                    </label>
+                                    <div class="rsa-view-switch" role="group" aria-label="列表视图">
+                                        <button type="button" class="rsa-view-btn is-active" data-view="pro">实战视图</button>
+                                        <button type="button" class="rsa-view-btn" data-view="classic">经典视图</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="rsa-resonance-bar" id="rsaResonanceBar" hidden>
+                                <div class="rsa-res-tabs" role="tablist" aria-label="主线共振维度">
+                                    <button type="button" class="rsa-res-tab is-active" data-res-tab="concept">概念共振</button>
+                                    <button type="button" class="rsa-res-tab" data-res-tab="industry">行业共振</button>
+                                </div>
+                                <div class="rsa-res-chips" id="rsaResonanceChips"></div>
+                            </div>
                             <div class="rsa-actions">
                                 <div class="rsa-actions-group">
                                     <button type="button" class="btn btn-secondary" id="rsaSelectPageBtn" title="全选当前页">全选本页</button>
@@ -731,12 +765,13 @@
                                     <button type="button" class="btn btn-primary" id="rsaBatchAnalyzeBtn" data-perm="channel.analyze.tab.rs.btn.batch" title="对新标签批量打开个股分析" disabled>批量个股分析</button>
                                     <button type="button" class="btn btn-secondary" id="rsaBatchWatchlistBtn" data-perm="channel.watchlist.tab.default.btn.add" title="将勾选股票批量加入自选股" disabled>加入自选</button>
                                 </div>
+                                <span id="rsaActiveScopeTag" class="rsa-active-scope" hidden></span>
                                 <span id="rsaMeta" class="rsa-meta" aria-live="polite">尚未查询</span>
                             </div>
                         </div>
                         <div class="rsa-table-wrap">
                             <table class="rsa-table results-table">
-                                <thead>
+                                <thead id="rsaTableHead">
                                     <tr>
                                         <th class="rsa-col-check"><input type="checkbox" id="rsaSelectAllCb" title="全选/取消全选本页" aria-label="全选本页"></th>
                                         <th class="rsa-num">RS</th>

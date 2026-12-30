@@ -1463,6 +1463,72 @@ body.ops-map[data-channel="analyze"] .rsa-op--primary:hover:not(:disabled) {
     background: rgba(201, 162, 39, 0.2);
 }
 
+body.ops-map[data-channel="analyze"] .rsa-cn-tools {
+    border-top-color: var(--color-border);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-tools-label,
+body.ops-map[data-channel="analyze"] .rsa-check-opt,
+body.ops-map[data-channel="analyze"] .rsa-dd-val {
+    color: var(--ops-ink-muted) !important;
+}
+
+body.ops-map[data-channel="analyze"] .rsa-preset-pill,
+body.ops-map[data-channel="analyze"] .rsa-view-btn,
+body.ops-map[data-channel="analyze"] .rsa-res-tab,
+body.ops-map[data-channel="analyze"] .rsa-res-chip {
+    color: var(--ops-ink);
+    border-color: rgba(217, 226, 236, 0.24);
+    background: transparent;
+}
+
+body.ops-map[data-channel="analyze"] .rsa-preset-pill.is-active,
+body.ops-map[data-channel="analyze"] .rsa-view-btn.is-active,
+body.ops-map[data-channel="analyze"] .rsa-res-tab.is-active,
+body.ops-map[data-channel="analyze"] .rsa-res-chip.is-active,
+body.ops-map[data-channel="analyze"] .rsa-active-scope {
+    color: var(--ops-gold);
+    border-color: var(--ops-gold);
+    background: var(--ops-overlay-film);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-resonance-bar {
+    background: rgba(255, 255, 255, 0.02);
+    border-color: var(--color-border);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-sortable.is-sorted,
+body.ops-map[data-channel="analyze"] .rsa-rps-hlink.is-sorted {
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-rps-chip,
+body.ops-map[data-channel="analyze"] .rsa-ind-tag {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ops-ink);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-rps-chip--hot {
+    background: rgba(220, 38, 38, 0.24);
+    color: #fca5a5;
+}
+
+body.ops-map[data-channel="analyze"] .rsa-rps-chip--strong {
+    background: rgba(201, 162, 39, 0.22);
+    color: var(--ops-gold);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-rps-chip--weak,
+body.ops-map[data-channel="analyze"] .rsa-rps-chip--na {
+    color: var(--ops-ink-muted);
+}
+
+body.ops-map[data-channel="analyze"] .rsa-delta--up { color: var(--color-rise); }
+body.ops-map[data-channel="analyze"] .rsa-delta--down { color: var(--color-fall); }
+body.ops-map[data-channel="analyze"] .rsa-bias-buy { color: var(--color-fall); }
+body.ops-map[data-channel="analyze"] .rsa-bias-high { color: var(--ops-gold); }
+
+
 body.ops-map[data-channel="analyze"] .rsa-op.is-added {
     color: var(--ops-ink-muted);
     border-color: transparent;
