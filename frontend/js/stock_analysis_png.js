@@ -240,7 +240,8 @@
     if (!host || typeof host.hasExportableResult !== 'function' || !host.hasExportableResult()) {
       throw new Error('请先完成个股分析再导出');
     }
-    const root = document.getElementById('ssaExportRoot');
+    const rootId = (host && host.pngRootId) || 'ssaExportRoot';
+    const root = document.getElementById(rootId);
     if (!root) throw new Error('未找到分析结果区域');
     const prevDetails = setDetailsOpen(root, true);
     try {

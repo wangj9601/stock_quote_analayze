@@ -81,11 +81,12 @@ assert(analysisJs.includes('board-signals/observe') || analysisJs.includes('/api
 });
 assert(screeningHtml.includes('data-strategy="canslim"') && screeningHtml.includes('创业板中线'), '选股页应露出经典策略胶囊');
 
-// P1 分析入口
+// P1 分析入口（三合一指数分析：顶层 index-ai + 二级大盘/行业/概念子栏）
 assert(analysisHtml.includes('data-tab="stock-ai"') && analysisHtml.includes('data-tab="index-ai"'), '分析频道应有个股/指数入口');
-assert(analysisHtml.includes('industry-index') && analysisHtml.includes('concept-index'), '分析频道应有行业/概念入口');
-assert(analysisHtml.includes('technical') && analysisHtml.includes('report'), '分析频道应有技术工具与分析报告');
-assert(analysisJs.includes('/api/analysis/levels/') || analysisJs.includes('/api/quotes/history'), '技术工具或报告应请求对应接口');
+assert(analysisHtml.includes('channel.analyze.tab.industry_index') && analysisHtml.includes('channel.analyze.tab.concept_index'), '指数入口应覆盖行业/概念权限');
+assert(analysisJs.includes('data-ik="industry"') && analysisJs.includes('data-ik="concept"'), '指数分析二级子栏应包含行业/概念切换');
+assert(analysisHtml.includes('technical') && !analysisHtml.includes('data-tab="report"'), '分析频道应保留技术工具并已移除无价值的分析报告');
+assert(analysisJs.includes('/api/analysis/levels/'), '技术工具应请求关位接口');
 
 // P1 自选分组
 assert(watchlistHtml.includes('mWlManageBtn') || watchlistJs.includes('管理分组'), '自选应能管理分组');

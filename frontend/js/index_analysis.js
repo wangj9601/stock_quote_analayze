@@ -8,14 +8,22 @@
         { code: '399001', name: '深证成指' },
         { code: '399006', name: '创业板指' },
         { code: '000300', name: '沪深300' },
+        { code: '000016', name: '上证50' },
+        { code: '000905', name: '中证500' },
+        { code: '000852', name: '中证1000' },
+        { code: '000688', name: '科创50' },
     ];
 
     const IndexAnalysis = {
         API_BASE_URL: (typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : ''),
+        QUICK_INDICES,
+        pngRootId: 'isaExportRoot',
         lastBundle: null,
         lastCode: '',
         lastName: '',
         _bound: false,
+        _reqSeq: 0,
+        _abortController: null,
 
         init() {
             if (this._bound) return;
@@ -90,15 +98,33 @@
             await this.run({ code, date, useRealtime: !!useRealtime });
         },
 
+        abortRunning() {
+            this._reqSeq += 1;
+            if (this._abortController) {
+                try { this._abortController.abort(); } catch (_) { /* ignore */ }
+                this._abortController = null;
+            }
+            this._setBusy(false);
+        },
+
         async run(opts) {
             const options = opts || {};
             const code = String(options.code || '').trim();
             if (!code) throw new Error('缺少指数代码');
             const date = options.date || '';
             const useRealtime = !!options.useRealtime;
+            this.abortRunning();
+            const seq = this._reqSeq;
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            this._abortController = ctrl;
             this._setBusy(true);
             try {
-                const data = await this.fetchBundle(code, { date, useRealtime });
+                const data = await this.fetchBundle(code, {
+                    date,
+                    useRealtime,
+                    signal: ctrl ? ctrl.signal : undefined,
+                });
+                if (seq !== this._reqSeq) return;
                 this.lastBundle = data;
                 this.lastCode = (data.index && data.index.code) || code;
                 this.lastName = (data.index && data.index.name) || '';
@@ -108,13 +134,18 @@
                     CommonUtils.showToast(`${this.lastName || this.lastCode} 分析完成`, 'success');
                 }
             } catch (e) {
+                if (e && e.name === 'AbortError') return;
+                if (seq !== this._reqSeq) return;
                 console.error('[IndexAnalysis]', e);
                 if (typeof CommonUtils !== 'undefined' && CommonUtils.showToast) {
                     CommonUtils.showToast(e.message || '分析失败，请稍后重试', 'error');
                 }
                 this._enableExport(false);
             } finally {
-                this._setBusy(false);
+                if (seq === this._reqSeq) {
+                    this._abortController = null;
+                    this._setBusy(false);
+                }
             }
         },
 
@@ -124,8 +155,10 @@
             if (options.date && !options.useRealtime) q.set('date', String(options.date).slice(0, 10));
             if (options.useRealtime) q.set('use_realtime', 'true');
             const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
+            const fetchOpts = options.signal ? { signal: options.signal } : undefined;
             const resp = await fetchFn(
-                `${this.API_BASE_URL}/api/analysis/index-analysis-bundle?${q.toString()}`
+                `${this.API_BASE_URL}/api/analysis/index-analysis-bundle?${q.toString()}`,
+                fetchOpts
             );
             const payload = await resp.json().catch(() => ({}));
             if (!resp.ok || !payload.success) {
@@ -171,32 +204,16 @@
                 if (typeof CommonUtils !== 'undefined') CommonUtils.showToast('PNG 导出组件未加载', 'error');
                 return;
             }
-            // 临时把导出根节点 id 对齐个股 PNG（StockAnalysisPng 固定读 ssaExportRoot）
-            const isaRoot = document.getElementById('isaExportRoot');
-            const ssaRoot = document.getElementById('ssaExportRoot');
-            let swapped = false;
             try {
-                if (isaRoot && (!ssaRoot || ssaRoot !== isaRoot)) {
-                    isaRoot.id = 'ssaExportRoot';
-                    if (ssaRoot) ssaRoot.id = 'isaExportRoot__tmp';
-                    swapped = true;
-                }
-                const host = {
+                const name = await StockAnalysisPng.exportFromHost({
+                    pngRootId: 'isaExportRoot',
                     hasExportableResult: () => this.hasExportableResult(),
                     pngFilename: () => this.pngFilename(),
-                };
-                const name = await StockAnalysisPng.exportFromHost(host);
+                });
                 if (typeof CommonUtils !== 'undefined') CommonUtils.showToast(`已导出 ${name}`, 'success');
             } catch (e) {
                 console.error(e);
                 if (typeof CommonUtils !== 'undefined') CommonUtils.showToast(e.message || 'PNG 导出失败', 'error');
-            } finally {
-                if (swapped) {
-                    const a = document.getElementById('ssaExportRoot');
-                    const b = document.getElementById('isaExportRoot__tmp');
-                    if (a) a.id = 'isaExportRoot';
-                    if (b) b.id = 'ssaExportRoot';
-                }
             }
         },
 
@@ -219,10 +236,16 @@
         },
 
         _setBusy(busy) {
-            ['isaAnalyzeBtn', 'isaRealtimeAnalyzeBtn'].forEach((id) => {
-                const el = document.getElementById(id);
-                if (el) el.disabled = !!busy;
-            });
+            const a = document.getElementById('isaAnalyzeBtn');
+            const r = document.getElementById('isaRealtimeAnalyzeBtn');
+            if (a) {
+                a.disabled = !!busy;
+                a.textContent = busy ? '分析中…' : '分析';
+            }
+            if (r) {
+                r.disabled = !!busy;
+                r.textContent = busy ? '分析中…' : '实时分析';
+            }
         },
 
         _enableExport(on) {

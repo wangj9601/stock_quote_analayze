@@ -63,7 +63,6 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.analyze.tab.market", "name": "市场分析", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 10},
     {"code": "channel.analyze.tab.technical", "name": "技术工具", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 20},
     {"code": "channel.analyze.tab.strategy", "name": "投资策略", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 30},
-    {"code": "channel.analyze.tab.report", "name": "分析报告", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 40},
     {"code": "channel.analyze.tab.stock_ai", "name": "个股分析", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 50},
     {"code": "channel.analyze.tab.index", "name": "指数分析", "level": 2, "parent_code": "channel.analyze", "channel_code": "analyze", "sort_order": 51},
     {"code": "channel.analyze.tab.index.btn.analyze", "name": "指数分析执行", "level": 3, "parent_code": "channel.analyze.tab.index", "channel_code": "analyze", "sort_order": 10},
@@ -88,6 +87,7 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.analyze.tab.board.btn.observe", "name": "加入交易观察", "level": 3, "parent_code": "channel.analyze.tab.board", "channel_code": "analyze", "sort_order": 20},
     {"code": "channel.analyze.tab.board.btn.gms_watchlist", "name": "加入GMS策略观察股", "level": 3, "parent_code": "channel.analyze.tab.board", "channel_code": "analyze", "sort_order": 25},
     {"code": "channel.analyze.tab.leader_mid.btn.run", "name": "查询龙头中军命中", "level": 3, "parent_code": "channel.analyze.tab.leader_mid", "channel_code": "analyze", "sort_order": 10},
+    {"code": "channel.analyze.tab.leader_mid.btn.observe", "name": "加入交易观察", "level": 3, "parent_code": "channel.analyze.tab.leader_mid", "channel_code": "analyze", "sort_order": 15},
     {"code": "channel.analyze.tab.leader_mid.btn.gms_watchlist", "name": "加入GMS策略观察股", "level": 3, "parent_code": "channel.analyze.tab.leader_mid", "channel_code": "analyze", "sort_order": 20},
     {"code": "channel.analyze.tab.market.btn.gate_compute", "name": "重算板块闸门与候选", "level": 3, "parent_code": "channel.analyze.tab.market", "channel_code": "analyze", "sort_order": 10},
     {"code": "channel.analyze.tab.market.btn.observe_adopt", "name": "采纳行业观察池候选", "level": 3, "parent_code": "channel.analyze.tab.market", "channel_code": "analyze", "sort_order": 20},
@@ -97,7 +97,6 @@ PERMISSION_REGISTRY: List[Dict[str, Any]] = [
     {"code": "channel.analyze.tab.technical.btn.calc_qfq", "name": "按前复权计算支撑压力", "level": 3, "parent_code": "channel.analyze.tab.technical", "channel_code": "analyze", "sort_order": 30},
     {"code": "channel.analyze.tab.technical.btn.pattern", "name": "形态识别-个股", "level": 3, "parent_code": "channel.analyze.tab.technical", "channel_code": "analyze", "sort_order": 40},
     {"code": "channel.analyze.tab.technical.btn.pattern_scan", "name": "形态识别-扫描", "level": 3, "parent_code": "channel.analyze.tab.technical", "channel_code": "analyze", "sort_order": 45},
-    {"code": "channel.analyze.tab.report.btn.export", "name": "导出报告", "level": 3, "parent_code": "channel.analyze.tab.report", "channel_code": "analyze", "sort_order": 10},
 
     # ── 二级：个人中心标签页 ──
     {"code": "channel.profile.tab.overview", "name": "投资概况", "level": 2, "parent_code": "channel.profile", "channel_code": "profile", "sort_order": 10},
@@ -124,6 +123,14 @@ ADMIN_ONLY_PERMISSION_CODES = frozenset(
     {
         "channel.analyze.tab.market.btn.gate_compute",
         "channel.analyze.tab.market.btn.observe_adopt",
+    }
+)
+
+# 已彻底下线移除的权限码：sync/ensure 时自动停用（is_active=False）并从内置角色剥离，避免旧库残留
+DEPRECATED_PERMISSION_CODES = frozenset(
+    {
+        "channel.analyze.tab.report",
+        "channel.analyze.tab.report.btn.export",
     }
 )
 

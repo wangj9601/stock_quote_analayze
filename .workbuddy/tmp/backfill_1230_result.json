@@ -1,0 +1,16 @@
+{
+  "run_at": "2026-12-31T13:05:40",
+  "quotes": {
+    "20261230": {
+      "success": true,
+      "elapsed_s": 276.6
+    }
+  },
+  "indicators": {
+    "20261230": {
+      "success": true,
+      "result": "{'total': 5577, 'success': 5576, 'skipped': 1, 'failed': 0, 'ma_written': 5576, 'mavol_written': 5576, 'details': []}",
+      "elapsed_s": 65.2
+    }
+  }
+}

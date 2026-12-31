@@ -23,7 +23,8 @@
         rsTotal: 0,
         techCode: '',
         leaderBoardCode: '',
-        leaderBoardName: ''
+        leaderBoardName: '',
+        indexKind: 'market'
     };
     var reviewObserved = {};
     var flowChartCtrl = null;
@@ -157,8 +158,18 @@
                             '<a class="m-chip" style="flex:1" href="/m/board_detail.html?code=' + encodeURIComponent(code) +
                                 '&name=' + encodeURIComponent(name) + '&kind=' + encodeURIComponent(subState.boardKind) +
                                 '&board_code_source=tonghuashun">板块详情</a>' +
+                            '<button type="button" class="m-chip m-ana-leader" style="flex:1">龙头中军</button>' +
                             '<button type="button" class="m-chip m-ana-signal" style="flex:1">策略信号</button>' +
                         '</div>';
+                    card.querySelector('.m-ana-leader').addEventListener('click', function () {
+                        if (!code) {
+                            if (win.MUI && win.MUI.toast) win.MUI.toast('缺少板块代码');
+                            return;
+                        }
+                        subState.leaderBoardCode = code;
+                        subState.leaderBoardName = name;
+                        loadModule('leader-mid');
+                    });
                     card.querySelector('.m-ana-signal').addEventListener('click', function () {
                         openBoardSignalsDrawer(name, code, subState.boardKind);
                     });
@@ -1409,23 +1420,87 @@
         doc.getElementById('mAnaStockGo').addEventListener('click', go);
     }
 
+    var MOBILE_QUICK_INDICES = [
+        { code: '000001', name: '上证' },
+        { code: '399001', name: '深成' },
+        { code: '399006', name: '创业板' },
+        { code: '000300', name: '沪深300' },
+        { code: '000016', name: '上证50' },
+        { code: '000905', name: '中证500' },
+        { code: '000852', name: '中证1000' },
+        { code: '000688', name: '科创50' }
+    ];
+
+    function renderIndexSubBar(activeKind) {
+        var sub = renderSubBar(
+            '<button type="button" class="m-chip' + (activeKind === 'market' ? ' active' : '') + '" data-ik="market" data-perm="channel.analyze.tab.index">大盘宽基</button>' +
+            '<button type="button" class="m-chip' + (activeKind === 'industry' ? ' active' : '') + '" data-ik="industry" data-perm="channel.analyze.tab.industry_index">行业指数</button>' +
+            '<button type="button" class="m-chip' + (activeKind === 'concept' ? ' active' : '') + '" data-ik="concept" data-perm="channel.analyze.tab.concept_index">概念指数</button>'
+        );
+        sub.querySelectorAll('[data-ik]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                subState.indexKind = b.getAttribute('data-ik') || 'market';
+                loadModule('index-ai');
+            });
+        });
+        if (win.PermissionEngine && typeof win.PermissionEngine.applyToPage === 'function') {
+            try { win.PermissionEngine.applyToPage(); } catch (_) {}
+        }
+    }
+
+    function resolveMobileIndexKind(preferred) {
+        var order = [
+            { kind: 'market', perm: 'channel.analyze.tab.index' },
+            { kind: 'industry', perm: 'channel.analyze.tab.industry_index' },
+            { kind: 'concept', perm: 'channel.analyze.tab.concept_index' }
+        ];
+        var pe = win.PermissionEngine;
+        var hasPerm = function (code) {
+            if (!pe || typeof pe.has !== 'function') return true;
+            if (!pe._initialized && (!pe.permissions || !pe.permissions.size)) return true;
+            return !!pe.has(code);
+        };
+        var allowed = order.filter(function (o) { return hasPerm(o.perm); });
+        if (!allowed.length) return preferred || 'market';
+        var hit = allowed.find(function (o) { return o.kind === preferred; });
+        return hit ? hit.kind : allowed[0].kind;
+    }
+
     async function loadIndexAi(box) {
-        renderSubBar('');
+        var rawKind = subState.indexKind === 'industry' || subState.indexKind === 'concept' ? subState.indexKind : 'market';
+        var kind = resolveMobileIndexKind(rawKind);
+        subState.indexKind = kind;
+        renderIndexSubBar(kind);
+        if (kind === 'industry' || kind === 'concept') {
+            return loadBoardIndexAi(box, kind, true);
+        }
+        var quickHtml = MOBILE_QUICK_INDICES.map(function (it) {
+            return '<button type="button" class="m-chip" data-idx-code="' + it.code + '">' + esc(it.name) + '</button>';
+        }).join('');
         box.innerHTML =
             '<div class="m-card">' +
-                '<div class="m-card-title" style="margin-bottom:8px;">指数分析</div>' +
+                '<div class="m-card-title" style="margin-bottom:8px;">大盘宽基指数</div>' +
+                '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;" id="mAnaQuickIdx">' + quickHtml + '</div>' +
                 '<div class="m-field"><label class="m-label">指数代码</label>' +
-                '<input class="m-input" id="mAnaIndexQuery" placeholder="如 000001" value="000001"></div>' +
+                '<input class="m-input" id="mAnaIndexQuery" placeholder="如 000001、000300" value="000001"></div>' +
                 '<button type="button" class="m-btn m-btn-gold m-btn-block" id="mAnaIndexGo">打开指数分析</button>' +
             '</div>';
+        box.querySelectorAll('#mAnaQuickIdx [data-idx-code]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var c = btn.getAttribute('data-idx-code') || '000001';
+                var inp = doc.getElementById('mAnaIndexQuery');
+                if (inp) inp.value = c;
+                win.location.href = '/m/index_detail.html?code=' + encodeURIComponent(c);
+            });
+        });
         doc.getElementById('mAnaIndexGo').addEventListener('click', function () {
             var q = (doc.getElementById('mAnaIndexQuery').value || '000001').trim();
             win.location.href = '/m/index_detail.html?code=' + encodeURIComponent(q);
         });
     }
 
-    async function loadBoardIndexAi(box, kind) {
-        renderSubBar('');
+    async function loadBoardIndexAi(box, kind, keepSubBar) {
+        if (!keepSubBar) renderIndexSubBar(kind);
         win.MUI.renderSkeleton(box, 5, 'cards');
         try {
             var listUrl = kind === 'concept'
@@ -1521,31 +1596,20 @@
         });
     }
 
-    async function loadReport(box) {
-        renderSubBar('');
-        win.MUI.renderSkeleton(box, 4, 'cards');
-        try {
-            var res = await win.MApi.get('/api/market_review/daily?trade_date=' + encodeURIComponent(subState.reviewDate), { skipRedirect: true });
-            var d = (res && res.data) ? res.data : res;
-            if (!d || typeof d !== 'object') {
-                win.MUI.renderEmpty(box, '暂无分析报告');
-                return;
-            }
-            box.innerHTML = textCard('复盘报告', d.viewpoint_md || '') + textCard('操作建议', d.advice_md || '') +
-                '<a class="m-btn m-btn-ghost m-btn-block" href="/m/analysis.html?tab=market-review">查看完整每日复盘</a>';
-        } catch (err) {
-            win.MUI.renderError(box, err.message, function () { loadModule('report'); });
-        }
-    }
-
     var TAB_ALIASES = {
-        'industry-index-ai': 'industry-index',
-        'concept-index-ai': 'concept-index',
-        'technical-tools': 'technical',
-        'reports': 'report'
+        'industry-index-ai': 'index-ai',
+        'concept-index-ai': 'index-ai',
+        'industry-index': 'index-ai',
+        'concept-index': 'index-ai',
+        'technical-tools': 'technical'
     };
 
     function loadModule(tab) {
+        if (tab === 'industry-index' || tab === 'industry-index-ai') {
+            subState.indexKind = 'industry';
+        } else if (tab === 'concept-index' || tab === 'concept-index-ai') {
+            subState.indexKind = 'concept';
+        }
         tab = TAB_ALIASES[tab] || tab;
         currentTab = tab;
         var activeBtn = null;
@@ -1571,7 +1635,6 @@
         if (tab === 'market-review') return loadDailyReview(box);
         if (tab === 'rs-rating') return loadRsRating(box);
         if (tab === 'technical') return loadTechnical(box);
-        if (tab === 'report') return loadReport(box);
         return loadBoardAnalysis(box);
     }
 

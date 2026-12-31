@@ -1901,6 +1901,24 @@ def collect_leader_mid_strategy_hits(
             }
         )
 
+    gate_codes = list(
+        dict.fromkeys(
+            _norm_code(c)
+            for c in (rpe_board_codes or board_meta.get("selected_board_codes") or [])
+            if _norm_code(c)
+        )
+    )
+    board_meta["gates_by_code"] = (
+        _load_board_gates_by_code(
+            db,
+            board_kind=kind,
+            board_code_source=board_code_source or "tonghuashun",
+            board_codes=gate_codes,
+        )
+        if gate_codes
+        else {}
+    )
+
     return {
         "board": board_meta,
         "role_count": len(items),

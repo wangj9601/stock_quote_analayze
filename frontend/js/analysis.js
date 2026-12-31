@@ -6,10 +6,11 @@ const AnalysisPage = {
     _booted: {},
     _tabSeq: 0,
 
-    /** 非默认 Tab 的脚本。板块分析留在 HTML 里同步加载。 */
+    /** 非默认 Tab / 非默认模式引擎的按需懒加载脚本。默认模式（聚焦龙头中军）随首屏同步加载。 */
     TAB_SCRIPTS: {
-        'leader-mid': [
-            'js/leader_mid_analysis.js?v=20261229-lm-p2',
+        'board-full-engine': [
+            'js/board_analysis_pdf.js?v=20261231-bw-merge',
+            'js/board_analysis.js?v=20261231-bw-merge',
         ],
         'stock-ai': [
             'js/echarts.min.js',
@@ -26,37 +27,15 @@ const AnalysisPage = {
             'js/stock_multi_strategy.js?v=20261127-rs-cov',
         ],
         'index-ai': [
-            'js/kde_levels_tool.js?v=20261015-idxlv',
-            'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20261213-smc-zone',
-            'js/gann_trend_tool.js?v=20260917c',
-            'js/stock_trade_plan.js?v=20261228-trash-detail',
-            'js/stock_analysis_png.js',
-            'js/index_analysis_pdf.js?v=20261116-iia',
-            'js/pa_analysis_view.js?v=20261116-iia',
-            'js/index_analysis.js?v=20261116-iia',
-        ],
-        'industry-index-ai': [
-            'js/kde_levels_tool.js?v=20261116-iia',
-            'js/pattern_tool.js?v=20260921d',
-            'js/market_structure_tool.js?v=20261213-smc-zone',
-            'js/gann_trend_tool.js?v=20260917c',
-            'js/stock_analysis_png.js',
-            'js/index_analysis_pdf.js?v=20261119-flow',
-            'js/pa_analysis_view.js?v=20261116-iia',
-            'js/board_flow_focus.js?v=20261119-flow2',
-            'js/industry_index_analysis.js?v=20261119-pick',
-        ],
-        'concept-index-ai': [
             'js/kde_levels_tool.js?v=20261118-cia',
             'js/pattern_tool.js?v=20260921d',
             'js/market_structure_tool.js?v=20261213-smc-zone',
             'js/gann_trend_tool.js?v=20260917c',
-            'js/stock_analysis_png.js',
+            'js/stock_analysis_png.js?v=20261231-idx-merge',
             'js/index_analysis_pdf.js?v=20261119-flow',
             'js/pa_analysis_view.js?v=20261116-iia',
             'js/board_flow_focus.js?v=20261119-flow2',
-            'js/concept_index_analysis.js?v=20261119-pick',
+            'js/index_workspace.js?v=20261231-idx-merge',
         ],
         'rs-rating': [
             'js/rs_rating_analysis.js?v=20261007-rsa',
@@ -149,9 +128,9 @@ const AnalysisPage = {
                 if (window.PatternTool) PatternTool.init();
             });
         }
-        if (tabId === 'leader-mid') {
-            once('leader', () => {
-                if (window.LeaderMidAnalysis) LeaderMidAnalysis.init();
+        if (tabId === 'board-full-engine') {
+            once('board-full', () => {
+                if (window.BoardAnalysis) BoardAnalysis.init();
             });
         }
         if (tabId === 'stock-ai') {
@@ -160,25 +139,8 @@ const AnalysisPage = {
             });
         }
         if (tabId === 'index-ai') {
-            once('index', () => {
-                if (!window.IndexAnalysis) return;
-                const orig = IndexAnalysis.redirectDeepLinkIfNeeded;
-                IndexAnalysis.redirectDeepLinkIfNeeded = () => false;
-                try {
-                    IndexAnalysis.init();
-                } finally {
-                    IndexAnalysis.redirectDeepLinkIfNeeded = orig;
-                }
-            });
-        }
-        if (tabId === 'industry-index-ai') {
-            once('industry-index', () => {
-                if (window.IndustryIndexAnalysis) IndustryIndexAnalysis.init();
-            });
-        }
-        if (tabId === 'concept-index-ai') {
-            once('concept-index', () => {
-                if (window.ConceptIndexAnalysis) ConceptIndexAnalysis.init();
+            once('index-workspace', () => {
+                if (window.IndexWorkspace) IndexWorkspace.init();
             });
         }
         if (tabId === 'market-analysis') {
@@ -313,7 +275,8 @@ const AnalysisPage = {
         if (this.redirectIndexDeepLink()) return;
         this.applyTradeChannelMode();
         this.bindEvents();
-        if (window.BoardAnalysis) BoardAnalysis.init();
+        if (window.BoardWorkspace) BoardWorkspace.init();
+        else if (window.BoardAnalysis) BoardAnalysis.init();
         this.applyPopupWindowMode();
         let initialTab = this.resolveInitialTab();
         if (this.isTradeChannel()) {
@@ -374,7 +337,31 @@ const AnalysisPage = {
             const sub = (params.get('sub') || '').trim();
             if (sub) this._pendingMarketSub = sub;
             const tab = (params.get('tab') || '').trim();
+            if (tab === 'leader-mid') {
+                this._pendingBoardMode = 'leader_mid';
+                return 'board-analysis';
+            }
+            if (tab === 'industry-index-ai') {
+                this._pendingIndexKind = 'industry';
+                return 'index-ai';
+            }
+            if (tab === 'concept-index-ai') {
+                this._pendingIndexKind = 'concept';
+                return 'index-ai';
+            }
             if (tab && document.getElementById(tab)) return tab;
+            if (hash === 'leader-mid') {
+                this._pendingBoardMode = 'leader_mid';
+                return 'board-analysis';
+            }
+            if (hash === 'industry-index-ai') {
+                this._pendingIndexKind = 'industry';
+                return 'index-ai';
+            }
+            if (hash === 'concept-index-ai') {
+                this._pendingIndexKind = 'concept';
+                return 'index-ai';
+            }
             if (hash && this.MARKET_ANALYSIS_SECTIONS.has(hash)) return 'market-analysis';
             if (hash && document.getElementById(hash)) return hash;
         } catch (e) { /* ignore */ }
@@ -437,25 +424,22 @@ const AnalysisPage = {
                 this.showReviewSub(btn.dataset.review);
             });
         }
-
-        // 报告过滤器
-        document.querySelectorAll('.filter-select').forEach(select => {
-            select.addEventListener('change', () => {
-                this.filterReports();
-            });
-        });
-
-        // 报告点击事件
-        document.addEventListener('click', (e) => {
-            if (e.target.closest('.report-item')) {
-                const reportTitle = e.target.closest('.report-item').querySelector('h4').textContent;
-                this.openReport(reportTitle);
-            }
-        });
     },
 
     // 切换标签
     switchTab(tabId) {
+        if (tabId === 'leader-mid') {
+            this._pendingBoardMode = 'leader_mid';
+            tabId = 'board-analysis';
+            const boardBtn = document.querySelector('.analysis-tab[data-tab="board-analysis"]');
+            if (boardBtn) this.updateActiveTab(boardBtn);
+        }
+        if (tabId === 'industry-index-ai' || tabId === 'concept-index-ai') {
+            this._pendingIndexKind = tabId === 'concept-index-ai' ? 'concept' : 'industry';
+            tabId = 'index-ai';
+            const idxBtn = document.querySelector('.analysis-tab[data-tab="index-ai"]');
+            if (idxBtn) this.updateActiveTab(idxBtn);
+        }
         if (tabId === 'daily-review' || tabId === 'weekly-review' || tabId === 'monthly-review') {
             this._reviewSub = tabId;
             tabId = 'market-review';
@@ -554,9 +538,14 @@ const AnalysisPage = {
         if (seq !== this._tabSeq) return;
         switch (tabId) {
             case 'board-analysis':
-                break;
-            case 'leader-mid':
-                if (window.LeaderMidAnalysis) LeaderMidAnalysis.ensureCatalogs();
+                if (window.BoardWorkspace) {
+                    if (this._pendingBoardMode) {
+                        const m = this._pendingBoardMode;
+                        this._pendingBoardMode = '';
+                        BoardWorkspace.switchMode(m, { savePref: false });
+                    }
+                    BoardWorkspace.loadCatalogs();
+                }
                 break;
             case 'stock-ai':
                 if (window.StockMultiStrategy) {
@@ -579,20 +568,10 @@ const AnalysisPage = {
                 }
                 break;
             case 'index-ai':
-                if (window.IndexAnalysis) {
-                    IndexAnalysis.init();
-                } else if (window.IndexAnalysisPanel) {
-                    void IndexAnalysisPanel.ensureReady();
-                }
-                break;
-            case 'industry-index-ai':
-                if (window.IndustryIndexAnalysis) {
-                    IndustryIndexAnalysis.init();
-                }
-                break;
-            case 'concept-index-ai':
-                if (window.ConceptIndexAnalysis) {
-                    ConceptIndexAnalysis.init();
+                if (window.IndexWorkspace) {
+                    const k = this._pendingIndexKind || '';
+                    this._pendingIndexKind = '';
+                    IndexWorkspace.init(k ? { kind: k } : undefined);
                 }
                 break;
             case 'rs-rating':
@@ -659,9 +638,6 @@ const AnalysisPage = {
             case 'strategy':
                 this.loadStrategy();
                 break;
-            case 'reports':
-                this.loadReports();
-                break;
         }
     },
 
@@ -686,11 +662,6 @@ const AnalysisPage = {
 
         // 显示分析结果
         await this.showAnalysisResult(stockCode);
-
-        // 如果当前在分析报告标签页，自动刷新行情
-        if (this.currentTab === 'reports') {
-            this.loadReports();
-        }
     },
 
     // 显示分析结果
@@ -931,117 +902,6 @@ const AnalysisPage = {
                 tag.style.cursor = 'pointer';
             });
         });
-    },
-
-    // 加载分析报告
-    loadReports() {
-        this.loadReportsList();
-    },
-
-    // 加载报告列表 (现在改为加载本周每一天的历史行情)
-    async loadReportsList() {
-        const tableBody = document.getElementById('weeklyQuotesBody');
-        const reportTitle = document.getElementById('reportTitle');
-        if (!tableBody) return;
-
-        // 计算本周日期范围
-        const now = new Date();
-        const day = now.getDay(); // 0 是周日, 1 是周一...
-        const diffToMonday = day === 0 ? 6 : day - 1; // 如果是周日，回退6天到周一
-
-        const monday = new Date(now);
-        monday.setDate(now.getDate() - diffToMonday);
-
-        const formatDate = (d) => d.toISOString().split('T')[0];
-        const startDate = formatDate(monday);
-        const endDate = formatDate(now);
-
-        // 设置标题
-        if (this.currentStockCode) {
-            reportTitle.textContent = `${this.currentStockCode} 本周每日行情 (${startDate} 至 ${endDate})`;
-        } else {
-            reportTitle.textContent = `本周市场每日行情 (默认示例)`;
-        }
-
-        try {
-            // 使用日线接口查询指定日期范围
-            let url = `${API_BASE_URL}/api/quotes/history?page=1&size=10&start_date=${startDate}&end_date=${endDate}`;
-            if (this.currentStockCode) {
-                url += `&code=${this.currentStockCode}`;
-            } else {
-                url += `&code=000001`;
-            }
-
-            const resp = await authFetch(url);
-            if (!resp.ok) throw new Error('获取日线数据失败');
-
-            const result = await resp.json();
-            // 注意：/api/quotes/history 返回的结构是 { items: [...], total: ... }
-            const items = result.items || [];
-
-            if (items.length === 0) {
-                tableBody.innerHTML = `<tr><td colspan="10" style="padding: 3rem; text-align: center; color: #94a3b8;">未找到该股票在本周 (${startDate} ~ ${endDate}) 的每日行情数据</td></tr>`;
-                return;
-            }
-
-            // 获取股票名称（如果有的话）
-            const firstItem = items[0];
-            if (this.currentStockCode) {
-                // 如果后端没返回名称，我们可以尝试从 items 中找或者保持原样
-            }
-
-            // 渲染表格
-            tableBody.innerHTML = items.map(item => {
-                const changePercent = item.change_percent || 0;
-                const changeColor = changePercent >= 0 ? '#dc2626' : '#16a34a';
-                const sign = changePercent > 0 ? '+' : '';
-
-                // 格式化日期 (处理可能的 ISO 格式或 Date 对象)
-                let displayDate = item.date;
-                if (typeof displayDate === 'string' && displayDate.includes('T')) {
-                    displayDate = displayDate.split('T')[0];
-                }
-
-                return `
-                    <tr style="border-bottom: 1px solid #f1f5f9; transition: background 0.2s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='transparent'">
-                        <td style="padding: 1rem; color: #1e293b; font-weight: 500;">${item.code}</td>
-                        <td style="padding: 1rem; color: #1e293b;">${item.name || '--'}</td>
-                        <td style="padding: 1rem; color: #64748b;">${displayDate}</td>
-                        <td style="padding: 1rem; color: #1e293b;">${(item.open || 0).toFixed(2)}</td>
-                        <td style="padding: 1rem; color: #dc2626; font-weight: 500;">${(item.high || 0).toFixed(2)}</td>
-                        <td style="padding: 1rem; color: #16a34a; font-weight: 500;">${(item.low || 0).toFixed(2)}</td>
-                        <td style="padding: 1rem; color: ${changeColor}; font-weight: 600;">
-                            ${(item.close || 0).toFixed(2)}
-                            <span style="font-size: 0.75rem; margin-left: 4px;">(${sign}${changePercent.toFixed(2)}%)</span>
-                        </td>
-                        <td style="padding: 1rem; color: #64748b;">${(function(v){ v=Number(v)||0; if(v>=1e8) return (v/1e8).toFixed(2)+'亿手'; if(v>=1e4) return (v/1e4).toFixed(2)+'万手'; return v.toFixed(0)+'手'; })(item.volume)}</td>
-                        <td style="padding: 1rem; color: #64748b;">${((item.amount || 0) / 100000000).toFixed(2)}亿</td>
-                        <td style="padding: 1rem; color: #64748b;">${item.turnover_rate ? item.turnover_rate.toFixed(2) + '%' : '--'}</td>
-                    </tr>
-                `;
-            }).join('');
-
-        } catch (e) {
-            console.error('加载每日行情失败:', e);
-            tableBody.innerHTML = `<tr><td colspan="10" style="padding: 3rem; text-align: center; color: #dc2626;">数据加载失败: ${e.message}</td></tr>`;
-        }
-    },
-
-    // 过滤报告
-    filterReports() {
-        const filters = document.querySelectorAll('.filter-select');
-        const typeFilter = filters[0].value;
-        const industryFilter = filters[1].value;
-
-        CommonUtils.showToast(`筛选条件：${typeFilter}/${industryFilter}`, 'info');
-
-        // 实际项目中这里会根据过滤条件重新加载报告列表
-    },
-
-    // 打开报告
-    openReport(reportTitle) {
-        CommonUtils.showToast(`打开报告：${reportTitle}`, 'info');
-        // 实际项目中这里会打开报告详情页面
     },
 
     // 开始数据更新（定期刷新已关闭）

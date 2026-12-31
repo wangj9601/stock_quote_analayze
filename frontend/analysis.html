@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="css/ops-shell.css">
     <link rel="stylesheet" href="css/ops-data.css?v=20261007b">
     <link rel="stylesheet" href="css/ops-responsive.css?v=20261201-navfs">
-    <link rel="stylesheet" href="css/analysis.css?v=20261228-trash-detail">
+    <link rel="stylesheet" href="css/analysis.css?v=20261231-rm-report">
     <link rel="stylesheet" href="css/margin_ui.css?v=20261031-margin-read">
     <link rel="stylesheet" href="css/recommend.css?v=20261208-detail-polish">
     <script>
@@ -24,7 +24,7 @@
             } catch (e) { /* ignore */ }
         })();
     </script>
-    <link rel="stylesheet" href="css/analysis-ops.css?v=20261230-ma-v2">
+    <link rel="stylesheet" href="css/analysis-ops.css?v=20261231-idx-merge">
     <link rel="stylesheet" href="css/index_detail.css?v=20261015-idx">
     <link rel="stylesheet" href="css/ops-surfaces.css?v=20261228-trash-detail">
 </head>
@@ -68,12 +68,9 @@
             <!-- 功能标签 -->
             <section class="analysis-tabs">
                 <div class="tab-nav">
-                    <button class="analysis-tab active" data-tab="board-analysis" data-perm="channel.analyze.tab.board">板块分析</button>
-                    <button class="analysis-tab" data-tab="leader-mid" data-perm="channel.analyze.tab.leader_mid">龙头中军</button>
+                    <button class="analysis-tab active" data-tab="board-analysis" data-perm-any="channel.analyze.tab.board,channel.analyze.tab.leader_mid">板块分析</button>
                     <button class="analysis-tab" data-tab="stock-ai" data-perm="channel.analyze.tab.stock_ai">个股分析</button>
-                    <button class="analysis-tab" data-tab="index-ai" data-perm="channel.analyze.tab.index">指数分析</button>
-                    <button class="analysis-tab" data-tab="industry-index-ai" data-perm="channel.analyze.tab.industry_index">行业指数分析</button>
-                    <button class="analysis-tab" data-tab="concept-index-ai" data-perm="channel.analyze.tab.concept_index">概念指数分析</button>
+                    <button class="analysis-tab" data-tab="index-ai" data-perm-any="channel.analyze.tab.index,channel.analyze.tab.industry_index,channel.analyze.tab.concept_index">指数结构分析</button>
                     <button class="analysis-tab" data-tab="rs-rating" data-perm="channel.analyze.tab.rs">个股相对强度分析</button>
                     <button class="analysis-tab" data-tab="trade-observe" data-perm="channel.trade" hidden aria-hidden="true" style="display:none!important">交易观察</button>
                     <button type="button" class="analysis-tab" data-tab="recommend" data-perm="channel.analyze.tab.recommend">策略推荐</button>
@@ -81,96 +78,76 @@
                     <button class="analysis-tab" data-tab="market-review" data-perm="channel.analyze.tab.market">复盘</button>
                     <button class="analysis-tab" data-tab="technical-tools" data-perm="channel.analyze.tab.technical">技术工具</button>
                     <button type="button" class="analysis-tab" data-tab="strategy" hidden aria-hidden="true" data-perm-hidden-by-other="1" style="display:none!important">投资策略</button>
-                    <button class="analysis-tab" data-tab="reports" data-perm="channel.analyze.tab.report">分析报告</button>
                 </div>
 
-                <!-- 板块分析（行业/概念 × 多策略） -->
+                <!-- 板块分析（统一双模式工作台：聚焦龙头中军 / 全成分全景） -->
                 <div class="tab-panel active" id="board-analysis">
-                    <div class="ba-workbench" data-perm="channel.analyze.tab.board">
-                        <p class="ba-desc">先选行业或概念板块（可多选），再按 GMS / URT / SBBR / RPE 筛可观察股票；买卖建议以策略与 KDE/箱体为主，Fibonacci 与经典 Pivot 为参考价。短线角色中的<strong>龙头 / 中军可多选</strong>，点击「交易分析」对新标签批量做个股交易分析。</p>
-                        <div class="ba-toolbar">
-                            <div class="ba-kind">
-                                <label><input type="radio" name="baBoardKind" value="industry" checked> 行业板块</label>
-                                <label><input type="radio" name="baBoardKind" value="concept"> 概念板块</label>
-                            </div>
-                            <div class="lm-board-picker-row">
-                                <button type="button" class="btn btn-secondary" id="baBoardPickBtn">选择板块</button>
-                                <button type="button" class="btn btn-secondary" id="baSelectStrongBtn" title="按当前行业/概念自动勾选走强板块；勾选「含正常」时一并纳入板环境正常的板块（不自动开始分析）">选中走强板块</button>
-                                <label class="lm-board-picker-filter" title="勾选后，「选中走强板块」与弹窗「仅看走强」会同时纳入板环境为正常的板块">
-                                    <input type="checkbox" id="baIncludeNeutral"> 含正常
-                                </label>
-                                <span id="baBoardSummary" class="lm-board-picker-summary">未选择板块，点击「选择板块」</span>
-                            </div>
-                            <div class="ba-strategies">
-                                <label><input type="checkbox" name="baStrategy" value="gms" checked> GMS</label>
-                                <label><input type="checkbox" name="baStrategy" value="urt" checked> URT</label>
-                                <label><input type="checkbox" name="baStrategy" value="sbbr" checked> SBBR</label>
-                                <label><input type="checkbox" name="baStrategy" value="rpe" checked> RPE</label>
-                            </div>
-                            <button type="button" class="btn btn-primary" id="baRunBtn" data-perm="channel.analyze.tab.board.btn.run">开始分析</button>
-                            <button type="button" class="btn btn-secondary" id="baSelectAllRolesBtn" title="勾选当前已加载的全部龙头与中军">全选龙头中军</button>
-                            <button type="button" class="btn btn-secondary" id="baClearRolesBtn" title="清空已勾选的龙头与中军">清空勾选</button>
-                            <button type="button" class="btn btn-primary" id="baTradeAnalysisBtn" data-perm="channel.analyze.tab.board.btn.run" title="对新标签打开个股分析，对勾选的龙头/中军逐只做交易分析" disabled>交易分析</button>
-                            <span id="baRoleSelectSummary" class="lm-board-picker-summary ba-role-select-summary">暂无可选龙头/中军</span>
-                            <button type="button" class="btn btn-secondary" id="baExportPdfBtn" data-perm="channel.analyze.tab.board.btn.run">导出 PDF</button>
-                            <button type="button" class="btn btn-secondary" id="baExportExcelBtn" data-perm="channel.analyze.tab.board.btn.run" title="导出当前板块分析结果为 Excel">导出 Excel</button>
-                        </div>
-                        <div id="baBoardMeta" class="ba-meta"></div>
-                        <div id="baRolesCollapseBar" class="lm-roles-collapse-bar" hidden></div>
-                        <div id="baRolesHost" class="ba-roles"></div>
-                        <div id="baResults" class="ba-results">
-                            <p class="ba-empty">选择板块并勾选策略后点击「开始分析」</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 龙头中军 × 四策略命中 -->
-                <div class="tab-panel" id="leader-mid">
-                    <div class="lm-workbench" data-perm="channel.analyze.tab.leader_mid">
-                        <p class="lm-desc">按行业或概念查看板块龙头/中军标签，并对照是否命中 GMS、URT、SBBR、RPE（仅角色股，不跑全成分）。<strong>龙头 / 中军可多选</strong>，点击「交易分析」对新标签批量做个股交易分析。</p>
-                        <div class="lm-subtabs" role="tablist">
-                            <button type="button" class="lm-subtab active" data-lm-kind="industry">行业板块龙头中军</button>
-                            <button type="button" class="lm-subtab" data-lm-kind="concept">概念板块龙头中军</button>
-                        </div>
-                        <div class="lm-toolbar">
-                            <div class="lm-toolbar-row lm-toolbar-row--boards">
+                    <div class="ba-workbench bw-workbench" data-perm-any="channel.analyze.tab.board,channel.analyze.tab.leader_mid">
+                        <p class="ba-desc" id="bwModeDesc"><strong>聚焦龙头中军</strong>：仅对所选板块的龙头与中军核心子集对照四策略命中矩阵（不跑全成分、响应快，保留 0 命中核心龙头）；支持「当日短线 / 近5日主线」口径与板级闸门过滤。</p>
+                        <div class="ba-toolbar bw-toolbar">
+                            <div class="bw-toolbar-row bw-toolbar-row--boards">
+                                <div class="ba-kind">
+                                    <label><input type="radio" name="baBoardKind" value="industry" checked> 行业板块</label>
+                                    <label><input type="radio" name="baBoardKind" value="concept"> 概念板块</label>
+                                </div>
                                 <div class="lm-board-picker-row">
-                                    <button type="button" class="btn btn-secondary" id="lmBoardPickBtn">选择板块</button>
-                                    <button type="button" class="btn btn-secondary" id="lmSelectStrongBtn" title="按当前行业/概念自动勾选走强板块；勾选「含正常」时一并纳入板环境正常的板块（不自动查询命中）">选中走强板块</button>
+                                    <button type="button" class="btn btn-secondary" id="baBoardPickBtn">选择板块</button>
+                                    <button type="button" class="btn btn-secondary" id="baSelectStrongBtn" title="按当前行业/概念自动勾选走强板块；勾选「含正常」时一并纳入板环境正常的板块（不自动开跑）">选中走强板块</button>
                                     <label class="lm-board-picker-filter" title="勾选后，「选中走强板块」与弹窗「仅看走强」会同时纳入板环境为正常的板块">
-                                        <input type="checkbox" id="lmIncludeNeutral"> 含正常
+                                        <input type="checkbox" id="baIncludeNeutral"> 含正常
                                     </label>
-                                    <span id="lmBoardSummary" class="lm-board-picker-summary">未选择板块，点击「选择板块」</span>
+                                    <span id="baBoardSummary" class="lm-board-picker-summary">未选择板块，点击「选择板块」</span>
                                 </div>
                             </div>
-                            <div class="lm-toolbar-row lm-toolbar-row--actions">
-                                <div class="lm-toolbar-group lm-toolbar-group--primary">
-                                    <div class="lm-strategies" role="group" aria-label="角色口径" title="当日短线：实时现算；近5日主线：基于近5个交易日历史回溯，回调日亦可检出核心标的">
-                                        <label><input type="radio" name="lmRoleMode" value="today" checked> 当日短线</label>
-                                        <label><input type="radio" name="lmRoleMode" value="recent_5d"> 近5日主线</label>
-                                    </div>
-                                    <div class="lm-strategies" role="group" aria-label="策略选择">
-                                        <label><input type="checkbox" name="lmStrategy" value="gms" checked> GMS</label>
-                                        <label><input type="checkbox" name="lmStrategy" value="urt" checked> URT</label>
-                                        <label><input type="checkbox" name="lmStrategy" value="sbbr" checked> SBBR</label>
-                                        <label><input type="checkbox" name="lmStrategy" value="rpe" checked> RPE</label>
-                                    </div>
-                                    <button type="button" class="btn btn-primary" id="lmRunBtn" data-perm="channel.analyze.tab.leader_mid.btn.run">查询命中</button>
-                                    <button type="button" class="btn btn-primary" id="lmTradeAnalysisBtn" data-perm="channel.analyze.tab.leader_mid.btn.run" title="对新标签打开个股分析，对勾选的龙头/中军逐只做交易分析" disabled>交易分析</button>
+                            <div class="bw-toolbar-row bw-toolbar-row--actions">
+                                <div class="bw-mode-switch" role="group" aria-label="扫描模式">
+                                    <button type="button" class="bw-mode-btn active" data-bw-mode="leader_mid" data-perm="channel.analyze.tab.leader_mid" aria-pressed="true" title="仅扫板内龙头与中军核心子集，响应快">聚焦龙头中军</button>
+                                    <button type="button" class="bw-mode-btn" data-bw-mode="full" data-perm="channel.analyze.tab.board" aria-pressed="false" title="扫描所选板块全成分并集，挖掘二线补涨与筑底关注">全成分全景</button>
                                 </div>
-                                <div class="lm-toolbar-group lm-toolbar-group--secondary">
-                                    <button type="button" class="btn btn-secondary" id="lmSelectAllRolesBtn" title="勾选当前已加载的全部龙头与中军">全选龙头中军</button>
-                                    <button type="button" class="btn btn-secondary" id="lmClearRolesBtn" title="清空已勾选的龙头与中军">清空勾选</button>
-                                    <button type="button" class="btn btn-secondary" id="lmExportExcelBtn" title="导出当前龙头/中军明细与板块汇总为 Excel">导出 Excel</button>
-                                    <span id="lmRoleSelectSummary" class="lm-board-picker-summary ba-role-select-summary">暂无可选龙头/中军</span>
+                                <div class="lm-strategies bw-role-mode" id="bwRoleModeGroup" role="group" aria-label="角色口径" title="当日短线：实时现算；近5日主线：基于近5个交易日历史回溯，回调日亦可检出核心标的">
+                                    <label><input type="radio" name="bwRoleMode" value="today" checked> 当日短线</label>
+                                    <label><input type="radio" name="bwRoleMode" value="recent_5d"> 近5日主线</label>
+                                </div>
+                                <div class="ba-strategies" role="group" aria-label="策略选择">
+                                    <label><input type="checkbox" name="baStrategy" value="gms" checked> GMS</label>
+                                    <label><input type="checkbox" name="baStrategy" value="urt" checked> URT</label>
+                                    <label><input type="checkbox" name="baStrategy" value="sbbr" checked> SBBR</label>
+                                    <label><input type="checkbox" name="baStrategy" value="rpe" checked> RPE</label>
+                                </div>
+                                <div class="bw-actions-primary">
+                                    <button type="button" class="btn btn-primary" id="bwRunBtn">查询命中</button>
+                                    <button type="button" class="btn btn-primary" id="bwTradeAnalysisBtn" title="对新标签打开个股分析，对勾选股票逐只做交易分析" disabled>交易分析</button>
+                                </div>
+                                <div class="bw-actions-secondary">
+                                    <button type="button" class="btn btn-secondary" id="bwSelectAllBtn" title="勾选当前已加载的全部可选项">全选龙头中军</button>
+                                    <button type="button" class="btn btn-secondary" id="bwClearBtn" title="清空当前已勾选股票">清空勾选</button>
+                                    <button type="button" class="btn btn-secondary" id="bwExportExcelBtn" title="导出当前分析结果为 Excel">导出 Excel</button>
+                                    <button type="button" class="btn btn-secondary" id="bwExportPdfBtn" title="PDF 汇报仅「全成分全景」模式可用" disabled>导出 PDF</button>
+                                    <span id="bwRoleSelectSummary" class="lm-board-picker-summary ba-role-select-summary">暂无可选龙头/中军</span>
                                 </div>
                             </div>
                         </div>
-                        <div id="lmBoardMeta" class="lm-meta"></div>
-                        <div id="lmRolesCollapseBar" class="lm-roles-collapse-bar" hidden></div>
-                        <div id="lmRolesHost" class="lm-roles"></div>
-                        <div id="lmResults" class="lm-results">
-                            <p class="lm-empty">选择板块后点击「查询命中」</p>
+
+                        <div id="baRolesCollapseBar" class="lm-roles-collapse-bar" hidden></div>
+                        <div id="bwRoleModeNotice" class="bw-role-notice" hidden>
+                            提示：上方角色条为「当日短线」实时参考；下方命中矩阵按「近5日主线」历史回溯汇总，两者口径独立。
+                        </div>
+                        <div id="baRolesHost" class="ba-roles"></div>
+
+                        <!-- 模式 1：聚焦龙头中军 -->
+                        <div id="bwLeaderMidPane" class="bw-pane">
+                            <div id="lmBoardMeta" class="lm-meta"></div>
+                            <div id="lmResults" class="lm-results">
+                                <p class="lm-empty">选择板块后点击「查询命中」</p>
+                            </div>
+                        </div>
+
+                        <!-- 模式 2：全成分全景（按需懒加载引擎） -->
+                        <div id="bwFullPane" class="bw-pane" hidden>
+                            <div id="baBoardMeta" class="ba-meta"></div>
+                            <div id="baResults" class="ba-results">
+                                <p class="ba-empty">选择板块并勾选策略后点击「开始分析」</p>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -411,280 +388,111 @@
                     </div>
                 </div>
 
-                <!-- 指数分析：市场环境 + 广度/贡献 + 价格行为 -->
+                <!-- 指数结构分析：大盘宽基 / 行业指数 / 概念指数 三合一 -->
                 <div class="tab-panel" id="index-ai">
-                    <div class="ssa-section isa-workbench" data-perm="channel.analyze.tab.index">
-                        <div class="ssa-header">
-                            <h3>指数分析</h3>
-                            <p class="ssa-hint">
-                                针对上证、深成、创业板、沪深300 等指数，一次给出<strong>环境研判</strong>与<strong>价格行为</strong>（波段 → 形态 → 关位 → 江恩）。
-                                若库内已维护成分，另展示涨跌广度、强弱榜与行业近似贡献（成交额加权，非官方权重）。
-                                从行情点进指数卡片会打开详情页；本页可快选指数做对照分析。可导出 PNG / PDF。
-                            </p>
-                        </div>
-                        <div class="isa-quick" id="isaQuickIndices" aria-label="常用指数"></div>
-                        <div class="ssa-form">
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label for="isaIndexCode">指数代码</label>
-                                    <input type="text" id="isaIndexCode" placeholder="如 000001、000300" autocomplete="off">
-                                </div>
-                                <div class="form-group">
-                                    <label for="isaTradeDate">基准日（可选）</label>
-                                    <input type="date" id="isaTradeDate">
-                                </div>
-                                <div class="form-group ssa-actions">
-                                    <label>&nbsp;</label>
-                                    <div class="ssa-action-btns">
-                                        <button type="button" class="btn btn-primary" id="isaAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.index.btn.analyze">分析</button>
-                                        <button type="button" class="btn btn-secondary" id="isaRealtimeAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.index.btn.analyze"
-                                            title="叠加最新指数现价后重算">实时分析</button>
-                                        <button type="button" class="btn btn-secondary" id="isaExportPdfBtn"
-                                            data-perm="channel.analyze.tab.index.btn.analyze"
-                                            title="导出结构化 PDF 报告" disabled>导出 PDF</button>
-                                        <button type="button" class="btn btn-secondary" id="isaExportPngBtn"
-                                            data-perm="channel.analyze.tab.index.btn.analyze"
-                                            title="导出页面长图 PNG" disabled>导出 PNG</button>
-                                    </div>
+                    <div class="ssa-section isa-workbench iw-workbench" data-perm-any="channel.analyze.tab.index,channel.analyze.tab.industry_index,channel.analyze.tab.concept_index">
+                        <div class="ssa-header iw-header">
+                            <div class="iw-header-top">
+                                <h3>指数结构分析</h3>
+                                <div class="bw-mode-switch iw-kind-switch" role="group" aria-label="指数维度">
+                                    <button type="button" class="bw-mode-btn iw-kind-btn active" data-iw-kind="market" data-perm="channel.analyze.tab.index" aria-pressed="true">大盘宽基</button>
+                                    <button type="button" class="bw-mode-btn iw-kind-btn" data-iw-kind="industry" data-perm="channel.analyze.tab.industry_index" aria-pressed="false">行业指数</button>
+                                    <button type="button" class="bw-mode-btn iw-kind-btn" data-iw-kind="concept" data-perm="channel.analyze.tab.concept_index" aria-pressed="false">概念指数</button>
                                 </div>
                             </div>
+                            <p class="ssa-hint" id="idxWorkbenchDesc">
+                                针对上证、深成、创业板、沪深300、中证500/1000、科创50 等宽基指数，一次给出<strong>环境研判</strong>与<strong>价格行为</strong>（波段 → 形态 → 关位 → 江恩）。
+                            </p>
                         </div>
-                        <div id="isaEmpty" class="ssa-empty">点选上方常用指数，或输入代码后点击「分析」</div>
-                        <div id="isaExportRoot" class="ssa-export-root" hidden>
-                            <div class="ssa-meta" id="isaMeta" hidden></div>
-                            <section class="ssa-block" id="isaMarketViewBlock" hidden>
-                                <h4 class="ssa-block-title">指数环境研判</h4>
-                                <div class="ssa-block-status" id="isaMarketViewStatus"></div>
-                                <div id="isaMarketViewHost"></div>
-                            </section>
-                            <section class="ssa-block" id="isaBreadthBlock" hidden>
-                                <h4 class="ssa-block-title">成分广度与行业贡献（近似）</h4>
-                                <div id="isaBreadthHost"></div>
-                            </section>
-                            <section class="ssa-pa-section" id="isaPaSection" hidden>
-                                <div class="ssa-pa-section__head">
-                                    <h4 class="ssa-pa-section__title">价格行为</h4>
-                                    <p class="ssa-pa-section__hint">阅读顺序：波段定方向 → 形态看短线结构 → 关位定攻防；指数日线、不复权。</p>
-                                </div>
-                                <section class="ssa-block ssa-block--collapsible" id="isaSwingBlock" hidden>
-                                    <details class="ssa-details" open>
-                                        <summary class="ssa-block-title">1. 波段与趋势（含 SMC）</summary>
-                                        <div class="ssa-block-status" id="isaSwingStatus"></div>
-                                        <div class="ssa-swing-host" id="isaSwingHost"></div>
-                                    </details>
-                                </section>
-                                <section class="ssa-block ssa-block--collapsible" id="isaPatternBlock" hidden>
-                                    <details class="ssa-details" open>
-                                        <summary class="ssa-block-title">2. 形态识别</summary>
-                                        <div class="ssa-block-status" id="isaPatternStatus"></div>
-                                        <div class="ssa-pattern-host" id="isaPatternHost"></div>
-                                    </details>
-                                </section>
-                                <section class="ssa-block" id="isaLevelsBlock" hidden>
-                                    <h4 class="ssa-block-title">3. 阻力支撑位</h4>
-                                    <div class="ssa-block-status" id="isaLevelsStatus"></div>
-                                    <div class="ssa-levels-host" id="isaLevelsHost"></div>
-                                </section>
-                            </section>
-                            <section class="ssa-block ssa-block--collapsible" id="isaGannBlock" hidden>
-                                <details class="ssa-details">
-                                    <summary class="ssa-block-title">江恩趋势预测</summary>
-                                    <div class="ssa-block-status" id="isaGannStatus"></div>
-                                    <div class="ssa-gann-host" id="isaGannHost"></div>
-                                </details>
-                            </section>
-                        </div>
-                    </div>
-                </div>
 
-                <!-- 行业指数分析：行业环境 + 成分广度 + 价格行为 -->
-                <div class="tab-panel" id="industry-index-ai">
-                    <div class="ssa-section isa-workbench" data-perm="channel.analyze.tab.industry_index">
-                        <div class="ssa-header">
-                            <h3>行业指数分析</h3>
-                            <p class="ssa-hint">
-                                针对同花顺行业板块指数，一次给出<strong>行业环境研判</strong>、<strong>资金与相对轮动</strong>与<strong>价格行为</strong>（波段 → 形态 → 关位 → 江恩）。
-                                成分涨跌来自板块成分与个股实时行情。实时分析只刷新现价和广度锚点，不改写当日 K（行业实时行情没有开高低）。
-                            </p>
+                        <div id="idxQuickRow">
+                            <div class="isa-quick" id="idxQuickIndices" aria-label="常用宽基指数"></div>
                         </div>
-                        <div class="ssa-form">
-                            <div class="form-row">
-                                <div class="form-group iia-board-field">
-                                    <label for="iiaBoardQuery">行业板块</label>
-                                    <div class="iia-board-combo">
-                                        <input type="search" id="iiaBoardQuery" placeholder="输入名称或代码，从列表点选" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="iiaBoardPick">
-                                        <div id="iiaBoardPick" class="iia-board-pick" role="listbox" aria-label="行业板块列表" hidden></div>
-                                    </div>
-                                    <p id="iiaBoardChosen" class="iia-board-chosen" hidden></p>
-                                </div>
-                                <div class="form-group">
-                                    <label for="iiaTradeDate">基准日（可选）</label>
-                                    <input type="date" id="iiaTradeDate">
-                                </div>
-                                <div class="form-group ssa-actions">
-                                    <label>&nbsp;</label>
-                                    <div class="ssa-action-btns">
-                                        <button type="button" class="btn btn-primary" id="iiaAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.industry_index.btn.analyze">分析</button>
-                                        <button type="button" class="btn btn-secondary" id="iiaRealtimeAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.industry_index.btn.analyze"
-                                            title="刷新现价与广度，不改写当日K">实时分析</button>
-                                        <button type="button" class="btn btn-secondary" id="iiaExportPdfBtn"
-                                            data-perm="channel.analyze.tab.industry_index.btn.analyze"
-                                            title="导出结构化 PDF 报告" disabled>导出 PDF</button>
-                                        <button type="button" class="btn btn-secondary" id="iiaExportPngBtn"
-                                            data-perm="channel.analyze.tab.industry_index.btn.analyze"
-                                            title="导出页面长图 PNG" disabled>导出 PNG</button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <p id="iiaAnalyzeStatus" class="iia-analyze-status" role="status" hidden></p>
-                        <div id="iiaEmpty" class="ssa-empty">从列表点选行业后点击「分析」</div>
-                        <div id="iiaExportRoot" class="ssa-export-root" hidden>
-                            <div class="ssa-meta" id="iiaMeta" hidden></div>
-                            <section class="ssa-block" id="iiaMarketViewBlock" hidden>
-                                <h4 class="ssa-block-title">行业环境研判</h4>
-                                <div class="ssa-block-status" id="iiaMarketViewStatus"></div>
-                                <div id="iiaMarketViewHost"></div>
-                            </section>
-                            <section class="ssa-block" id="iiaBreadthBlock" hidden>
-                                <h4 class="ssa-block-title">成分广度与领涨领跌</h4>
-                                <div id="iiaBreadthHost"></div>
-                            </section>
-                            <section class="ssa-block" id="iiaFlowBlock" hidden>
-                                <h4 class="ssa-block-title">资金与相对轮动</h4>
-                                <p class="ssa-flow-hint">只描述当前板块。资金看当日主力净流入在同行业里的名次，轮动看相对沪深300的象限和近 15 日轨迹。</p>
-                                <div id="iiaFlowHost"></div>
-                            </section>
-                            <section class="ssa-pa-section" id="iiaPaSection" hidden>
-                                <div class="ssa-pa-section__head">
-                                    <h4 class="ssa-pa-section__title">价格行为</h4>
-                                    <p class="ssa-pa-section__hint">阅读顺序：波段定方向 → 形态看短线结构 → 关位定攻防。行业指数日线、不复权；实时分析不改写当日 K。</p>
-                                </div>
-                                <section class="ssa-block ssa-block--collapsible" id="iiaSwingBlock" hidden>
-                                    <details class="ssa-details" open>
-                                        <summary class="ssa-block-title">1. 波段与趋势（含 SMC）</summary>
-                                        <div class="ssa-block-status" id="iiaSwingStatus"></div>
-                                        <div class="ssa-swing-host" id="iiaSwingHost"></div>
-                                    </details>
-                                </section>
-                                <section class="ssa-block ssa-block--collapsible" id="iiaPatternBlock" hidden>
-                                    <details class="ssa-details" open>
-                                        <summary class="ssa-block-title">2. 形态识别</summary>
-                                        <div class="ssa-block-status" id="iiaPatternStatus"></div>
-                                        <div class="ssa-pattern-host" id="iiaPatternHost"></div>
-                                    </details>
-                                </section>
-                                <section class="ssa-block" id="iiaLevelsBlock" hidden>
-                                    <h4 class="ssa-block-title">3. 阻力支撑位</h4>
-                                    <div class="ssa-block-status" id="iiaLevelsStatus"></div>
-                                    <div class="ssa-levels-host" id="iiaLevelsHost"></div>
-                                </section>
-                            </section>
-                            <section class="ssa-block ssa-block--collapsible" id="iiaGannBlock" hidden>
-                                <details class="ssa-details">
-                                    <summary class="ssa-block-title">江恩趋势预测</summary>
-                                    <div class="ssa-block-status" id="iiaGannStatus"></div>
-                                    <div class="ssa-gann-host" id="iiaGannHost"></div>
-                                </details>
-                            </section>
-                        </div>
-                    </div>
-                </div>
 
-                <!-- 概念指数分析：概念环境 + 成分广度 + 价格行为 -->
-                <div class="tab-panel" id="concept-index-ai">
-                    <div class="ssa-section isa-workbench" data-perm="channel.analyze.tab.concept_index">
-                        <div class="ssa-header">
-                            <h3>概念指数分析</h3>
-                            <p class="ssa-hint">
-                                针对同花顺概念板块指数，一次给出<strong>概念环境研判</strong>、<strong>资金与相对轮动</strong>与<strong>价格行为</strong>（波段 → 形态 → 关位 → 江恩）。
-                                成分涨跌来自板块成分与个股实时行情。概念板块没有实时指数行情，点位用最后一根已收盘日 K，分析不改写当日 K。
-                            </p>
-                        </div>
                         <div class="ssa-form">
                             <div class="form-row">
-                                <div class="form-group iia-board-field">
-                                    <label for="ciaBoardQuery">概念板块</label>
+                                <div class="form-group" id="idxMarketField">
+                                    <label for="idxMarketCode">指数代码</label>
+                                    <input type="text" id="idxMarketCode" placeholder="如 000001、000300、000905" autocomplete="off">
+                                </div>
+                                <div class="form-group iia-board-field" id="idxBoardField" hidden>
+                                    <label for="idxBoardQuery" id="idxBoardLabel">行业板块</label>
                                     <div class="iia-board-combo">
-                                        <input type="search" id="ciaBoardQuery" placeholder="输入名称或代码，从列表点选" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="ciaBoardPick">
-                                        <div id="ciaBoardPick" class="iia-board-pick" role="listbox" aria-label="概念板块列表" hidden></div>
+                                        <input type="search" id="idxBoardQuery" placeholder="输入名称或代码，从列表点选（走强优先）" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="idxBoardPick">
+                                        <div id="idxBoardPick" class="iia-board-pick" role="listbox" aria-label="板块列表" hidden></div>
                                     </div>
-                                    <p id="ciaBoardChosen" class="iia-board-chosen" hidden></p>
+                                    <p id="idxBoardChosen" class="iia-board-chosen" hidden></p>
                                 </div>
                                 <div class="form-group">
-                                    <label for="ciaTradeDate">基准日（可选）</label>
-                                    <input type="date" id="ciaTradeDate">
+                                    <label for="idxTradeDate">基准日（可选）</label>
+                                    <input type="date" id="idxTradeDate">
                                 </div>
                                 <div class="form-group ssa-actions">
                                     <label>&nbsp;</label>
                                     <div class="ssa-action-btns">
-                                        <button type="button" class="btn btn-primary" id="ciaAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.concept_index.btn.analyze">分析</button>
-                                        <button type="button" class="btn btn-secondary" id="ciaRealtimeAnalyzeBtn"
-                                            data-perm="channel.analyze.tab.concept_index.btn.analyze"
-                                            title="刷新成分涨跌；概念无实时指数点位，不改写当日K">实时分析</button>
-                                        <button type="button" class="btn btn-secondary" id="ciaExportPdfBtn"
-                                            data-perm="channel.analyze.tab.concept_index.btn.analyze"
-                                            title="导出结构化 PDF 报告" disabled>导出 PDF</button>
-                                        <button type="button" class="btn btn-secondary" id="ciaExportPngBtn"
-                                            data-perm="channel.analyze.tab.concept_index.btn.analyze"
-                                            title="导出页面长图 PNG" disabled>导出 PNG</button>
+                                        <button type="button" class="btn btn-primary" id="idxAnalyzeBtn">分析</button>
+                                        <button type="button" class="btn btn-secondary" id="idxRealtimeAnalyzeBtn" title="叠加最新指数现价后重算当日 K">实时分析</button>
+                                        <button type="button" class="btn btn-secondary" id="idxExportPdfBtn" title="导出结构化 PDF 报告" disabled>导出 PDF</button>
+                                        <button type="button" class="btn btn-secondary" id="idxExportPngBtn" title="导出页面长图 PNG" disabled>导出 PNG</button>
                                     </div>
                                 </div>
                             </div>
                         </div>
-                        <p id="ciaAnalyzeStatus" class="iia-analyze-status" role="status" hidden></p>
-                        <div id="ciaEmpty" class="ssa-empty">从列表点选概念后点击「分析」</div>
-                        <div id="ciaExportRoot" class="ssa-export-root" hidden>
-                            <div class="ssa-meta" id="ciaMeta" hidden></div>
-                            <section class="ssa-block" id="ciaMarketViewBlock" hidden>
-                                <h4 class="ssa-block-title">概念环境研判</h4>
-                                <div class="ssa-block-status" id="ciaMarketViewStatus"></div>
-                                <div id="ciaMarketViewHost"></div>
+
+                        <div class="iw-quick-links" id="idxQuickLinks" hidden>
+                            <a class="btn btn-primary btn-sm" id="idxGoBoardAnalysisLink" href="#" hidden title="带着当前板块进入板块分析工作台（聚焦龙头中军）">去板块分析 →</a>
+                            <a class="btn btn-secondary btn-sm" id="idxGoDetailLink" href="#" target="_blank" rel="noopener noreferrer" hidden>打开详情页 ↗</a>
+                        </div>
+
+                        <p id="idxAnalyzeStatus" class="iia-analyze-status" role="status" hidden></p>
+                        <div id="idxEmpty" class="ssa-empty">点选上方常用宽基指数，或输入 6 位代码后点击「分析」</div>
+
+                        <div id="idxExportRoot" class="ssa-export-root" hidden>
+                            <div class="ssa-meta" id="idxMeta" hidden></div>
+                            <section class="ssa-block" id="idxMarketViewBlock" hidden>
+                                <h4 class="ssa-block-title" id="idxMarketViewTitle">指数环境研判</h4>
+                                <div class="ssa-block-status" id="idxMarketViewStatus"></div>
+                                <div id="idxMarketViewHost"></div>
                             </section>
-                            <section class="ssa-block" id="ciaBreadthBlock" hidden>
-                                <h4 class="ssa-block-title">成分广度与领涨领跌</h4>
-                                <div id="ciaBreadthHost"></div>
+                            <section class="ssa-block" id="idxBreadthBlock" hidden>
+                                <h4 class="ssa-block-title" id="idxBreadthTitle">成分广度与行业贡献（近似）</h4>
+                                <div id="idxBreadthHost"></div>
                             </section>
-                            <section class="ssa-block" id="ciaFlowBlock" hidden>
+                            <section class="ssa-block" id="idxFlowBlock" hidden>
                                 <h4 class="ssa-block-title">资金与相对轮动</h4>
-                                <p class="ssa-flow-hint">只描述当前板块。资金看当日主力净流入在同概念里的名次，轮动看相对沪深300的象限和近 15 日轨迹。</p>
-                                <div id="ciaFlowHost"></div>
+                                <p class="ssa-flow-hint" id="idxFlowHint"></p>
+                                <div id="idxFlowHost"></div>
                             </section>
-                            <section class="ssa-pa-section" id="ciaPaSection" hidden>
+                            <section class="ssa-pa-section" id="idxPaSection" hidden>
                                 <div class="ssa-pa-section__head">
                                     <h4 class="ssa-pa-section__title">价格行为</h4>
-                                    <p class="ssa-pa-section__hint">阅读顺序：波段定方向 → 形态看短线结构 → 关位定攻防。概念指数日线、不复权；概念板块没有实时指数行情，分析不改写当日 K。</p>
+                                    <p class="ssa-pa-section__hint" id="idxPaHint">阅读顺序：波段定方向 → 形态看短线结构 → 关位定攻防；指数日线、不复权。</p>
                                 </div>
-                                <section class="ssa-block ssa-block--collapsible" id="ciaSwingBlock" hidden>
+                                <section class="ssa-block ssa-block--collapsible" id="idxSwingBlock" hidden>
                                     <details class="ssa-details" open>
                                         <summary class="ssa-block-title">1. 波段与趋势（含 SMC）</summary>
-                                        <div class="ssa-block-status" id="ciaSwingStatus"></div>
-                                        <div class="ssa-swing-host" id="ciaSwingHost"></div>
+                                        <div class="ssa-block-status" id="idxSwingStatus"></div>
+                                        <div class="ssa-swing-host" id="idxSwingHost"></div>
                                     </details>
                                 </section>
-                                <section class="ssa-block ssa-block--collapsible" id="ciaPatternBlock" hidden>
+                                <section class="ssa-block ssa-block--collapsible" id="idxPatternBlock" hidden>
                                     <details class="ssa-details" open>
                                         <summary class="ssa-block-title">2. 形态识别</summary>
-                                        <div class="ssa-block-status" id="ciaPatternStatus"></div>
-                                        <div class="ssa-pattern-host" id="ciaPatternHost"></div>
+                                        <div class="ssa-block-status" id="idxPatternStatus"></div>
+                                        <div class="ssa-pattern-host" id="idxPatternHost"></div>
                                     </details>
                                 </section>
-                                <section class="ssa-block" id="ciaLevelsBlock" hidden>
+                                <section class="ssa-block" id="idxLevelsBlock" hidden>
                                     <h4 class="ssa-block-title">3. 阻力支撑位</h4>
-                                    <div class="ssa-block-status" id="ciaLevelsStatus"></div>
-                                    <div class="ssa-levels-host" id="ciaLevelsHost"></div>
+                                    <div class="ssa-block-status" id="idxLevelsStatus"></div>
+                                    <div class="ssa-levels-host" id="idxLevelsHost"></div>
                                 </section>
                             </section>
-                            <section class="ssa-block ssa-block--collapsible" id="ciaGannBlock" hidden>
+                            <section class="ssa-block ssa-block--collapsible" id="idxGannBlock" hidden>
                                 <details class="ssa-details">
                                     <summary class="ssa-block-title">江恩趋势预测</summary>
-                                    <div class="ssa-block-status" id="ciaGannStatus"></div>
-                                    <div class="ssa-gann-host" id="ciaGannHost"></div>
+                                    <div class="ssa-block-status" id="idxGannStatus"></div>
+                                    <div class="ssa-gann-host" id="idxGannHost"></div>
                                 </details>
                             </section>
                         </div>
@@ -2577,53 +2385,6 @@
                         </div>
                     </div>
                 </div>
-
-                <!-- 分析报告 -->
-                <div class="tab-panel" id="reports">
-                    <div class="reports-section">
-                        <div class="section-title-wrapper"
-                            style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center;">
-                            <div>
-                                <h3 id="reportTitle" style="font-size: 1.25rem; font-weight: 700; color: #1e293b;">
-                                    本周历史行情</h3>
-                                <p style="color: #64748b; font-size: 0.9rem; margin-top: 4px;">
-                                    包含开盘价、最高价、最低价、收盘价、成交量、成交额、换手率</p>
-                            </div>
-                            <div class="report-actions">
-                                <button class="btn btn-outline btn-sm" onclick="AnalysisPage.loadReports()"
-                                    style="padding: 0.4rem 0.8rem; font-size: 0.85rem; border: 1px solid #e2e8f0; border-radius: 6px; background: white; cursor: pointer;">刷新数据</button>
-                            </div>
-                        </div>
-
-                        <div class="quotes-table-container"
-                            style="background: white; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-                            <table class="quotes-table"
-                                style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem;">
-                                <thead style="background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
-                                    <tr>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">代码</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">名称</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">日期</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">开盘价</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">最高价</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">最低价</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">收盘价</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">成交量</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">成交额</th>
-                                        <th style="padding: 1rem; font-weight: 600; color: #475569;">换手率</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="weeklyQuotesBody">
-                                    <!-- 数据将通过 JS 动态加载 -->
-                                    <tr>
-                                        <td colspan="10" style="padding: 3rem; text-align: center; color: #94a3b8;">
-                                            正在加载实时行情数据...</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
             </section>
         </div>
     </main>
@@ -2708,31 +2469,6 @@
         </div>
     </div>
 
-    <!-- 龙头中军：板块多选弹窗（对齐选股 RPE/GMS 交互） -->
-    <div id="lmBoardPickerModal" class="lm-modal-overlay" style="display:none;" aria-hidden="true">
-        <div class="lm-modal-card" role="dialog" aria-labelledby="lmBoardPickerTitle">
-            <div class="lm-modal-header">
-                <h3 id="lmBoardPickerTitle">选择板块</h3>
-                <button type="button" class="lm-modal-close" id="lmBoardPickerClose" aria-label="关闭">×</button>
-            </div>
-            <div class="lm-board-picker-toolbar">
-                <input type="search" id="lmBoardPickerSearch" class="lm-board-picker-search" placeholder="搜索板块名称或代码">
-                <label class="lm-board-picker-filter" title="仅显示走强板块；若工具栏勾选「含正常」则同时显示正常">
-                    <input type="checkbox" id="lmBoardPickerStrongOnly"> 仅看走强
-                </label>
-                <span id="lmBoardPickerCount" class="lm-board-picker-count" aria-live="polite">共 0 个可选</span>
-                <button type="button" class="btn btn-secondary btn-sm" id="lmBoardPickerSelectAll">全选当前</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="lmBoardPickerSelectStrong" title="勾选当前列表中的走强项（含正常时一并勾选正常）">全选走强</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="lmBoardPickerClear">清空当前</button>
-            </div>
-            <div id="lmBoardPickerList" class="lm-board-picker-list"></div>
-            <div class="lm-modal-actions">
-                <button type="button" class="btn btn-secondary" id="lmBoardPickerCancel">取消</button>
-                <button type="button" class="btn btn-primary" id="lmBoardPickerConfirm">确定</button>
-            </div>
-        </div>
-    </div>
-
     <!-- 个股分析：自选股多选弹窗（对齐板块选择交互） -->
     <div id="ssaWatchlistPickerModal" class="lm-modal-overlay" style="display:none;" aria-hidden="true">
         <div class="lm-modal-card" role="dialog" aria-labelledby="ssaWatchlistPickerTitle">
@@ -2810,10 +2546,10 @@
     <script src="js/common.js"></script>
     <script src="js/board_roles_panel.js?v=20261229-ba-p0"></script>
     <script src="js/board_picker_strong.js"></script>
-    <script src="js/board_gate_ui.js?v=20261113-bgate1"></script>
-    <script src="js/board_analysis_pdf.js"></script>
-    <script src="js/board_analysis.js?v=20261230-ma-v2"></script>
-    <script src="js/analysis.js?v=20261230-ma-v2"></script>
+    <script src="js/board_gate_ui.js?v=20261231-bw-merge"></script>
+    <script src="js/board_workspace.js?v=20261231-bw-merge"></script>
+    <script src="js/leader_mid_analysis.js?v=20261231-bw-merge"></script>
+    <script src="js/analysis.js?v=20261231-rm-report"></script>
 </body>
 
 </html>

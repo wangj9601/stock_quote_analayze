@@ -1050,77 +1050,6 @@ a.ma-code-link:hover {
 }
 
 /* ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ·ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂ */
-.reports-section {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-}
-
-.reports-filter {
-    display: flex;
-    gap: 1rem;
-    flex-wrap: wrap;
-}
-
-.filter-select {
-    padding: 0.5rem 0.75rem;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    background: white;
-    color: #374151;
-    font-size: 0.9rem;
-}
-
-.reports-list {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-}
-
-.report-item {
-    background: white;
-    border-radius: 8px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-    padding: 1.5rem;
-    transition: all 0.3s ease;
-    cursor: pointer;
-}
-
-.report-item:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-}
-
-.report-header {
-    margin-bottom: 1rem;
-}
-
-.report-header h4 {
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: #1f2937;
-    margin-bottom: 0.5rem;
-}
-
-.report-meta {
-    display: flex;
-    gap: 1rem;
-    color: #6b7280;
-    font-size: 0.8rem;
-}
-
-.report-summary p {
-    color: #6b7280;
-    line-height: 1.6;
-    margin-bottom: 1rem;
-}
-
-.report-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-}
-
 .tag {
     display: inline-block;
     padding: 0.25rem 0.5rem;
@@ -1204,10 +1133,6 @@ a.ma-code-link:hover {
     }
     
     .portfolio-card {
-        padding: 1rem;
-    }
-    
-    .report-item {
         padding: 1rem;
     }
     

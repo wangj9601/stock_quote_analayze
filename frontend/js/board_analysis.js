@@ -33,6 +33,41 @@ const BoardAnalysis = {
   _resultSelectedCodes: new Set(),
   _rolesCollapsed: false,
   _popoverEl: null,
+  _initialized: false,
+
+  ws() {
+    return typeof BoardWorkspace !== 'undefined' ? BoardWorkspace : null;
+  },
+
+  syncFromWorkspace() {
+    const w = this.ws();
+    if (!w) return;
+    this.boardKind = w.boardKind;
+    this.industryCatalog = w.industryCatalog;
+    this.conceptCatalog = w.conceptCatalog;
+    this.selectedBoardCodes = w.selectedBoardCodes.slice();
+    this.catalogsLoaded = w.catalogsLoaded;
+  },
+
+  runBtnEl() {
+    return document.getElementById('bwRunBtn') || document.getElementById('baRunBtn');
+  },
+
+  tradeBtnEl() {
+    return document.getElementById('bwTradeAnalysisBtn') || document.getElementById('baTradeAnalysisBtn');
+  },
+
+  summaryEl() {
+    return document.getElementById('bwRoleSelectSummary') || document.getElementById('baRoleSelectSummary');
+  },
+
+  exportPdfBtnEl() {
+    return document.getElementById('bwExportPdfBtn') || document.getElementById('baExportPdfBtn');
+  },
+
+  exportExcelBtnEl() {
+    return document.getElementById('bwExportExcelBtn') || document.getElementById('baExportExcelBtn');
+  },
 
   loadStrategyPrefs() {
     try {
@@ -79,6 +114,24 @@ const BoardAnalysis = {
 
   setRolesCollapsed(collapsed) {
     this._rolesCollapsed = !!collapsed;
+    const w = this.ws();
+    if (w && typeof w.setRolesCollapsed === 'function') {
+      if (!this.lastResult || !this.lastResult.strategies) {
+        w.setRolesCollapsed(false, '');
+        return;
+      }
+      const board = this.lastResult.board || {};
+      const boardN = board.board_count != null ? board.board_count : this.selectedBoardCodes.length;
+      const rolesCount = (board.roles_items || []).reduce(
+        (s, it) => s + (it.leaders || []).length + (it.mids || []).length,
+        0
+      );
+      w.setRolesCollapsed(
+        this._rolesCollapsed,
+        `已加载 <b>${boardN}</b> 个板块短线角色（龙头/中军 <b>${rolesCount}</b> 条；下方策略结果表可直接勾选做交易分析）`
+      );
+      return;
+    }
     const host = document.getElementById('baRolesHost');
     const bar = document.getElementById('baRolesCollapseBar');
     if (!host || !bar) return;
@@ -112,8 +165,8 @@ const BoardAnalysis = {
     }
     this.stopElapsedTimer();
     this.running = false;
-    const btn = document.getElementById('baRunBtn');
-    if (btn) {
+    const btn = this.runBtnEl();
+    if (btn && (!this.ws() || this.ws().mode === 'full')) {
       btn.disabled = false;
       btn.textContent = '开始分析';
     }
@@ -149,8 +202,8 @@ const BoardAnalysis = {
           `<p class="ba-empty">${this.esc(base)}…` +
           ` <span class="lm-elapsed">已用时 ${this.esc(this.formatElapsed(elapsed))}</span></p>`;
       }
-      const btn = document.getElementById('baRunBtn');
-      if (btn && this.running) {
+      const btn = this.runBtnEl();
+      if (btn && this.running && (!this.ws() || this.ws().mode === 'full')) {
         btn.textContent = `分析中… ${this.formatElapsed(elapsed)}`;
       }
     };
@@ -160,7 +213,27 @@ const BoardAnalysis = {
   },
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
     this.loadStrategyPrefs();
+    if (this.ws()) {
+      this.syncFromWorkspace();
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#baResults .lm-action-menu-wrap')) {
+          this.closeActionMenus();
+        }
+        if (this._popoverEl && !e.target.closest('.lm-popover') && !e.target.closest('.lm-lv-detail-btn')) {
+          this.closePopover();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          this.closePopover();
+          this.closeActionMenus();
+        }
+      });
+      return;
+    }
     this.bindEvents();
     this.loadCatalogs();
   },
@@ -606,8 +679,8 @@ const BoardAnalysis = {
         showGmsWatchlistActions: true,
         gmsWatchlistPerm: 'channel.analyze.tab.board.btn.gms_watchlist',
         selectableRoles: true,
-        selectSummaryId: 'baRoleSelectSummary',
-        tradeBtnId: 'baTradeAnalysisBtn',
+        selectSummaryId: this.ws() ? 'bwRoleSelectSummary' : 'baRoleSelectSummary',
+        tradeBtnId: this.ws() ? 'bwTradeAnalysisBtn' : 'baTradeAnalysisBtn',
       },
       extra || {}
     );
@@ -627,12 +700,20 @@ const BoardAnalysis = {
     return !!(this.lastResult && this.lastResult.strategies);
   },
 
+  hasResultData() {
+    return this.hasAnalysisResult();
+  },
+
+  setVisibleResultsChecked(checked) {
+    this.selectAllRoles(!!checked);
+  },
+
   updateResultSelectSummary() {
     if (!this.hasAnalysisResult()) return;
     const rows = this.currentTabFilteredRows();
     const total = rows.length;
     const selected = this._resultSelectedCodes.size;
-    const el = document.getElementById('baRoleSelectSummary');
+    const el = this.summaryEl();
     if (el) {
       el.textContent = total
         ? `已选命中股 ${selected} / 当前页 ${total}`
@@ -640,8 +721,8 @@ const BoardAnalysis = {
           ? `已选命中股 ${selected}`
           : '当前页暂无可选股';
     }
-    const btn = document.getElementById('baTradeAnalysisBtn');
-    if (btn) btn.disabled = total === 0 && selected === 0;
+    const btn = this.tradeBtnEl();
+    if (btn) btn.disabled = selected === 0;
   },
 
   selectAllRoles(checked) {
@@ -779,7 +860,37 @@ const BoardAnalysis = {
     return sum;
   },
 
-  async runAnalysis() {
+  renderGuardCard(host, opts) {
+    if (!host) return;
+    const o = opts || {};
+    const w = this.ws();
+    const canLm = !!(w && typeof w.canUseLeaderMid === 'function' && w.canUseLeaderMid());
+    const toneCls = o.isError ? ' bw-guard-card--error' : '';
+    const continueBtn = o.allowContinue
+      ? '<button type="button" class="btn btn-secondary" id="bwGuardContinueFullBtn">仍继续全成分分析</button>'
+      : '';
+    const switchBtn = canLm
+      ? '<button type="button" class="btn btn-primary" id="bwGuardSwitchLmBtn">保留当前已选板块，改用「聚焦龙头中军」查询</button>'
+      : '';
+    host.innerHTML =
+      `<div class="bw-guard-card${toneCls}">` +
+      `<div><strong>${this.esc(o.title || '成分规模提示')}</strong></div>` +
+      `<div>${this.esc(o.message || '')}</div>` +
+      `<div class="bw-guard-actions">${switchBtn}${continueBtn}</div>` +
+      `</div>`;
+    const sw = host.querySelector('#bwGuardSwitchLmBtn');
+    if (sw && w) {
+      sw.addEventListener('click', () => w.switchToLeaderMidAndRun());
+    }
+    const cont = host.querySelector('#bwGuardContinueFullBtn');
+    if (cont) {
+      cont.addEventListener('click', () => this.runAnalysis({ bypassSoftGuard: true }));
+    }
+  },
+
+  async runAnalysis(opts) {
+    const o = opts || {};
+    this.syncFromWorkspace();
     const codes = this.selectedBoardCodes || [];
     if (!codes.length) {
       if (window.CommonUtils) CommonUtils.showToast('请先选择板块', 'warning');
@@ -796,8 +907,19 @@ const BoardAnalysis = {
       if (window.CommonUtils) CommonUtils.showToast('请至少勾选一个策略', 'warning');
       return;
     }
+    const results = document.getElementById('baResults');
     const estMembers = this.estimateSelectedMemberCount(codes);
-    if (estMembers > 1000) {
+    if (!o.bypassSoftGuard && estMembers > 1000) {
+      if (this.ws() && results) {
+        this.renderGuardCard(results, {
+          title: `已选 ${codes.length} 个板块，累计成分约 ${estMembers} 只（去重上限 3000 只）`,
+          message:
+            '全成分四策略耗时可能较长；推荐保留当前已选板块直接切换「聚焦龙头中军」快速锁定核心标的，或点击继续全成分扫描。',
+          allowContinue: true,
+          isError: false,
+        });
+        return;
+      }
       const ok = window.confirm(
         `所选 ${codes.length} 个板块累计成分约 ${estMembers} 只（去重上限 3000 只），全成分四策略耗时可能较长。\n` +
           '建议缩小板块范围，或改用「龙头中军」模块聚焦核心标的。\n\n确定继续全成分分析吗？'
@@ -809,14 +931,13 @@ const BoardAnalysis = {
     const seq = this._analysisSeq;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._analysisAbortController = controller;
-    const btn = document.getElementById('baRunBtn');
+    const btn = this.runBtnEl();
     this.running = true;
     this.lastElapsedMs = null;
     if (btn) {
       btn.disabled = true;
       btn.textContent = '分析中…';
     }
-    const results = document.getElementById('baResults');
     const startedAt = this.startElapsedTimer(results, codes.length);
 
     try {
@@ -844,7 +965,10 @@ const BoardAnalysis = {
       const data = await res.json().catch(() => ({}));
       if (seq !== this._analysisSeq) return;
       if (!res.ok || !data.success) {
-        throw new Error(data.message || data.detail || `分析失败 ${res.status}`);
+        const msg = data.message || data.detail || `分析失败 ${res.status}`;
+        const err = new Error(msg);
+        err.httpStatus = res.status;
+        throw err;
       }
       this.lastElapsedMs = performance.now() - startedAt;
       this.lastResult = this.applyGmsHitScoreFloor(data.data || {});
@@ -870,6 +994,7 @@ const BoardAnalysis = {
       this.renderResults(this.lastResult);
       this.setRolesCollapsed(true);
       this.updateResultSelectSummary();
+      if (this.ws()) this.ws().markModeResultValid('full');
       if (window.CommonUtils) {
         CommonUtils.showToast(`板块分析完成（耗时 ${this.formatElapsed(this.lastElapsedMs)}）`, 'success');
       }
@@ -878,18 +1003,27 @@ const BoardAnalysis = {
       if (seq !== this._analysisSeq) return;
       console.error(e);
       this.lastElapsedMs = performance.now() - startedAt;
-      if (results) {
+      const errMsg = e.message || '分析失败';
+      const isLimitGuard = e.httpStatus === 400 && /3000|上限|成分|龙头中军/.test(errMsg);
+      if (results && isLimitGuard && this.ws()) {
+        this.renderGuardCard(results, {
+          title: '触发全成分扫描上限保护',
+          message: errMsg,
+          allowContinue: false,
+          isError: true,
+        });
+      } else if (results) {
         results.innerHTML =
-          `<p class="ba-empty ba-error">${this.esc(e.message || '分析失败')}` +
+          `<p class="ba-empty ba-error">${this.esc(errMsg)}` +
           ` <span class="lm-elapsed">耗时 ${this.esc(this.formatElapsed(this.lastElapsedMs))}</span></p>`;
       }
-      if (window.CommonUtils) CommonUtils.showToast(e.message || '分析失败', 'error');
+      if (window.CommonUtils) CommonUtils.showToast(errMsg, 'error');
     } finally {
       if (seq === this._analysisSeq) {
         this._analysisAbortController = null;
         this.stopElapsedTimer();
         this.running = false;
-        if (btn) {
+        if (btn && (!this.ws() || this.ws().mode === 'full')) {
           btn.disabled = false;
           btn.textContent = '开始分析';
         }
@@ -2170,7 +2304,7 @@ const BoardAnalysis = {
       if (window.CommonUtils) CommonUtils.showToast('请先完成板块分析再导出', 'warning');
       return;
     }
-    const btn = document.getElementById('baExportPdfBtn');
+    const btn = this.exportPdfBtnEl();
     const filename = this.pdfFilename();
     if (btn) {
       btn.disabled = true;
@@ -2427,7 +2561,7 @@ const BoardAnalysis = {
       if (window.CommonUtils) CommonUtils.showToast('请先完成板块分析再导出', 'warning');
       return;
     }
-    const btn = document.getElementById('baExportExcelBtn');
+    const btn = this.exportExcelBtnEl();
     const prevText = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;

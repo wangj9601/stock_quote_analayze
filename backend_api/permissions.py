@@ -254,6 +254,7 @@ def build_permission_tree(db: Session) -> list:
 def sync_permissions_from_registry(db: Session) -> dict:
     from backend_api.permission_registry_data import (
         ADMIN_ONLY_PERMISSION_CODES,
+        DEPRECATED_PERMISSION_CODES,
         PERMISSION_REGISTRY,
     )
 
@@ -269,6 +270,12 @@ def sync_permissions_from_registry(db: Session) -> dict:
         else:
             db.add(FrontendPermission(**item))
             created += 1
+    if DEPRECATED_PERMISSION_CODES:
+        (
+            db.query(FrontendPermission)
+            .filter(FrontendPermission.code.in_(DEPRECATED_PERMISSION_CODES))
+            .update({FrontendPermission.is_active: False}, synchronize_session=False)
+        )
     db.commit()
 
     standard = get_standard_role(db)
@@ -291,6 +298,7 @@ def ensure_permissions_from_registry(db: Session) -> dict:
     """
     from backend_api.permission_registry_data import (
         ADMIN_ONLY_PERMISSION_CODES,
+        DEPRECATED_PERMISSION_CODES,
         PERMISSION_REGISTRY,
     )
 
@@ -306,6 +314,12 @@ def ensure_permissions_from_registry(db: Session) -> dict:
         else:
             db.add(FrontendPermission(**item))
             created_codes.append(item["code"])
+    if DEPRECATED_PERMISSION_CODES:
+        (
+            db.query(FrontendPermission)
+            .filter(FrontendPermission.code.in_(DEPRECATED_PERMISSION_CODES))
+            .update({FrontendPermission.is_active: False}, synchronize_session=False)
+        )
     db.commit()
 
     registry_codes = {item["code"] for item in PERMISSION_REGISTRY}

@@ -59,10 +59,29 @@ const PermissionEngine = {
     return false;
   },
 
+  hasAny(codes) {
+    const list = Array.isArray(codes)
+      ? codes
+      : String(codes || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+    if (!list.length) return true;
+    return list.some((c) => this.has(c));
+  },
+
+  hasElementPerm(el) {
+    if (!el) return true;
+    const anyAttr = el.getAttribute('data-perm-any');
+    if (anyAttr) return this.hasAny(anyAttr);
+    const code = el.getAttribute('data-perm');
+    if (code) return this.has(code);
+    return true;
+  },
+
   applyToPage() {
-    document.querySelectorAll('[data-perm]').forEach(el => {
-      const code = el.getAttribute('data-perm');
-      if (!this.has(code)) {
+    document.querySelectorAll('[data-perm], [data-perm-any]').forEach(el => {
+      if (!this.hasElementPerm(el)) {
         el.style.display = 'none';
         el.setAttribute('aria-hidden', 'true');
       } else {
@@ -72,6 +91,20 @@ const PermissionEngine = {
         el.removeAttribute('aria-hidden');
       }
     });
+    if (window.BoardWorkspace && typeof window.BoardWorkspace.onPermissionsApplied === 'function') {
+      try {
+        window.BoardWorkspace.onPermissionsApplied();
+      } catch (e) {
+        console.warn('[PermissionEngine] BoardWorkspace.onPermissionsApplied 异常', e);
+      }
+    }
+    if (window.IndexWorkspace && typeof window.IndexWorkspace.onPermissionsApplied === 'function') {
+      try {
+        window.IndexWorkspace.onPermissionsApplied();
+      } catch (e) {
+        console.warn('[PermissionEngine] IndexWorkspace.onPermissionsApplied 异常', e);
+      }
+    }
     this.guardChannel();
     this.activateFirstAllowedTab();
     this.handleDeniedQuery();
@@ -92,14 +125,19 @@ const PermissionEngine = {
       const params = new URLSearchParams(window.location.search || '');
       const batch = (params.get('batch') || '').trim();
       if (batch === 'selected' || batch === 'watchlist') return;
-      const deepTab = (params.get('tab') || '').trim();
+      const deepTabRaw = (params.get('tab') || '').trim();
+      const deepTab =
+        deepTabRaw === 'leader-mid'
+          ? 'board-analysis'
+          : deepTabRaw === 'industry-index-ai' || deepTabRaw === 'concept-index-ai'
+            ? 'index-ai'
+            : deepTabRaw;
       if (deepTab) {
         const deepBtn = document.querySelector(
           `.analysis-tab[data-tab="${deepTab}"], .strategy-tab[data-tab="${deepTab}"], .profile-tab[data-tab="${deepTab}"], .category-tab[data-tab="${deepTab}"]`
         );
-        if (deepBtn) {
-          const perm = deepBtn.getAttribute('data-perm');
-          if (!perm || this.has(perm)) return;
+        if (deepBtn && this.hasElementPerm(deepBtn)) {
+          return;
         }
       }
     } catch (_) { /* ignore */ }
@@ -113,7 +151,7 @@ const PermissionEngine = {
           curBtn &&
           curPanel &&
           curPanel.classList.contains('active') &&
-          (!curBtn.getAttribute('data-perm') || this.has(curBtn.getAttribute('data-perm')))
+          this.hasElementPerm(curBtn)
         ) {
           return;
         }
@@ -121,10 +159,10 @@ const PermissionEngine = {
     } catch (_) { /* ignore */ }
 
     const tabSelectors = [
-      '.strategy-tab[data-perm]',
-      '.analysis-tab[data-perm]',
-      '.profile-tab[data-perm]',
-      '.category-tab[data-perm]'
+      '.strategy-tab[data-perm], .strategy-tab[data-perm-any]',
+      '.analysis-tab[data-perm], .analysis-tab[data-perm-any]',
+      '.profile-tab[data-perm], .profile-tab[data-perm-any]',
+      '.category-tab[data-perm], .category-tab[data-perm-any]'
     ];
     for (const selector of tabSelectors) {
       const tabs = Array.from(document.querySelectorAll(selector));
@@ -133,12 +171,11 @@ const PermissionEngine = {
         if (t.hasAttribute('hidden') || t.getAttribute('aria-hidden') === 'true') return false;
         if (t.dataset.permHiddenByOther) return false;
         if (t.style && t.style.display === 'none') return false;
-        const perm = t.getAttribute('data-perm');
-        return !perm || this.has(perm);
+        return this.hasElementPerm(t);
       });
       if (!visible.length) continue;
       const active = tabs.find(t => t.classList.contains('active'));
-      if (active && this.has(active.getAttribute('data-perm'))) continue;
+      if (active && this.hasElementPerm(active)) continue;
       const first = visible[0];
       const strategy = first.getAttribute('data-strategy');
       if (strategy && window.ScreeningPage && typeof ScreeningPage.switchStrategy === 'function') {

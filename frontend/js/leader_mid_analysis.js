@@ -22,6 +22,7 @@ const LeaderMidAnalysis = {
   _tableFilter: {
     mode: 'all', // all | hit | multi | leader | mid
     strategy: '', // '' | gms | urt | sbbr | rpe
+    gateAllocOnly: false,
     search: '',
     sortKey: 'default', // default | change_percent | hit_count | board_role_score
     sortDir: 'desc',
@@ -31,9 +32,42 @@ const LeaderMidAnalysis = {
   _rolesCollapsed: false,
   _popoverEl: null,
 
+  ws() {
+    return typeof BoardWorkspace !== 'undefined' ? BoardWorkspace : null;
+  },
+
+  activeKind() {
+    const w = this.ws();
+    return w ? w.boardKind : this.boardKind;
+  },
+
+  activeCodes() {
+    const w = this.ws();
+    return w ? w.selectedBoardCodes : this.selectedBoardCodes;
+  },
+
+  activeCatalog() {
+    const w = this.ws();
+    return w ? w.catalog() : (this.boardKind === 'concept' ? this.conceptCatalog : this.industryCatalog);
+  },
+
+  runBtnEl() {
+    return document.getElementById('bwRunBtn') || document.getElementById('lmRunBtn');
+  },
+
+  tradeBtnEl() {
+    return document.getElementById('bwTradeAnalysisBtn') || document.getElementById('lmTradeAnalysisBtn');
+  },
+
+  summaryEl() {
+    return document.getElementById('bwRoleSelectSummary') || document.getElementById('lmRoleSelectSummary');
+  },
+
   init() {
     this.loadFilterPrefs();
-    this.loadStrategyPrefs();
+    if (!this.ws()) {
+      this.loadStrategyPrefs();
+    }
     this.bindEvents();
   },
 
@@ -58,22 +92,40 @@ const LeaderMidAnalysis = {
   },
 
   selectedStrategies() {
+    const w = this.ws();
+    if (w && typeof w.selectedStrategies === 'function') return w.selectedStrategies();
     const cbs = [...document.querySelectorAll('input[name="lmStrategy"]:checked')];
     const vals = cbs.map((cb) => String(cb.value || '').trim().toLowerCase()).filter(Boolean);
     return vals;
   },
 
   selectedRoleMode() {
+    const w = this.ws();
+    if (w && typeof w.selectedRoleMode === 'function') return w.selectedRoleMode();
     const checked = document.querySelector('input[name="lmRoleMode"]:checked');
     return checked && checked.value === 'recent_5d' ? 'recent_5d' : 'today';
   },
 
   setRolesCollapsed(collapsed) {
     this._rolesCollapsed = !!collapsed;
+    const hasResult = !!(this.lastResult && Array.isArray(this.lastResult.items) && this.lastResult.items.length);
+    const w = this.ws();
+    if (w && typeof w.setRolesCollapsed === 'function') {
+      if (!hasResult) {
+        w.setRolesCollapsed(false, '');
+        return;
+      }
+      const boardN = (this.lastResult.board && this.lastResult.board.board_count) || this.activeCodes().length || 0;
+      const uniqN = this.lastResult.role_count != null ? this.lastResult.role_count : this.lastResult.items.length;
+      w.setRolesCollapsed(
+        this._rolesCollapsed,
+        `已按所选 <b>${boardN}</b> 个板块汇总去重 <b>${uniqN}</b> 只龙头/中军（下方表格可直接勾选做交易分析）`
+      );
+      return;
+    }
     const host = document.getElementById('lmRolesHost');
     const bar = document.getElementById('lmRolesCollapseBar');
     if (!host || !bar) return;
-    const hasResult = !!(this.lastResult && Array.isArray(this.lastResult.items) && this.lastResult.items.length);
     if (!hasResult) {
       bar.hidden = true;
       if (this.selectedBoardCodes.length) host.style.display = 'block';
@@ -109,12 +161,20 @@ const LeaderMidAnalysis = {
     try {
       const saved = localStorage.getItem('lm_filter_hit_only_v1');
       if (saved === '1') this._tableFilter.mode = 'hit';
+      const gateOnly = localStorage.getItem('lm_gate_alloc_only_v1');
+      if (gateOnly === '1') this._tableFilter.gateAllocOnly = true;
     } catch (e) { /* ignore */ }
   },
 
   saveFilterHitPref(isHitOnly) {
     try {
       localStorage.setItem('lm_filter_hit_only_v1', isHitOnly ? '1' : '0');
+    } catch (e) { /* ignore */ }
+  },
+
+  saveGateAllocPref(on) {
+    try {
+      localStorage.setItem('lm_gate_alloc_only_v1', on ? '1' : '0');
     } catch (e) { /* ignore */ }
   },
 
@@ -128,8 +188,8 @@ const LeaderMidAnalysis = {
     }
     this.stopElapsedTimer();
     this.running = false;
-    const btn = document.getElementById('lmRunBtn');
-    if (btn) {
+    const btn = this.runBtnEl();
+    if (btn && (!this.ws() || this.ws().mode === 'leader_mid')) {
       btn.disabled = false;
       btn.textContent = '查询命中';
     }
@@ -529,12 +589,16 @@ const LeaderMidAnalysis = {
     if (!this.hasTableResult()) return;
     const total = this.lastResult.items.length;
     const selected = this._tableSelectedCodes.size;
-    const el = document.getElementById('lmRoleSelectSummary');
+    const el = this.summaryEl();
     if (el) {
       el.textContent = total ? `已选龙头/中军 ${selected} / ${total}` : '暂无可选龙头/中军';
     }
-    const btn = document.getElementById('lmTradeAnalysisBtn');
-    if (btn) btn.disabled = total === 0;
+    const btn = this.tradeBtnEl();
+    if (btn) btn.disabled = selected === 0;
+  },
+
+  setVisibleTableChecked(checked) {
+    this.selectAllRoles(!!checked);
   },
 
   selectAllRoles(checked) {
@@ -585,7 +649,7 @@ const LeaderMidAnalysis = {
         }
       });
     } else if (window.BoardRolesPanel && typeof BoardRolesPanel.getSelectedStocks === 'function') {
-      stocks = BoardRolesPanel.getSelectedStocks('lmRolesHost');
+      stocks = BoardRolesPanel.getSelectedStocks(this.ws() ? 'baRolesHost' : 'lmRolesHost');
     }
     if (window.StockTradeLink && typeof StockTradeLink.openBatchAnalysis === 'function') {
       StockTradeLink.openBatchAnalysis(stocks, { toastPrefix: '已打开交易分析' });
@@ -695,8 +759,8 @@ const LeaderMidAnalysis = {
           `<p class="lm-empty">${this.esc(base)}…` +
           ` <span class="lm-elapsed">已用时 ${this.esc(this.formatElapsed(elapsed))}</span></p>`;
       }
-      const btn = document.getElementById('lmRunBtn');
-      if (btn && this.running) {
+      const btn = this.runBtnEl();
+      if (btn && this.running && (!this.ws() || this.ws().mode === 'leader_mid')) {
         btn.textContent = `查询中… ${this.formatElapsed(elapsed)}`;
       }
     };
@@ -706,7 +770,8 @@ const LeaderMidAnalysis = {
   },
 
   async runQuery() {
-    const codes = this.selectedBoardCodes || [];
+    const codes = this.activeCodes();
+    const kind = this.activeKind();
     if (!codes.length) {
       if (window.CommonUtils) CommonUtils.showToast('请先选择板块', 'warning');
       return;
@@ -724,7 +789,7 @@ const LeaderMidAnalysis = {
     this._queryAbortController = controller;
     this.running = true;
     this.lastElapsedMs = null;
-    const btn = document.getElementById('lmRunBtn');
+    const btn = this.runBtnEl();
     if (btn) {
       btn.disabled = true;
       btn.textContent = '查询中…';
@@ -735,7 +800,7 @@ const LeaderMidAnalysis = {
 
     const fetchFn = typeof authFetch === 'function' ? authFetch : fetch;
     const payload = {
-      board_kind: this.boardKind,
+      board_kind: kind,
       board_code_source: 'tonghuashun',
       strategies,
       include_levels: true,
@@ -743,7 +808,7 @@ const LeaderMidAnalysis = {
     };
     if (codes.length === 1) {
       payload.board_code = codes[0];
-      const b = this.boardByCode(codes[0]);
+      const b = this.activeCatalog().find((x) => String(x.board_code) === String(codes[0]));
       if (b && b.board_name) payload.board_name = b.board_name;
     } else {
       payload.board_codes = codes;
@@ -771,6 +836,7 @@ const LeaderMidAnalysis = {
       this.renderTable(this.lastResult);
       this.setRolesCollapsed(true);
       this.updateTableSelectSummary();
+      if (this.ws()) this.ws().markModeResultValid('leader_mid');
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       if (seq !== this._querySeq) return;
@@ -787,12 +853,66 @@ const LeaderMidAnalysis = {
         this._queryAbortController = null;
         this.stopElapsedTimer();
         this.running = false;
-        if (btn) {
+        if (btn && (!this.ws() || this.ws().mode === 'leader_mid')) {
           btn.disabled = false;
           btn.textContent = '查询命中';
         }
       }
     }
+  },
+
+  gatesMap(data) {
+    const d = data || this.lastResult || {};
+    const b = d.board || {};
+    return b.gates_by_code && typeof b.gates_by_code === 'object' ? b.gates_by_code : {};
+  },
+
+  hasAnyValidGates(data) {
+    const gm = this.gatesMap(data);
+    return Object.values(gm).some((g) => g && g.short_state);
+  },
+
+  rowHasAllocBoardGate(row, data) {
+    const gm = this.gatesMap(data);
+    const boards = Array.isArray(row && row.boards) ? row.boards : [];
+    for (const b of boards) {
+      const code = String((b && b.board_code) || '').trim();
+      const g = code ? gm[code] : null;
+      if (g && g.short_state === '可配') return true;
+    }
+    return false;
+  },
+
+  gateSummaryChipHtml(board) {
+    const gm = board && board.gates_by_code && typeof board.gates_by_code === 'object'
+      ? board.gates_by_code
+      : {};
+    const multi = !!(board && (board.multi_boards || board.all_boards));
+    if (!multi && board && board.board_code) {
+      const row = gm[board.board_code] || null;
+      if (window.BoardGateUI && typeof BoardGateUI.metaInlineHtml === 'function') {
+        return `<span class="lm-meta-chip">${BoardGateUI.metaInlineHtml(
+          row ? { ...row, board_kind: board.board_kind || 'industry' } : null
+        )}</span>`;
+      }
+      return `<span class="lm-meta-chip">闸门 ${row && row.short_state ? this.esc(row.short_state) : '未评估'}</span>`;
+    }
+    const sel = Array.isArray(board && board.selected_board_codes) ? board.selected_board_codes : Object.keys(gm);
+    let alloc = 0;
+    let watch = 0;
+    let avoid = 0;
+    let none = 0;
+    sel.forEach((c) => {
+      const st = gm[c] && gm[c].short_state;
+      if (st === '可配') alloc += 1;
+      else if (st === '观望') watch += 1;
+      else if (st === '回避') avoid += 1;
+      else none += 1;
+    });
+    if (alloc + watch + avoid === 0) {
+      return '<span class="lm-meta-chip lm-meta-chip--muted">闸门：当日未评估</span>';
+    }
+    return `<span class="lm-meta-chip">闸门：可配 <b>${alloc}</b> / 观望 <b>${watch}</b> / 回避 <b>${avoid}</b>${none ? ` / 未评估 ${none}` : ''}</span>`;
   },
 
   renderMeta(data) {
@@ -830,12 +950,14 @@ const LeaderMidAnalysis = {
       board.role_mode === 'recent_5d'
         ? `<span class="lm-meta-chip">近5日主线${winDates.length ? ` <b>${this.esc(winDates[0])}~${this.esc(winDates[winDates.length - 1])}</b>` : ''}</span>`
         : '';
+    const gateChip = this.gateSummaryChipHtml(board);
     meta.innerHTML = `
       <div class="lm-meta-line">
         <strong class="lm-meta-board">${this.esc(board.board_name || '--')}</strong>
         <span class="lm-meta-chip lm-meta-chip--muted">${this.esc(boardScope)}</span>
         ${modeChip}
         ${chgChip}
+        ${gateChip}
         <span class="lm-meta-chip">龙头 <b>${data.leader_count != null ? data.leader_count : 0}</b> / 中军 <b>${data.mid_count != null ? data.mid_count : 0}</b></span>
         <span class="lm-meta-chip">去重 <b>${data.role_count != null ? data.role_count : 0}</b> 只</span>
         ${elapsedText}
@@ -931,6 +1053,14 @@ const LeaderMidAnalysis = {
         this.refreshTableBodyOnly();
         return;
       }
+      const gateChip = e.target.closest('[data-lm-gate-alloc]');
+      if (gateChip) {
+        if (gateChip.disabled) return;
+        this._tableFilter.gateAllocOnly = !this._tableFilter.gateAllocOnly;
+        this.saveGateAllocPref(this._tableFilter.gateAllocOnly);
+        this.refreshTableBodyOnly();
+        return;
+      }
       const stratBtn = e.target.closest('[data-lm-filter-strategy]');
       if (stratBtn) {
         const st = stratBtn.getAttribute('data-lm-filter-strategy') || '';
@@ -972,6 +1102,7 @@ const LeaderMidAnalysis = {
 
   getFilteredAndSortedItems(items) {
     const f = this._tableFilter;
+    const hasGates = this.hasAnyValidGates(this.lastResult);
     let list = (items || []).filter((row) => {
       const hitCount = Number(row.hit_count || 0);
       const role = String(row.board_role || '').toLowerCase();
@@ -979,6 +1110,9 @@ const LeaderMidAnalysis = {
       if (f.mode === 'multi' && hitCount < 2) return false;
       if (f.mode === 'leader' && role !== 'leader') return false;
       if (f.mode === 'mid' && role !== 'mid') return false;
+      if (f.gateAllocOnly && hasGates && !this.rowHasAllocBoardGate(row, this.lastResult)) {
+        return false;
+      }
       if (f.strategy) {
         const cell = row.hits && row.hits[f.strategy];
         if (!cell || !cell.hit) return false;
@@ -1278,8 +1412,19 @@ const LeaderMidAnalysis = {
             : row.price_source === 'realtime_price'
               ? '基准：实时价'
               : '';
+        let gateBadges = '';
+        if (multi && window.BoardGateUI && typeof BoardGateUI.stateChip === 'function') {
+          const gm = this.gatesMap(this.lastResult);
+          const bs = Array.isArray(row.boards) ? row.boards : [];
+          const chips = [];
+          bs.forEach((b) => {
+            const g = gm[String((b && b.board_code) || '').trim()];
+            if (g && g.short_state) chips.push(BoardGateUI.stateChip(g.short_state));
+          });
+          if (chips.length) gateBadges = `<div class="ba-gate-inline">${chips.slice(0, 2).join(' ')}</div>`;
+        }
         const boardCell = multi
-          ? `<td class="lm-boards" title="${this.escAttr(row.board_labels || '')}">${this.esc(row.board_labels || '--')}</td>`
+          ? `<td class="lm-boards" title="${this.escAttr(row.board_labels || '')}"><div>${this.esc(row.board_labels || '--')}</div>${gateBadges}</td>`
           : '';
         const analysisHref = (window.StockTradeLink && window.StockTradeLink.buildHref)
           ? window.StockTradeLink.buildHref(code, name, { tab: 'analysis' })
@@ -1337,6 +1482,10 @@ const LeaderMidAnalysis = {
     host.querySelectorAll('[data-lm-filter-strategy]').forEach((el) => {
       el.classList.toggle('active', el.getAttribute('data-lm-filter-strategy') === f.strategy);
     });
+    const gateBtn = host.querySelector('[data-lm-gate-alloc]');
+    if (gateBtn) {
+      gateBtn.classList.toggle('active', !!f.gateAllocOnly && !gateBtn.disabled);
+    }
     host.querySelectorAll('[data-lm-sort-key]').forEach((th) => {
       const k = th.getAttribute('data-lm-sort-key');
       const arrow = th.querySelector('.lm-sort-arrow');
@@ -1389,6 +1538,11 @@ const LeaderMidAnalysis = {
       const n = items.filter((r) => r.hits && r.hits[st] && r.hits[st].hit).length;
       return `<button type="button" class="lm-filter-chip lm-filter-chip--strat${f.strategy === st ? ' active' : ''}" data-lm-filter-strategy="${st}">${st.toUpperCase()}<span class="lm-filter-cnt">${n}</span></button>`;
     };
+    const hasGates = this.hasAnyValidGates(data);
+    const allocN = hasGates ? items.filter((r) => this.rowHasAllocBoardGate(r, data)).length : 0;
+    const gateFilterChip = hasGates
+      ? `<button type="button" class="lm-filter-chip${f.gateAllocOnly ? ' active' : ''}" data-lm-gate-alloc="1" title="仅保留所属任一已选板短线闸门为「可配」的股票">仅可配板<span class="lm-filter-cnt">${allocN}</span></button>`
+      : `<button type="button" class="lm-filter-chip" data-lm-gate-alloc="1" disabled title="当日板级闸门未评估">仅可配板(未评估)</button>`;
     const filterBar = `<div class="lm-filter-bar">
       <div class="lm-filter-chips">
         ${chip('all', '全部', totalN)}
@@ -1396,6 +1550,7 @@ const LeaderMidAnalysis = {
         ${chip('multi', '共振≥2', multiHitN)}
         ${chip('leader', '仅龙头', leaderN)}
         ${chip('mid', '仅中军', midN)}
+        ${gateFilterChip}
         <span class="lm-filter-sep"></span>
         ${strats.map((st) => stratChip(st)).join('')}
       </div>
@@ -1547,8 +1702,9 @@ const LeaderMidAnalysis = {
     if (!window.BoardRolesPanel || typeof BoardRolesPanel.getLastRolesPayloads !== 'function') {
       return { rows: [], boards: [], kindLabel: this.boardKind === 'concept' ? '概念' : '行业' };
     }
-    const { payloads } = BoardRolesPanel.getLastRolesPayloads('lmRolesHost');
-    const kindLabel = this.boardKind === 'concept' ? '概念' : '行业';
+    const hostId = this.ws() ? 'baRolesHost' : 'lmRolesHost';
+    const { payloads } = BoardRolesPanel.getLastRolesPayloads(hostId);
+    const kindLabel = this.activeKind() === 'concept' ? '概念' : '行业';
     const rows = [];
     const boards = [];
     (payloads || []).forEach((data) => {
@@ -1743,7 +1899,7 @@ const LeaderMidAnalysis = {
       return;
     }
 
-    const btn = document.getElementById('lmExportExcelBtn');
+    const btn = document.getElementById('bwExportExcelBtn') || document.getElementById('lmExportExcelBtn');
     const prevText = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;
@@ -1760,7 +1916,7 @@ const LeaderMidAnalysis = {
 
       const rows = this.sortExportRows(pack.rows);
       const withHits = !!pack.withHits;
-      const kindLabel = pack.kindLabel || (this.boardKind === 'concept' ? '概念' : '行业');
+      const kindLabel = pack.kindLabel || (this.activeKind() === 'concept' ? '概念' : '行业');
       const today = new Date();
       const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
       const timeStr = `${String(today.getHours()).padStart(2, '0')}${String(today.getMinutes()).padStart(2, '0')}`;

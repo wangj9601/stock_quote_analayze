@@ -2316,3 +2316,186 @@ body.ops-map .dr-inline-link {
     text-decoration: underline;
 }
 
+/* 板块分析 × 龙头中军统一双模式工作台 */
+.bw-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.bw-toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+}
+
+.bw-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 5px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(148, 163, 184, 0.08);
+    gap: 2px;
+}
+
+.bw-mode-btn {
+    padding: 5px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.bw-mode-btn.active {
+    background: #d97706;
+    color: #fff;
+}
+
+body.ops-map .bw-mode-switch {
+    background: rgba(0, 0, 0, 0.28);
+    border-color: rgba(217, 226, 236, 0.24);
+    border-radius: 2px;
+}
+
+body.ops-map .bw-mode-btn {
+    color: var(--ops-ink-muted);
+    border-radius: 1px;
+}
+
+body.ops-map .bw-mode-btn.active {
+    background: var(--ops-gold);
+    color: #0f1419;
+    font-weight: 600;
+}
+
+.bw-actions-primary,
+.bw-actions-secondary {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.bw-role-notice {
+    margin: 8px 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: 4px;
+    border-left: 3px solid #d97706;
+    background: rgba(217, 119, 6, 0.09);
+    color: #92400e;
+}
+
+body.ops-map .bw-role-notice {
+    color: var(--ops-gold);
+    background: rgba(201, 162, 39, 0.1);
+    border-left-color: var(--ops-gold);
+}
+
+.bw-guard-card {
+    padding: 14px 16px;
+    border-radius: 6px;
+    border: 1px solid rgba(217, 119, 6, 0.45);
+    background: rgba(217, 119, 6, 0.07);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+body.ops-map .bw-guard-card {
+    background: rgba(201, 162, 39, 0.09);
+    border-color: rgba(201, 162, 39, 0.42);
+    border-radius: 2px;
+}
+
+.bw-guard-card--error {
+    border-color: rgba(220, 38, 38, 0.45);
+    background: rgba(220, 38, 38, 0.07);
+}
+
+.bw-guard-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* 指数结构分析三合一工作台 */
+.iw-header-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    margin-bottom: 6px;
+}
+
+.iw-header-top h3 {
+    margin: 0;
+}
+
+.iw-quick-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 12px;
+}
+
+.iw-pick-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.iw-pick-main small {
+    opacity: 0.72;
+    margin-left: 4px;
+}
+
+.iw-pick-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.iw-env-tag {
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(148, 163, 184, 0.16);
+    color: #64748b;
+}
+
+.iw-env-tag.iw-env--strong {
+    background: rgba(220, 38, 38, 0.14);
+    color: #dc2626;
+}
+
+.iw-env-tag.iw-env--weak {
+    background: rgba(22, 163, 74, 0.14);
+    color: #16a34a;
+}
+
+body.ops-map .iw-env-tag.iw-env--strong {
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.18);
+}
+
+body.ops-map .iw-env-tag.iw-env--weak {
+    color: #4ade80;
+    background: rgba(34, 197, 94, 0.16);
+}
+
+.iw-pick-pct {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
