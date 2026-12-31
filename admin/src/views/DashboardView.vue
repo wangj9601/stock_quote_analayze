@@ -405,22 +405,29 @@ import * as echarts from 'echarts'
 import DailyReviewPanel from '@/views/dashboard/DailyReviewPanel.vue'
 import PeriodReviewPanel from '@/views/dashboard/PeriodReviewPanel.vue'
 import DragonTigerPanel from '@/views/dashboard/DragonTigerPanel.vue'
-import boardFundFlowService, {
-  BOARD_FUND_FLOW_RANK_PERIODS,
-  type BoardConstituentFundFlowItem,
-  type BoardFundFlowRankPeriod,
-  type BoardFundFlowTodayItem,
-  type BoardFundFlowTrendSeriesData
+import type {
+  BoardConstituentFundFlowItem,
+  BoardFundFlowTodayItem,
+  BoardFundFlowTrendSeriesData
 } from '@/services/boardFundFlow.service'
 import boardSectorTrendService, {
   type BoardSectorTrendItem
 } from '@/services/boardSectorTrend.service'
-import stockFundFlowRankService, {
-  STOCK_FUND_FLOW_RANK_PERIODS,
-  type StockFundFlowRankItem,
-  type StockFundFlowRankPeriod,
-  type StockFundFlowTrendSeriesData
+import type {
+  StockFundFlowRankItem,
+  StockFundFlowTrendSeriesData
 } from '@/services/stockFundFlowRank.service'
+import {
+  desktopNetClass as netClass,
+  formatPct as formatPctWithSymbol,
+  formatSlope,
+  formatYi,
+  formatYiSigned,
+  useFundFlowDashboard,
+  yuanToYi
+} from '@/composables/useFundFlowDashboard'
+
+const formatPct = (v: number | null | undefined) => formatPctWithSymbol(v, false)
 
 const dashboardTab = ref('fund-flow')
 const reviewSubTab = ref('daily')
@@ -441,11 +448,6 @@ const stockChartVisible = computed(
     stockFlowView.value === 'trend' ||
     stockFlowView.value === 'structure'
 )
-const TREND_DAYS_BY_PERIOD: Record<BoardFundFlowRankPeriod, number> = {
-  day: 20,
-  week: 40,
-  month: 60
-}
 const TOP_LINE_COLORS = ['#2563eb', '#d97706', '#7c3aed', '#0891b2', '#be185d']
 const WATERFALL_SIDES = 5
 
@@ -464,37 +466,57 @@ let constituentsChart: echarts.ECharts | null = null
 let industryClickBound = false
 let conceptClickBound = false
 
-const industryRows = ref<BoardFundFlowTodayItem[]>([])
-const conceptRows = ref<BoardFundFlowTodayItem[]>([])
-
-const constituentsVisible = ref(false)
-const constituentsLoading = ref(false)
-const constituentsEmpty = ref(false)
-const constituentsError = ref('')
-const constituentsEmptyMsg = ref('')
-const constituentsTitle = ref('板块成分股资金流向')
-const constituentsMetaText = ref('')
-const constituentsRows = ref<BoardConstituentFundFlowItem[]>([])
-const constituentsPeriodLabel = ref('日')
-
-const industryLoading = ref(false)
-const conceptLoading = ref(false)
-const industryEmpty = ref(false)
-const conceptEmpty = ref(false)
-const industryError = ref('')
-const conceptError = ref('')
-const industryCount = ref(0)
-const conceptCount = ref(0)
-
-const boardFlowPeriods = BOARD_FUND_FLOW_RANK_PERIODS
-const boardFlowPeriod = ref<BoardFundFlowRankPeriod>('day')
-const boardFlowPeriodLabel = ref('日')
-const boardFlowRangeText = ref('')
-const boardTrendDaysText = computed(
-  () => String(TREND_DAYS_BY_PERIOD[boardFlowPeriod.value] || 20)
-)
-const industryTrendCache = ref<BoardFundFlowTrendSeriesData | null>(null)
-const conceptTrendCache = ref<BoardFundFlowTrendSeriesData | null>(null)
+const {
+  boardFlowPeriods,
+  boardFlowPeriod,
+  boardFlowPeriodLabel,
+  boardFlowRangeText,
+  boardTrendDaysText,
+  industryRows,
+  conceptRows,
+  industryTableRows,
+  conceptTableRows,
+  industryLoading,
+  conceptLoading,
+  industryEmpty,
+  conceptEmpty,
+  industryError,
+  conceptError,
+  industryCount,
+  conceptCount,
+  industryTrendCache,
+  conceptTrendCache,
+  loadBoardKind: loadBoardKindData,
+  loadBoardTrend: loadBoardTrendData,
+  clearBoardTrendCache,
+  constituentsVisible,
+  constituentsLoading,
+  constituentsEmpty,
+  constituentsError,
+  constituentsEmptyMsg,
+  constituentsTitle,
+  constituentsMetaText,
+  constituentsRows,
+  constituentsTableRows,
+  constituentsPeriodLabel,
+  openBoardConstituents: openBoardConstituentsData,
+  resetConstituents,
+  stockFlowPeriods,
+  stockFlowPeriod,
+  stockFlowLoading,
+  stockFlowEmpty,
+  stockFlowError,
+  stockFlowCount,
+  stockFlowPeriodLabel,
+  stockFlowRangeText,
+  stockFlowRows,
+  stockFlowTableRows,
+  stockTrendCache,
+  stockTrendDaysText,
+  loadStockFlowRank: loadStockFlowRankData,
+  loadStockTrend: loadStockTrendData,
+  clearStockTrendCache
+} = useFundFlowDashboard()
 
 const industrySlopeLoading = ref(false)
 const conceptSlopeLoading = ref(false)
@@ -506,39 +528,9 @@ const industrySlopeAsof = ref('')
 const conceptSlopeAsof = ref('')
 const industrySlopeCount = ref(0)
 const conceptSlopeCount = ref(0)
-
-const stockFlowPeriods = STOCK_FUND_FLOW_RANK_PERIODS
-const stockFlowPeriod = ref<StockFundFlowRankPeriod>('day')
-const stockFlowLoading = ref(false)
-const stockFlowEmpty = ref(false)
-const stockFlowError = ref('')
-const stockFlowCount = ref(0)
-const stockFlowPeriodLabel = ref('日')
-const stockFlowRangeText = ref('')
-const stockFlowRows = ref<StockFundFlowRankItem[]>([])
-const stockTrendCache = ref<StockFundFlowTrendSeriesData | null>(null)
-const stockTrendDaysText = computed(
-  () => String(TREND_DAYS_BY_PERIOD[stockFlowPeriod.value] || 20)
-)
 const industrySlopeRows = ref<BoardSectorTrendItem[]>([])
 const conceptSlopeRows = ref<BoardSectorTrendItem[]>([])
 
-/** 列表按净流入强→弱（与前台市场分析一致） */
-const industryTableRows = computed(() =>
-  [...industryRows.value].sort(
-    (a, b) => Number(b.main_net_inflow || 0) - Number(a.main_net_inflow || 0)
-  )
-)
-const conceptTableRows = computed(() =>
-  [...conceptRows.value].sort(
-    (a, b) => Number(b.main_net_inflow || 0) - Number(a.main_net_inflow || 0)
-  )
-)
-const stockFlowTableRows = computed(() =>
-  [...stockFlowRows.value].sort(
-    (a, b) => Number(b.net_amount || 0) - Number(a.net_amount || 0)
-  )
-)
 const industrySlopeTableRows = computed(() =>
   [...industrySlopeRows.value].sort(
     (a, b) => Number(b.sector_slope || 0) - Number(a.sector_slope || 0)
@@ -549,24 +541,6 @@ const conceptSlopeTableRows = computed(() =>
     (a, b) => Number(b.sector_slope || 0) - Number(a.sector_slope || 0)
   )
 )
-
-function sortAllByNetInflow(items: BoardFundFlowTodayItem[]) {
-  return [...items]
-    .filter((x) => x.main_net_inflow != null)
-    .sort((a, b) => Number(a.main_net_inflow) - Number(b.main_net_inflow))
-}
-
-function yuanToYi(yuan: number | null | undefined): number | null {
-  if (yuan == null || !Number.isFinite(Number(yuan))) return null
-  return Math.round((Number(yuan) / 1e8) * 100) / 100
-}
-
-function formatYiSigned(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(Number(v))) return '--'
-  const n = Number(v)
-  const sign = n > 0 ? '+' : ''
-  return `${sign}${n.toFixed(2)} 亿`
-}
 
 function buildChartOption(
   rows: BoardFundFlowTodayItem[],
@@ -1010,95 +984,12 @@ function paintBoardChart(kind: 'industry' | 'concept') {
   bindBoardChartClick(kind, chart)
 }
 
-function renderFundFlowChart(
-  kind: 'industry' | 'concept',
-  items: BoardFundFlowTodayItem[]
-) {
-  const rows = sortAllByNetInflow(items)
-  if (kind === 'industry') industryRows.value = rows
-  else conceptRows.value = rows
+async function loadBoardTrend(kind: 'industry' | 'concept') {
+  const ok = await loadBoardTrendData(kind)
+  if (!ok) return
+  await nextTick()
   paintBoardChart(kind)
 }
-
-async function loadBoardTrend(kind: 'industry' | 'concept') {
-  const isIndustry = kind === 'industry'
-  if (isIndustry) {
-    industryLoading.value = true
-    industryError.value = ''
-  } else {
-    conceptLoading.value = true
-    conceptError.value = ''
-  }
-  try {
-    const resp = await boardFundFlowService.getTrendSeries({
-      board_kind: kind,
-      period: boardFlowPeriod.value,
-      top_n: 5
-    })
-    if (!resp.success) throw new Error(resp.message || '加载趋势失败')
-    const data = resp.data
-    if (!data?.dates?.length) {
-      if (isIndustry) {
-        industryEmpty.value = true
-        industryTrendCache.value = null
-      } else {
-        conceptEmpty.value = true
-        conceptTrendCache.value = null
-      }
-      return
-    }
-    if (isIndustry) {
-      industryEmpty.value = false
-      industryTrendCache.value = data
-      industryCount.value = data.top_entities?.length || 0
-    } else {
-      conceptEmpty.value = false
-      conceptTrendCache.value = data
-      conceptCount.value = data.top_entities?.length || 0
-    }
-    boardFlowPeriodLabel.value = data.period_label || boardFlowPeriodLabel.value
-    const range = formatBoardFlowRange(data.start_date, data.end_date)
-    if (range) boardFlowRangeText.value = range
-    await nextTick()
-    paintBoardChart(kind)
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : '加载趋势失败'
-    if (isIndustry) industryError.value = msg
-    else conceptError.value = msg
-  } finally {
-    if (isIndustry) industryLoading.value = false
-    else conceptLoading.value = false
-  }
-}
-
-function formatYi(yuan: number | null | undefined) {
-  if (yuan == null || !Number.isFinite(Number(yuan))) return '--'
-  const yi = Math.round((Number(yuan) / 1e8) * 100) / 100
-  const sign = yi > 0 ? '+' : ''
-  return `${sign}${yi.toFixed(2)}`
-}
-
-function formatPct(v: number | null | undefined) {
-  if (v == null || !Number.isFinite(Number(v))) return '--'
-  const n = Number(v)
-  const sign = n > 0 ? '+' : ''
-  return `${sign}${n.toFixed(2)}`
-}
-
-function netClass(v: number | null | undefined) {
-  if (v == null || !Number.isFinite(Number(v))) return ''
-  if (Number(v) > 0) return 'net-pos'
-  if (Number(v) < 0) return 'net-neg'
-  return ''
-}
-
-const constituentsTableRows = computed(() =>
-  [...constituentsRows.value].sort((a, b) => {
-    const av = a.net_amount == null ? Number.NEGATIVE_INFINITY : Number(a.net_amount)
-    const bv = b.net_amount == null ? Number.NEGATIVE_INFINITY : Number(b.net_amount)
-    return bv - av
-  })
-)
 
 function buildConstituentsChartOption(rows: BoardConstituentFundFlowItem[], periodLabel: string) {
   const list = rows.filter((r) => r.net_amount != null)
@@ -1191,61 +1082,15 @@ async function openBoardConstituents(
   boardCode: string,
   boardName: string
 ) {
-  constituentsVisible.value = true
-  constituentsLoading.value = true
-  constituentsEmpty.value = false
-  constituentsError.value = ''
-  constituentsEmptyMsg.value = ''
-  constituentsRows.value = []
-  constituentsTitle.value = `${boardName || boardCode} · 成分股资金流向`
-  constituentsMetaText.value = ''
-  try {
-    const resp = await boardFundFlowService.getConstituents({
-      board_kind: kind,
-      board_code: boardCode,
-      period: boardFlowPeriod.value
-    })
-    if (!resp.success) throw new Error(resp.message || '加载失败')
-    const data = resp.data
-    const items = data?.items || []
-    const name = data?.board_name || boardName || boardCode
-    constituentsTitle.value = `${name} · 成分股资金流向`
-    constituentsPeriodLabel.value = data?.period_label || boardFlowPeriodLabel.value || '日'
-    const range = formatBoardFlowRange(data?.start_date, data?.end_date)
-    const withFlow = items.filter((x) => x.net_amount != null).length
-    const kindLabel = kind === 'concept' ? '概念' : '行业'
-    constituentsMetaText.value = [
-      kindLabel,
-      `${constituentsPeriodLabel.value}净流入`,
-      range || null,
-      data?.member_count != null ? `成分 ${data.member_count} 只` : null,
-      withFlow ? `有资金流 ${withFlow} 只` : null,
-      '同花顺'
-    ]
-      .filter(Boolean)
-      .join(' · ')
-
-    if (!items.length) {
-      constituentsEmpty.value = true
-      constituentsEmptyMsg.value =
-        data?.message || '暂无成分股资金流（请先同步成分股并日采同花顺资金流向）'
-      return
-    }
-    constituentsRows.value = [...items].sort(
-      (a, b) => Number(b.net_amount || 0) - Number(a.net_amount || 0)
-    )
-    await nextTick()
-    constituentsChart = ensureChart(constituentsChartRef.value, constituentsChart)
-    constituentsChart?.setOption(
-      buildConstituentsChartOption(constituentsRows.value, constituentsPeriodLabel.value),
-      true
-    )
-    constituentsChart?.resize()
-  } catch (e: unknown) {
-    constituentsError.value = e instanceof Error ? e.message : '加载失败'
-  } finally {
-    constituentsLoading.value = false
-  }
+  const ok = await openBoardConstituentsData(kind, boardCode, boardName)
+  if (!ok) return
+  await nextTick()
+  constituentsChart = ensureChart(constituentsChartRef.value, constituentsChart)
+  constituentsChart?.setOption(
+    buildConstituentsChartOption(constituentsRows.value, constituentsPeriodLabel.value),
+    true
+  )
+  constituentsChart?.resize()
 }
 
 function onBoardFlowRowClick(row: BoardFundFlowTodayItem) {
@@ -1262,12 +1107,7 @@ function onBoardFlowRowClick(row: BoardFundFlowTodayItem) {
 function onConstituentsDialogClosed() {
   constituentsChart?.dispose()
   constituentsChart = null
-  constituentsRows.value = []
-}
-
-function formatBoardFlowRange(start: string | null | undefined, end: string | null | undefined) {
-  if (start && end && start !== end) return `${start} ~ ${end}`
-  return end || start || ''
+  resetConstituents()
 }
 
 async function loadKind(kind: 'industry' | 'concept') {
@@ -1275,61 +1115,18 @@ async function loadKind(kind: 'industry' | 'concept') {
     await loadBoardTrend(kind)
     return
   }
-  const isIndustry = kind === 'industry'
-  if (isIndustry) {
-    industryLoading.value = true
-    industryError.value = ''
-    industryEmpty.value = false
-  } else {
-    conceptLoading.value = true
-    conceptError.value = ''
-    conceptEmpty.value = false
+  const ok = await loadBoardKindData(kind)
+  if (!ok) {
+    if (kind === 'industry' && industryEmpty.value) industryChart?.clear()
+    if (kind === 'concept' && conceptEmpty.value) conceptChart?.clear()
+    return
   }
-  try {
-    const resp = await boardFundFlowService.getRank({
-      board_kind: kind,
-      period: boardFlowPeriod.value
-    })
-    if (!resp.success) {
-      throw new Error(resp.message || '加载失败')
-    }
-    const items = resp.data?.items || []
-    boardFlowPeriodLabel.value = resp.data?.period_label || '日'
-    const range = formatBoardFlowRange(resp.data?.start_date, resp.data?.end_date)
-    if (range) boardFlowRangeText.value = range
-    if (isIndustry) {
-      industryCount.value = items.length
-    } else {
-      conceptCount.value = items.length
-    }
-
-    if (!items.length) {
-      if (isIndustry) {
-        industryEmpty.value = true
-        industryRows.value = []
-        industryChart?.clear()
-      } else {
-        conceptEmpty.value = true
-        conceptRows.value = []
-        conceptChart?.clear()
-      }
-      return
-    }
-    await nextTick()
-    renderFundFlowChart(kind, items)
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : '加载失败'
-    if (isIndustry) industryError.value = msg
-    else conceptError.value = msg
-  } finally {
-    if (isIndustry) industryLoading.value = false
-    else conceptLoading.value = false
-  }
+  await nextTick()
+  paintBoardChart(kind)
 }
 
 function onBoardFlowPeriodChange() {
-  industryTrendCache.value = null
-  conceptTrendCache.value = null
+  clearBoardTrendCache()
   void loadKind('industry')
   void loadKind('concept')
 }
@@ -1346,14 +1143,6 @@ function pickAsofDate(rows: BoardSectorTrendItem[]) {
     if (d) return String(d)
   }
   return ''
-}
-
-function formatSlope(v: number) {
-  if (!Number.isFinite(v)) return '--'
-  const abs = Math.abs(v)
-  const digits = abs >= 0.01 ? 4 : abs >= 0.001 ? 5 : 6
-  const sign = v > 0 ? '+' : ''
-  return `${sign}${v.toFixed(digits)}`
 }
 
 function buildSlopeChartOption(rows: BoardSectorTrendItem[], titleHint: string) {
@@ -1518,12 +1307,6 @@ async function loadSlopeKind(kind: 'industry' | 'concept') {
     if (isIndustry) industrySlopeLoading.value = false
     else conceptSlopeLoading.value = false
   }
-}
-
-function sortStockFlowByNet(items: StockFundFlowRankItem[]) {
-  return [...items]
-    .filter((x) => x.net_amount != null && Number.isFinite(Number(x.net_amount)))
-    .sort((a, b) => Number(a.net_amount) - Number(b.net_amount))
 }
 
 function buildStockFlowChartOption(rows: StockFundFlowRankItem[], periodLabel: string) {
@@ -1697,40 +1480,14 @@ function paintStockChart() {
   stockFlowChart.resize()
 }
 
-function renderStockFlowChart(items: StockFundFlowRankItem[], _periodLabel: string) {
-  stockFlowRows.value = sortStockFlowByNet(items)
-  paintStockChart()
-}
-
 async function loadStockTrend() {
-  stockFlowLoading.value = true
-  stockFlowError.value = ''
-  stockFlowEmpty.value = false
-  try {
-    const resp = await stockFundFlowRankService.getTrendSeries({
-      period: stockFlowPeriod.value,
-      top_n: 5
-    })
-    if (!resp.success) throw new Error(resp.message || '加载趋势失败')
-    const data = resp.data
-    if (!data?.dates?.length) {
-      stockFlowEmpty.value = true
-      stockTrendCache.value = null
-      stockFlowChart?.clear()
-      return
-    }
-    stockTrendCache.value = data
-    stockFlowPeriodLabel.value = data.period_label || '日'
-    stockFlowRangeText.value = formatBoardFlowRange(data.start_date, data.end_date)
-    stockFlowCount.value = data.top_entities?.length || 0
-    await nextTick()
-    paintStockChart()
-  } catch (e: unknown) {
-    stockFlowError.value = e instanceof Error ? e.message : '加载趋势失败'
-    stockTrendCache.value = null
-  } finally {
-    stockFlowLoading.value = false
+  const ok = await loadStockTrendData()
+  if (!ok) {
+    if (stockFlowEmpty.value) stockFlowChart?.clear()
+    return
   }
+  await nextTick()
+  paintStockChart()
 }
 
 async function loadStockFlowRank() {
@@ -1738,41 +1495,17 @@ async function loadStockFlowRank() {
     await loadStockTrend()
     return
   }
-  stockFlowLoading.value = true
-  stockFlowError.value = ''
-  stockFlowEmpty.value = false
-  try {
-    const resp = await stockFundFlowRankService.getRank({
-      period: stockFlowPeriod.value,
-      sides: 40
-    })
-    if (!resp.success) {
-      throw new Error(resp.message || '加载失败')
-    }
-    const data = resp.data
-    const items = data?.items || []
-    stockFlowPeriodLabel.value = data?.period_label || '日'
-    stockFlowRangeText.value = formatBoardFlowRange(data?.start_date, data?.end_date)
-    stockFlowCount.value = items.length
-
-    if (!items.length) {
-      stockFlowEmpty.value = true
-      stockFlowRows.value = []
-      stockFlowChart?.clear()
-      return
-    }
-    await nextTick()
-    renderStockFlowChart(items, stockFlowPeriodLabel.value)
-  } catch (e: unknown) {
-    stockFlowError.value = e instanceof Error ? e.message : '加载失败'
-    stockFlowRows.value = []
-  } finally {
-    stockFlowLoading.value = false
+  const ok = await loadStockFlowRankData(40)
+  if (!ok) {
+    if (stockFlowEmpty.value) stockFlowChart?.clear()
+    return
   }
+  await nextTick()
+  paintStockChart()
 }
 
 function onStockFlowPeriodChange() {
-  stockTrendCache.value = null
+  clearStockTrendCache()
   void loadStockFlowRank()
 }
 

@@ -65,7 +65,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'dashboard',
         name: 'MobileDashboard',
-        component: createLegacyMobileWrapper(() => import('@/views/DashboardView.vue')),
+        component: () => import('@/mobile/views/MobileDashboardView.vue'),
         meta: { requiresAuth: true }
       },
       {
