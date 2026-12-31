@@ -270,13 +270,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'selection-results',
         name: 'MobileSelectionResults',
-        component: createLegacyMobileWrapper(() => import('@/views/SelectionResultsView.vue')),
+        component: () => import('@/mobile/views/MobileSelectionResultsView.vue'),
         meta: { requiresAuth: true }
       },
       {
         path: 'gms-watchlist',
         name: 'MobileGmsWatchlist',
-        component: createLegacyMobileWrapper(() => import('@/views/GmsWatchlistView.vue')),
+        component: () => import('@/mobile/views/MobileGmsWatchlistView.vue'),
         meta: { requiresAuth: true }
       },
       {
