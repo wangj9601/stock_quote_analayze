@@ -307,8 +307,10 @@ function handleStatSelect(key: string): void {
   if (key === 'running') {
     activeTab.value = 'jobs'
     runningOnly.value = !runningOnly.value
+    const needReload = runningOnly.value && jobFilter.conflict_only
     if (runningOnly.value) jobFilter.conflict_only = false
     jobPage.value = 1
+    if (needReload) void loadJobs()
   } else if (key === 'conflicts') {
     activeTab.value = 'jobs'
     jobFilter.conflict_only = !jobFilter.conflict_only
@@ -1009,9 +1011,11 @@ onBeforeUnmount(() => {
 }
 
 .m-sj-switch-wrap {
+  min-width: 44px;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
