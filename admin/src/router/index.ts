@@ -77,13 +77,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'access-management',
         name: 'MobileAccessManagement',
-        component: createLegacyMobileWrapper(() => import('@/views/AccessManagementView.vue')),
+        component: () => import('@/mobile/views/MobileAccessManagementView.vue'),
         meta: { requiresAuth: true }
       },
       {
         path: 'watchlist-management',
         name: 'MobileWatchlistManagement',
-        component: createLegacyMobileWrapper(() => import('@/views/WatchlistManagementView.vue')),
+        component: () => import('@/mobile/views/MobileWatchlistManagementView.vue'),
         meta: { requiresAuth: true }
       },
       {
@@ -334,7 +334,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'report-management',
         name: 'MobileReportManagement',
-        component: createLegacyMobileWrapper(() => import('@/views/EmailManagementView.vue')),
+        component: () => import('@/mobile/views/MobileReportManagementView.vue'),
         meta: { requiresAuth: true }
       },
       {
