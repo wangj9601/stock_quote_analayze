@@ -300,13 +300,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'monitoring',
         name: 'MobileMonitoring',
-        component: createLegacyMobileWrapper(() => import('@/views/MonitoringView.vue')),
+        component: () => import('@/mobile/views/MobileMonitoringView.vue'),
         meta: { requiresAuth: true }
       },
       {
         path: 'scheduled-jobs',
         name: 'MobileScheduledJobs',
-        component: createLegacyMobileWrapper(() => import('@/views/ScheduledJobsView.vue')),
+        component: () => import('@/mobile/views/MobileScheduledJobsView.vue'),
         meta: { requiresAuth: true }
       },
       {
