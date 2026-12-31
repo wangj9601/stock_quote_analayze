@@ -91,16 +91,25 @@ async function loadWorkflows(): Promise<void> {
   }
 }
 
-async function loadRuns(): Promise<void> {
-  loadingRuns.value = true
-  runsError.value = ''
+async function loadRuns(silent = false): Promise<void> {
+  if (!silent) {
+    loadingRuns.value = true
+    runsError.value = ''
+  }
   try {
     const res = await collectionWorkflowService.listRuns(runFilterWf.value)
     runs.value = res.data || []
+    if (silent) {
+      runsError.value = ''
+    }
   } catch (e: any) {
-    runsError.value = extractError(e, '加载运行记录失败')
+    if (!silent || !runs.value.length) {
+      runsError.value = extractError(e, '加载运行记录失败')
+    }
   } finally {
-    loadingRuns.value = false
+    if (!silent) {
+      loadingRuns.value = false
+    }
   }
 }
 
@@ -201,10 +210,16 @@ function startPolling(): void {
   stopPolling()
   pollTimer = window.setInterval(async () => {
     if (activeTab.value !== 'runs') return
-    await loadRuns()
-    if (sheetOpen.value && sheetRunId.value) {
-      const current = runs.value.find((r) => r.run_id === sheetRunId.value)
-      if (current && (current.status === 'running' || current.status === 'pending')) {
+    const targetRunId = sheetOpen.value ? sheetRunId.value : ''
+    const prevStatus = targetRunId
+      ? runs.value.find((r) => r.run_id === targetRunId)?.status
+      : undefined
+    await loadRuns(true)
+    if (targetRunId) {
+      const nextStatus = runs.value.find((r) => r.run_id === targetRunId)?.status
+      const wasActive = prevStatus === 'running' || prevStatus === 'pending'
+      const isNowActive = nextStatus === 'running' || nextStatus === 'pending'
+      if (wasActive || isNowActive) {
         await runSheetRef.value?.loadDetail()
       }
     }
@@ -318,14 +333,14 @@ onUnmounted(() => {
         </div>
 
         <div class="m-wf-card-actions">
-          <label class="m-wf-switch-wrap">
+          <div class="m-wf-switch-wrap">
             <el-switch
               :model-value="wf.enabled"
               :loading="togglingId === wf.id"
               @change="(val: boolean) => toggleEnabled(wf, val)"
             />
             <span>{{ wf.enabled ? '已启用' : '已停用' }}</span>
-          </label>
+          </div>
 
           <button
             type="button"
@@ -372,7 +387,7 @@ onUnmounted(() => {
           clearable
           placeholder="按流程筛选"
           class="m-wf-filter-select"
-          @change="loadRuns"
+          @change="() => loadRuns()"
         >
           <el-option v-for="w in workflows" :key="w.id" :label="w.name" :value="w.id" />
         </el-select>
@@ -383,7 +398,7 @@ onUnmounted(() => {
         :error="runsError"
         :empty="!runs.length"
         empty-text="暂无运行记录"
-        @retry="loadRuns"
+        @retry="() => loadRuns()"
       >
         <div
           v-for="run in runs"
@@ -418,7 +433,7 @@ onUnmounted(() => {
       ref="runSheetRef"
       v-model="sheetOpen"
       :run-id="sheetRunId"
-      @updated="loadRuns"
+      @updated="() => loadRuns()"
     />
   </div>
 </template>
@@ -504,7 +519,7 @@ onUnmounted(() => {
 }
 
 .m-wf-seg-btn {
-  min-height: 38px;
+  min-height: 44px;
   border: none;
   border-radius: var(--m-radius-sm);
   background: transparent;
@@ -605,7 +620,6 @@ onUnmounted(() => {
   padding: 0 8px 0 2px;
   font-size: 12px;
   color: var(--m-muted);
-  cursor: pointer;
 }
 
 .m-wf-action-btn {
@@ -620,6 +634,15 @@ onUnmounted(() => {
 
 .m-wf-filter-select {
   width: 100%;
+}
+
+.m-wf-filter-select :deep(.el-select__wrapper) {
+  min-height: 44px;
+}
+
+.m-wf-filter-select :deep(.el-select__placeholder),
+.m-wf-filter-select :deep(.el-select__selected-item) {
+  font-size: 16px;
 }
 
 .m-wf-run-meta {
