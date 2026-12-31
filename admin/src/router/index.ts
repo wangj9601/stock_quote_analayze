@@ -259,7 +259,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'recommend-brief',
         name: 'MobileRecommendBrief',
-        component: createLegacyMobileWrapper(() => import('@/views/RecommendBriefView.vue')),
+        component: () => import('@/mobile/views/MobileRecommendBriefView.vue'),
         meta: { requiresAuth: true }
       },
       {
