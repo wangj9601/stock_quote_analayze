@@ -294,7 +294,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'collection-workflows',
         name: 'MobileCollectionWorkflows',
-        component: createLegacyMobileWrapper(() => import('@/views/CollectionWorkflowView.vue')),
+        component: () => import('@/mobile/views/MobileCollectionWorkflowView.vue'),
         meta: { requiresAuth: true }
       },
       {
