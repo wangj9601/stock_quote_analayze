@@ -215,7 +215,8 @@ test.describe('管理端移动端分辨率自动分流与强参切换矩阵', ()
       await page.click('.m-login-submit')
 
       await expect(page).toHaveURL(/\/m\/dashboard$/)
-      expect(page.url()).toMatch(/^http:\/\/127\.0\.0\.1:8001\/m\/dashboard$/)
+      expect(new URL(page.url()).origin).toBe(new URL(ADMIN_BASE_URL).origin)
+      expect(new URL(page.url()).pathname.endsWith('/m/dashboard')).toBe(true)
 
       await context.close()
     }

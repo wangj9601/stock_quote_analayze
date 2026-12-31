@@ -208,13 +208,24 @@ export function sanitizeAdminRedirect(
   }
 
   const appPath = stripBasePrefix(rawPathname, opts.baseUrl)
-  const desktopPath = toDesktopAppPath(appPath)
-  const desktopNormalized = desktopPath.length > 1 ? desktopPath.replace(/\/+$/, '') : desktopPath
-  if (desktopNormalized === '/login') {
+  const decodedAppPath = stripBasePrefix(decodedPathname, opts.baseUrl)
+  const stripRepeatedMobilePrefix = (p: string): string => {
+    let cur = p
+    while (isMobileAppPath(cur)) {
+      const next = toDesktopAppPath(cur)
+      if (next === cur) break
+      cur = next
+    }
+    return cur.length > 1 ? cur.replace(/\/+$/, '') : cur
+  }
+
+  const desktopNormalized = stripRepeatedMobilePrefix(appPath)
+  const decodedDesktopNormalized = stripRepeatedMobilePrefix(decodedAppPath)
+  if (desktopNormalized === '/login' || decodedDesktopNormalized === '/login') {
     return fallback
   }
 
-  const targetAppPath = opts.mobile ? toMobileAppPath(appPath) : toDesktopAppPath(appPath)
+  const targetAppPath = opts.mobile ? toMobileAppPath(desktopNormalized) : desktopNormalized
   return `${targetAppPath}${search}${hash}`
 }
 

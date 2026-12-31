@@ -1,4 +1,5 @@
 import { API_BASE } from '@/config/api'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 const PREFIX = '/api/admin/smc-strategy'
 
@@ -32,6 +33,7 @@ class SMCStrategyApiService {
       },
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: 'Request failed' }))
       const detail = err.detail
       const msg =
@@ -210,6 +212,7 @@ class SMCStrategyApiService {
       headers: this.getAuthHeaders(),
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: `导出失败 (${response.status})` }))
       throw new Error(typeof err.detail === 'string' ? err.detail : err.message || '导出失败')
     }

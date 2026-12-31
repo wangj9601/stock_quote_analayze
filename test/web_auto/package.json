@@ -8,6 +8,7 @@
     "test:modules": "playwright test --project=chromium --grep @module",
     "test:cases": "playwright test --project=chromium --grep @case",
     "test:all": "playwright test --project=chromium",
+    "test:admin-mobile": "playwright test --project=chromium specs/admin-mobile-routing.spec.ts specs/admin-mobile-pages.spec.ts",
     "test:headed": "playwright test --project=chromium --headed",
     "report": "playwright show-report",
     "excel:convert": "tsx scripts/excel-to-json.ts"

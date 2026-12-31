@@ -1,4 +1,5 @@
 import { API_BASE } from '@/config/api'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 class PVFRSApiService {
   private getAuthHeaders(): Record<string, string> {
@@ -17,6 +18,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const error = await response.json().catch(() => ({ message: 'Request failed' }))
       throw new Error(error.message || error.detail || 'Request failed')
     }
@@ -131,6 +133,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       throw new Error('Download failed')
     }
 
@@ -143,6 +146,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const text = await response.text().catch(() => '')
       throw new Error(text || 'Download failed')
     }
@@ -246,6 +250,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       throw new Error('Export failed')
     }
 
@@ -326,6 +331,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       throw new Error('Export failed')
     }
 
@@ -362,6 +368,10 @@ class PVFRSApiService {
           headers: this.getAuthHeaders(),
         })
 
+        if (handleFetchUnauthorized(response)) {
+          return Promise.reject(new Error('登录已过期'))
+        }
+
         if (response.ok) {
           const reportData = await response.json()
           if (reportData && reportData.data && reportData.data.report_id) {
@@ -385,6 +395,7 @@ class PVFRSApiService {
     })
 
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       throw new Error('Download failed')
     }
 

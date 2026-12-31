@@ -244,6 +244,12 @@ describe('viewportRouter - sanitizeAdminRedirect', () => {
     expect(
       sanitizeAdminRedirect('/admin/m/login', { mobile: true, baseUrl: '/admin/' })
     ).toBe('/m/dashboard')
+    expect(sanitizeAdminRedirect('/%6cogin', { mobile: false })).toBe('/dashboard')
+    expect(sanitizeAdminRedirect('/%6cogin', { mobile: true })).toBe('/m/dashboard')
+    expect(sanitizeAdminRedirect('/m/m/login', { mobile: false })).toBe('/dashboard')
+    expect(sanitizeAdminRedirect('/m/m/login', { mobile: true })).toBe('/m/dashboard')
+    expect(sanitizeAdminRedirect('/m/m/logs?tab=app', { mobile: true })).toBe('/m/logs?tab=app')
+    expect(sanitizeAdminRedirect('/m/m/logs?tab=app', { mobile: false })).toBe('/logs?tab=app')
   })
 })
 

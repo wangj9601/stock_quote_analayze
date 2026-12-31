@@ -1,5 +1,6 @@
 import { apiService } from './api'
 import { getResolvedApiBaseUrl } from '@/config/environment'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 const PREFIX = '/smc-monthly-observe'
 
@@ -189,6 +190,7 @@ export const smcMonthlyObserveService = {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
     if (!resp.ok) {
+      handleFetchUnauthorized(resp)
       throw new Error(`导出失败 (${resp.status})`)
     }
     const blob = await resp.blob()
