@@ -71,7 +71,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'logs',
         name: 'MobileLogs',
-        component: createLegacyMobileWrapper(() => import('@/views/LogsView.vue')),
+        component: () => import('@/mobile/views/MobileLogsView.vue'),
         meta: { requiresAuth: true }
       },
       {
@@ -361,7 +361,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'agent-monitor',
         name: 'MobileAgentMonitor',
-        component: createLegacyMobileWrapper(() => import('@/views/AgentMonitorView.vue')),
+        component: () => import('@/mobile/views/MobileAgentMonitorView.vue'),
         meta: { requiresAuth: true }
       },
       {
