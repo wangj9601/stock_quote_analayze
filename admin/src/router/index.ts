@@ -1,12 +1,375 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { defineComponent, h, inject, type Component } from 'vue'
+import { createRouter, createWebHistory, type LocationQueryRaw, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import {
+  getStoredUiMode,
+  isMobileAppPath,
+  parseViewQueryOverride,
+  sanitizeAdminRedirect,
+  setStoredUiMode,
+  shouldUseMobileMode,
+  toDesktopAppPath,
+  toMobileAppPath,
+} from '@/utils/viewportRouter'
 
-const routes = [
+/**
+ * 将现有桌面端异步页面按需包裹进 MobileLegacyAdapter（独立异步分包，不污染桌面端首包）
+ */
+function createLegacyMobileWrapper(loader: () => Promise<any>) {
+  return async () => {
+    const [{ default: MobileLegacyAdapter }, viewMod] = await Promise.all([
+      import('@/mobile/components/MobileLegacyAdapter.vue'),
+      loader(),
+    ])
+    const InnerView = (viewMod?.default ?? viewMod) as Component
+    return defineComponent({
+      name: 'MobileLegacyRouteWrapper',
+      setup() {
+        const switchToDesktop = inject<(() => void) | undefined>('mobileSwitchToDesktop', undefined)
+        return () =>
+          h(
+            MobileLegacyAdapter,
+            switchToDesktop ? { onSwitchDesktop: switchToDesktop } : undefined,
+            {
+              default: () => h(InnerView),
+            }
+          )
+      },
+    })
+  }
+}
+
+const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/LoginView.vue'),
     meta: { requiresAuth: false }
+  },
+  {
+    path: '/m/login',
+    name: 'MobileLogin',
+    component: () => import('@/mobile/views/MobileLoginView.vue'),
+    meta: { requiresAuth: false }
+  },
+  {
+    path: '/m',
+    component: () => import('@/mobile/layouts/MobileAdminLayout.vue'),
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        redirect: '/m/dashboard',
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'dashboard',
+        name: 'MobileDashboard',
+        component: createLegacyMobileWrapper(() => import('@/views/DashboardView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'logs',
+        name: 'MobileLogs',
+        component: createLegacyMobileWrapper(() => import('@/views/LogsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'access-management',
+        name: 'MobileAccessManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/AccessManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'watchlist-management',
+        name: 'MobileWatchlistManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/WatchlistManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'login-logs',
+        redirect: { path: '/m/access-management', query: { tab: 'login-logs' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'users',
+        redirect: { path: '/m/access-management', query: { tab: 'users' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'roles',
+        redirect: { path: '/m/access-management', query: { tab: 'roles' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'permissions',
+        redirect: { path: '/m/access-management', query: { tab: 'permissions' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'roles/:id/permissions',
+        name: 'MobileRolePermissions',
+        component: createLegacyMobileWrapper(() => import('@/views/RolePermissionsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'users/:id/permissions',
+        name: 'MobileUserPermissions',
+        component: createLegacyMobileWrapper(() => import('@/views/UserPermissionsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'quotes',
+        name: 'MobileQuotes',
+        component: createLegacyMobileWrapper(() => import('@/views/QuotesView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'stock-basic',
+        name: 'MobileStockBasic',
+        component: createLegacyMobileWrapper(() => import('@/views/StockBasicInfoView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'board-constituents',
+        name: 'MobileBoardConstituents',
+        component: createLegacyMobileWrapper(() => import('@/views/BoardConstituentsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'indicators',
+        name: 'MobileIndicators',
+        component: createLegacyMobileWrapper(() => import('@/views/IndicatorsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'pvfrs-strategy',
+        name: 'MobilePVFRSStrategy',
+        component: createLegacyMobileWrapper(() => import('@/views/PVFRSStrategyView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'pvfrs-management',
+        name: 'MobilePVFRSManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/PVFRSManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'gms-management',
+        name: 'MobileGMSManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/GMSManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'sbbr-management',
+        name: 'MobileSBBRManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/SBBRManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'dblb-management',
+        name: 'MobileDblbManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/DblbManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'kgt-management',
+        name: 'MobileKgtManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/KgtManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'bvf-management',
+        name: 'MobileBvfManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/BvfManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'lds-management',
+        name: 'MobileLdsManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/LdsManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'cupb-management',
+        name: 'MobileCupbManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/CupbManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'turnaround-veto',
+        name: 'MobileTurnaroundVeto',
+        component: createLegacyMobileWrapper(() => import('@/views/TurnaroundVetoView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'rpe-management',
+        name: 'MobileRPEManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/RPEManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'urt-management',
+        name: 'MobileURTManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/UrtManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'csb-management',
+        name: 'MobileCSBManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/CsbManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-strategy-management',
+        name: 'MobileSMCStrategyManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcStrategyManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-events',
+        name: 'MobileSmcEvents',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcEventsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-monthly-observe',
+        name: 'MobileSmcMonthlyObserve',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcMonthlyObserveView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-liquidity',
+        name: 'MobileSmcLiquidity',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcLiquidityView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-events-thirdparty',
+        name: 'MobileSmcEventsThirdparty',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcThirdpartyEventsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'smc-liquidity-thirdparty',
+        name: 'MobileSmcLiquidityThirdparty',
+        component: createLegacyMobileWrapper(() => import('@/views/SmcThirdpartyLiquidityView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'recommend-brief',
+        name: 'MobileRecommendBrief',
+        component: createLegacyMobileWrapper(() => import('@/views/RecommendBriefView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'triple-volume-observe',
+        redirect: { path: '/m/selection-results', query: { tab: 'triple-volume' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'selection-results',
+        name: 'MobileSelectionResults',
+        component: createLegacyMobileWrapper(() => import('@/views/SelectionResultsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'gms-watchlist',
+        name: 'MobileGmsWatchlist',
+        component: createLegacyMobileWrapper(() => import('@/views/GmsWatchlistView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'datasource',
+        name: 'MobileDataSource',
+        component: createLegacyMobileWrapper(() => import('@/views/DataSourceView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'datacollect',
+        name: 'MobileDataCollect',
+        component: createLegacyMobileWrapper(() => import('@/views/DataCollectView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'collection-workflows',
+        name: 'MobileCollectionWorkflows',
+        component: createLegacyMobileWrapper(() => import('@/views/CollectionWorkflowView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'monitoring',
+        name: 'MobileMonitoring',
+        component: createLegacyMobileWrapper(() => import('@/views/MonitoringView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'scheduled-jobs',
+        name: 'MobileScheduledJobs',
+        component: createLegacyMobileWrapper(() => import('@/views/ScheduledJobsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'models',
+        name: 'MobileModels',
+        component: createLegacyMobileWrapper(() => import('@/views/ModelsView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'content',
+        redirect: '/m/dashboard',
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'announcements',
+        redirect: '/m/dashboard',
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'reports/:id',
+        name: 'MobileReportDetail',
+        component: createLegacyMobileWrapper(() => import('@/views/ReportDetailView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'report-management',
+        name: 'MobileReportManagement',
+        component: createLegacyMobileWrapper(() => import('@/views/EmailManagementView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'env-sync',
+        name: 'MobileEnvSync',
+        component: createLegacyMobileWrapper(() => import('@/views/EnvSyncView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'email-sender-config',
+        redirect: { path: '/m/report-management', query: { tab: 'sender' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'push-config',
+        redirect: { path: '/m/report-management', query: { tab: 'push' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'email-logs',
+        redirect: { path: '/m/report-management', query: { tab: 'logs' } },
+        meta: { requiresAuth: true }
+      },
+      {
+        path: 'agent-monitor',
+        name: 'MobileAgentMonitor',
+        component: createLegacyMobileWrapper(() => import('@/views/AgentMonitorView.vue')),
+        meta: { requiresAuth: true }
+      },
+      {
+        path: ':pathMatch(.*)*',
+        redirect: '/m/dashboard',
+        meta: { requiresAuth: true }
+      }
+    ]
   },
   {
     path: '/',
@@ -278,27 +641,83 @@ const router = createRouter({
 })
 
 // 路由守卫
-router.beforeEach(async (to, _from, next) => {
-  const authStore = useAuthStore()
+router.beforeEach(async (to) => {
+  // 1. 处理 ?view=desktop|mobile|auto 临时覆盖并持久化
+  const { mode: viewOverride, cleanedQuery } = parseViewQueryOverride(
+    to.query as Record<string, unknown>
+  )
+  if (viewOverride) {
+    setStoredUiMode(viewOverride)
+    const targetMobile = shouldUseMobileMode(viewOverride)
+    const targetPath = targetMobile ? toMobileAppPath(to.path) : toDesktopAppPath(to.path)
+    return {
+      path: targetPath,
+      query: cleanedQuery as LocationQueryRaw,
+      hash: to.hash,
+      replace: true,
+    }
+  }
 
-  // 如果认证状态还未初始化完成，等待初始化
+  // 2. 根据视口与用户模式对齐桌面/移动路径前缀
+  const wantMobile = shouldUseMobileMode(getStoredUiMode())
+  const currentlyMobile = isMobileAppPath(to.path)
+
+  if (wantMobile && !currentlyMobile) {
+    return {
+      path: toMobileAppPath(to.path),
+      query: to.query,
+      hash: to.hash,
+      replace: true,
+    }
+  }
+
+  if (!wantMobile && currentlyMobile) {
+    return {
+      path: toDesktopAppPath(to.path),
+      query: to.query,
+      hash: to.hash,
+      replace: true,
+    }
+  }
+
+  // 3. 确保认证状态完成初始化
+  const authStore = useAuthStore()
   if (!authStore.isInitialized) {
-    console.log('⏳ 认证状态未初始化，等待初始化完成...')
     await authStore.initAuth()
   }
 
-  console.log(`🔒 路由守卫检查: ${to.path}, 认证状态: ${authStore.isAuthenticated}`)
+  // 4. 鉴权守卫与安全回跳
+  const requiresAuth =
+    Boolean(to.meta.requiresAuth) || to.matched.some((record) => Boolean(record.meta.requiresAuth))
+  const isLoginRoute = to.path === '/login' || to.path === '/m/login'
 
-  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
-    console.log('❌ 需要认证但未登录，重定向到登录页面')
-    next('/login')
-  } else if (to.path === '/login' && authStore.isAuthenticated) {
-    console.log('✅ 已登录用户访问登录页面，重定向到dashboard')
-    next('/dashboard')
-  } else {
-    console.log('✅ 路由检查通过')
-    next()
+  if (requiresAuth && !authStore.isAuthenticated) {
+    if (isLoginRoute) return true
+    return {
+      path: currentlyMobile ? '/m/login' : '/login',
+      query: { redirect: to.fullPath },
+      replace: true,
+    }
   }
+
+  if (isLoginRoute && authStore.isAuthenticated) {
+    const rawRedirect = Array.isArray(to.query.redirect)
+      ? to.query.redirect[0]
+      : (to.query.redirect as string | undefined)
+    const target = sanitizeAdminRedirect(rawRedirect, {
+      mobile: currentlyMobile,
+      baseUrl: import.meta.env.BASE_URL,
+    })
+    const resolved = router.resolve(target)
+    return {
+      path: resolved.path,
+      query: resolved.query,
+      hash: resolved.hash,
+      replace: true,
+    }
+  }
+
+  return true
 })
 
-export default router 
+export default router

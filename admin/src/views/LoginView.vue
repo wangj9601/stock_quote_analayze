@@ -90,9 +90,11 @@
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { sanitizeAdminRedirect } from '@/utils/viewportRouter'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -119,7 +121,14 @@ const handleLogin = async () => {
       password: form.password
     })
 
-    router.push('/dashboard')
+    const rawRedirect = Array.isArray(route.query.redirect)
+      ? route.query.redirect[0]
+      : (route.query.redirect as string | undefined)
+    const target = sanitizeAdminRedirect(rawRedirect, {
+      mobile: false,
+      baseUrl: import.meta.env.BASE_URL,
+    })
+    router.replace(target)
   } catch (err) {
     error.value = err instanceof Error ? err.message : '登录失败'
   } finally {

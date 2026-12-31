@@ -133,6 +133,16 @@
         </div>
       </footer>
     </main>
+
+    <button
+      v-if="showReturnMobilePill"
+      id="adminReturnMobilePill"
+      type="button"
+      class="return-mobile-pill"
+      @click="handleReturnMobile"
+    >
+      切换手机版
+    </button>
   </div>
 </template>
 
@@ -151,6 +161,13 @@ import {
 import NavMenuGroup from '@/components/layout/NavMenuGroup.vue'
 import { useAuthStore } from '@/stores/auth'
 import { archiveDoors, archiveForPath } from '@/archive/catalog'
+import { getDesktopSidebarSections, type AdminChannelGroup } from '@/navigation/adminMenu'
+import {
+  detectPhoneViewport,
+  getStoredUiMode,
+  setStoredUiMode,
+  toMobileAppPath,
+} from '@/utils/viewportRouter'
 
 type MenuChild = { path: string; name: string; code: string }
 type MenuItem = {
@@ -168,6 +185,11 @@ const authStore = useAuthStore()
 const sidebarOpen = ref(false)
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1')
 const isMobile = ref(window.innerWidth <= 768)
+const isPhoneViewport = ref(detectPhoneViewport())
+const uiMode = ref(getStoredUiMode())
+const showReturnMobilePill = computed(
+  () => isPhoneViewport.value && uiMode.value === 'desktop'
+)
 const sidebarEl = ref<HTMLElement | null>(null)
 const menuToggleEl = ref<HTMLButtonElement | null>(null)
 const drawerModal = computed(() => isMobile.value && sidebarOpen.value)
@@ -178,69 +200,18 @@ function leaf(path: string, name: string): MenuChild {
   return { path, name, code: archiveForPath(path).code }
 }
 
-const menuItems: MenuItem[] = [
-  {
-    name: '今日',
-    icon: DataBoard,
-    children: [
-      leaf('/dashboard', '仪表板'),
-      leaf('/recommend-brief', '策略推荐'),
-    ],
-  },
-  {
-    name: '策略',
-    icon: Star,
-    children: [
-      leaf('/gms-watchlist', 'GMS 策略版本'),
-      leaf('/gms-management', 'GMS 回测'),
-      leaf('/selection-results', '选股管理'),
-      leaf('/indicators', '指标管理'),
-      leaf('/sbbr-management', '做小做底 SBBR'),
-      leaf('/dblb-management', '双底 DBLB'),
-      leaf('/cupb-management', '杯底 CUPB'),
-      leaf('/turnaround-veto', '垃圾股排雷'),
-      leaf('/kgt-management', '袋鼠尾 KGT'),
-      leaf('/bvf-management', '底部放量分型 BVF'),
-      leaf('/lds-management', '龙头战法 LDS'),
-      leaf('/rpe-management', '比价 RPE'),
-      leaf('/urt-management', '上升趋势 URT'),
-      leaf('/csb-management', '通道突破 CSB'),
-      leaf('/smc-strategy-management', '聪明钱结构 SMC'),
-      leaf('/smc-events', 'SMC 结构事件'),
-      leaf('/smc-monthly-observe', 'SMC 月线OB/FVG观察'),
-      leaf('/smc-liquidity', 'SMC 扫荡池'),
-      leaf('/smc-events-thirdparty', 'SMC 结构事件-第三方组件'),
-      leaf('/smc-liquidity-thirdparty', 'SMC 扫荡池-第三方组件'),
-    ],
-  },
-  {
-    name: '采集',
-    icon: DataAnalysis,
-    children: [
-      leaf('/quotes', '行情数据'),
-      leaf('/stock-basic', '股票基本信息'),
-      leaf('/board-constituents', '板块成分股'),
-      leaf('/datasource', '数据源配置'),
-      leaf('/env-sync', '环境数据同步'),
-      leaf('/datacollect', '数据采集'),
-      leaf('/collection-workflows', '采集流程'),
-    ],
-  },
-  {
-    name: '审计',
-    icon: Lock,
-    children: [
-      leaf('/access-management', '用户管理'),
-      leaf('/watchlist-management', '自选股管理'),
-      leaf('/monitoring', '系统监控'),
-      leaf('/scheduled-jobs', '定时任务'),
-      leaf('/agent-monitor', 'AI助手监控'),
-      leaf('/models', '预测模型'),
-      leaf('/logs', '系统日志'),
-      leaf('/report-management', '报告管理'),
-    ],
-  },
-]
+const sectionIconMap: Record<AdminChannelGroup, typeof DataBoard> = {
+  today: DataBoard,
+  strategy: Star,
+  collect: DataAnalysis,
+  audit: Lock,
+}
+
+const menuItems: MenuItem[] = getDesktopSidebarSections().map((section) => ({
+  name: section.name,
+  icon: sectionIconMap[section.iconKey],
+  children: section.items.map((item) => leaf(item.path, item.name)),
+}))
 
 const user = computed(() => authStore.user)
 
@@ -355,6 +326,17 @@ function onResize() {
   const mobile = window.innerWidth <= 768
   if (mobile && !isMobile.value) sidebarOpen.value = false
   isMobile.value = mobile
+  isPhoneViewport.value = detectPhoneViewport()
+  uiMode.value = getStoredUiMode()
+}
+function handleReturnMobile() {
+  setStoredUiMode('mobile')
+  uiMode.value = 'mobile'
+  void router.replace({
+    path: toMobileAppPath(route.path),
+    query: route.query,
+    hash: route.hash,
+  })
 }
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && sidebarOpen.value) closeSidebar()
@@ -364,6 +346,8 @@ watch(
   () => route.fullPath,
   () => {
     closeSidebar()
+    isPhoneViewport.value = detectPhoneViewport()
+    uiMode.value = getStoredUiMode()
   }
 )
 
@@ -945,5 +929,35 @@ const handleLogout = async () => {
   .admin-main {
     transition: none;
   }
+}
+
+.return-mobile-pill {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid rgba(243, 241, 236, 0.35);
+  border-radius: 999px;
+  background: var(--admin-index);
+  color: var(--admin-nav-ink);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(26, 35, 50, 0.28);
+  cursor: pointer;
+}
+
+.return-mobile-pill:hover,
+.return-mobile-pill:active {
+  background: #1b3d58;
+}
+
+.return-mobile-pill:focus-visible {
+  outline: 2px solid var(--admin-manila);
+  outline-offset: 2px;
 }
 </style>
