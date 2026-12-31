@@ -2,6 +2,7 @@
  * 个股资金流向趋势（日/周/月净流入排名）：`/api/stock_fund_flow/rank`
  * 走同源绝对路径，避免 apiService baseURL=/api/admin 拼接错误。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 export type StockFundFlowRankPeriod = 'day' | 'week' | 'month'
 
@@ -107,6 +108,7 @@ export async function getStockFundFlowRank(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,
@@ -133,6 +135,7 @@ export async function getStockFundFlowTrendSeries(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,

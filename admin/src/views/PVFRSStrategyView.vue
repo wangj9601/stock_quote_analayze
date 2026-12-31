@@ -627,6 +627,7 @@ import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { API_BASE } from '../config/api'
 import { useAuthStore } from '@/stores/auth'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 import { 
   QuestionFilled, 
   Refresh, 
@@ -813,6 +814,7 @@ const loadConfig = async () => {
         ...getAuthHeaders()
       }
     })
+    if (handleFetchUnauthorized(response)) return
     const config = await response.json()
     Object.assign(strategyConfig, config.strategy_params || {})
     ElMessage.success('配置加载成功')
@@ -834,6 +836,7 @@ const saveConfig = async () => {
         strategy_params: strategyConfig
       })
     })
+    if (handleFetchUnauthorized(response)) return
     
     if (response.ok) {
       ElMessage.success('配置保存成功')
@@ -986,6 +989,10 @@ const startBacktest = async () => {
           },
           body: formData
         })
+        if (handleFetchUnauthorized(response)) {
+          backtestLoading.value = false
+          return
+        }
         
         const result = await response.json()
         if (response.ok) {
@@ -1014,6 +1021,7 @@ const startBacktest = async () => {
       },
       body: JSON.stringify(requestData)
     })
+    if (handleFetchUnauthorized(response)) return
     
     const result = await response.json()
     if (response.ok) {
@@ -1046,6 +1054,7 @@ const pollTaskStatus = async () => {
         ...getAuthHeaders()
       }
     })
+    if (handleFetchUnauthorized(response)) return
     const task = await response.json()
     
     // 更新当前任务状态，使用data字段中的实际任务数据
@@ -1091,6 +1100,7 @@ const loadResults = async () => {
         ...getAuthHeaders()
       }
     })
+    if (handleFetchUnauthorized(response)) return
     const result = await response.json()
     
     // 处理增强版API的响应格式
@@ -1119,6 +1129,7 @@ const selectResult = async (result: any) => {
           ...getAuthHeaders()
         }
       })
+      if (handleFetchUnauthorized(response)) return
       
       if (response.ok) {
         const tradesData = await response.json()
@@ -1145,6 +1156,7 @@ const clearResults = async () => {
           ...getAuthHeaders()
         }
       })
+      if (handleFetchUnauthorized(response)) return
       
       if (response.ok) {
         ElMessage.success('回测结果已清空')

@@ -1,4 +1,5 @@
 import { API_BASE } from '@/config/api'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 const PREFIX = '/api/admin/gms'
 
@@ -119,6 +120,7 @@ class GMSApiService {
       },
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: 'Request failed' }))
       throw new Error(err.detail || err.message || 'Request failed')
     }
@@ -306,7 +308,10 @@ class GMSApiService {
     const response = await fetch(`${API_BASE}${PREFIX}/reports/${reportId}/download${q}`, {
       headers: this.getAuthHeaders(),
     })
-    if (!response.ok) throw new Error('Download failed')
+    if (!response.ok) {
+      handleFetchUnauthorized(response)
+      throw new Error('Download failed')
+    }
     let filename = `gms_backtest_${reportId.slice(0, 8)}.xlsx`
     const cd = response.headers.get('Content-Disposition')
     if (cd) {
@@ -645,6 +650,7 @@ class GMSApiService {
     })
     const text = await response.text()
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       let detail: string = `HTTP ${response.status}`
       try {
         const j = JSON.parse(text) as { detail?: unknown; message?: string }

@@ -2,6 +2,7 @@
  * 板块资金流向：业务接口 `/api/board_fund_flow/*`（非 /api/admin 前缀）。
  * 与 screeningPublicApi 一样走同源绝对路径，避免 apiService baseURL=/api/admin 拼接错误。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 export type BoardFundFlowRankPeriod = 'day' | 'week' | 'month'
 
@@ -177,6 +178,7 @@ export async function getBoardFundFlowToday(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,
@@ -204,6 +206,7 @@ export async function getBoardFundFlowRank(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,
@@ -232,6 +235,7 @@ export async function getBoardConstituentFundFlow(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,
@@ -260,6 +264,7 @@ export async function getBoardFundFlowTrendSeries(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,

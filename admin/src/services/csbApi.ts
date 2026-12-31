@@ -1,4 +1,5 @@
 import { API_BASE } from '@/config/api'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 const PREFIX = '/api/admin/csb'
 
@@ -50,6 +51,7 @@ class CSBApiService {
       },
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: 'Request failed' }))
       const detail = err.detail
       const msg = typeof detail === 'string'
@@ -246,6 +248,7 @@ class CSBApiService {
       headers: this.getAuthHeaders(),
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: '导出PDF失败' }))
       const detail = err.detail
       const msg =

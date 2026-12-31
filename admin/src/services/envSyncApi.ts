@@ -1,4 +1,5 @@
 import { API_BASE } from '@/config/api'
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 const PREFIX = '/api/admin/env-sync'
 
@@ -25,6 +26,7 @@ class EnvSyncApiService {
       },
     })
     if (!response.ok) {
+      handleFetchUnauthorized(response)
       const err = await response.json().catch(() => ({ detail: 'Request failed' }))
       const detail = err.detail
       const msg =

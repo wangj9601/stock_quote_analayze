@@ -2,6 +2,7 @@
  * 板块趋势（多窗口斜率）：业务接口 `/api/market/*_board/list`
  * 与 boardFundFlow 一样走同源绝对路径，避免 apiService baseURL=/api/admin 拼接错误。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 export type SectorSlopeWindow = 5 | 10 | 20 | 60 | 120
 
@@ -174,6 +175,7 @@ export async function getBoardSectorTrendList(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,

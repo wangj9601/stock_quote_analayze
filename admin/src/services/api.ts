@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import { getCurrentEnvConfig, getResolvedApiBaseUrl, logEnvironmentInfo } from '@/config/environment'
 import { getApiConfig } from '@/config/api'
+import { redirectToAdminLogin } from '@/utils/authRedirect'
 
 class ApiService {
   private api: AxiosInstance
@@ -65,11 +66,7 @@ class ApiService {
         // 登录接口返回 401：交给登录页展示错误，切勿整页跳转（否则会刷新掉表单错误提示）
         if (error.response?.status === 401 && !this.isLoggingOut && !isLoginAttempt) {
           console.log('🔒 收到401未授权响应，清除认证状态')
-          // 清除本地存储的认证信息
-          localStorage.removeItem('admin_token')
-          localStorage.removeItem('admin_user')
-          // 重定向到登录页面
-          window.location.href = '/login'
+          redirectToAdminLogin()
         }
         return Promise.reject(error)
       }

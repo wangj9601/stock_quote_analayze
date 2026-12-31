@@ -1,6 +1,7 @@
 /**
  * 每日复盘：业务接口 `/api/market_review/*`（非 /api/admin 前缀）。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem('admin_token')
@@ -20,6 +21,7 @@ async function parseJson<T extends { success?: boolean; message?: string }>(
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` } as T
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       ...body,
       success: false,

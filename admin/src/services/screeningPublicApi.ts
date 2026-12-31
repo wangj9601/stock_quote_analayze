@@ -2,6 +2,7 @@
  * 网站端同源公开选股接口 `/api/screening/*`（与 frontend/js/screening.js 一致）。
  * 管理端使用 Bearer（admin_token），行为与网站登录用户一致。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 export interface ScreeningJsonResponse {
   success: boolean
@@ -35,6 +36,7 @@ export async function screeningGet(pathWithoutPrefix: string): Promise<Screening
   const ct = res.headers.get('Content-Type') || ''
 
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     let msg = `请求失败(${res.status})`
     if (ct.includes('application/json') && text?.trim().startsWith('{')) {
       try {
@@ -76,6 +78,7 @@ export async function pvfrsParamsGet(): Promise<{ success: boolean; data?: Recor
     message?: string
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     throw new Error(json.message || `加载参数失败(${res.status})`)
   }
   return json
@@ -89,6 +92,7 @@ export async function pvfrsParamsPost(body: Record<string, unknown>): Promise<{ 
   })
   const json = (await res.json().catch(() => ({}))) as { success: boolean; message?: string }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     throw new Error(json.message || `保存失败(${res.status})`)
   }
   return json

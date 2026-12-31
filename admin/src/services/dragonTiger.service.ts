@@ -2,6 +2,7 @@
  * 龙虎榜：`GET /api/market/dragon-tiger`。
  * 同源绝对路径，避免管理端 apiService baseURL=/api/admin 拼接错误。
  */
+import { handleFetchUnauthorized } from '@/utils/authRedirect'
 
 export type DragonTigerBoardType = 'all' | 'org' | 'hot_money'
 
@@ -72,6 +73,7 @@ export async function getDragonTiger(params: {
     body = { success: false, message: text?.slice(0, 200) || `HTTP ${res.status}` }
   }
   if (!res.ok) {
+    handleFetchUnauthorized(res)
     return {
       success: false,
       message: body.message || `请求失败(${res.status})`,
