@@ -288,7 +288,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'datacollect',
         name: 'MobileDataCollect',
-        component: createLegacyMobileWrapper(() => import('@/views/DataCollectView.vue')),
+        component: () => import('@/mobile/views/MobileDataCollectView.vue'),
         meta: { requiresAuth: true }
       },
       {

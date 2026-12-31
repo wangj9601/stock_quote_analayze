@@ -1331,40 +1331,23 @@ import {
 } from '@element-plus/icons-vue'
 import axios from 'axios'
 import { API_BASE } from '@/config/api'
+import {
+  DATA_COLLECT_INDICATOR_KEYS,
+  buildHistoryCollectPayload,
+  formatCollectTime,
+  getCollectAuthHeader,
+  getTaskStatusText,
+  getTaskStatusType,
+  parseStockCodes,
+  useDataCollectTasks,
+  withCollectAuth,
+} from '@/composables/useDataCollect'
 
 /** 数据采集 / 管理接口鉴权头（路由已强制 admin JWT） */
-const getAuthHeader = () => {
-  const token = localStorage.getItem('admin_token') || localStorage.getItem('token') || ''
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
-const withAuth = (config: Record<string, any> = {}) => ({
-  ...config,
-  headers: { ...getAuthHeader(), ...(config.headers || {}) },
-})
+const getAuthHeader = getCollectAuthHeader
+const withAuth = withCollectAuth
 
 // 类型定义
-interface Task {
-  task_id: string
-  status: string
-  progress: number
-  total_stocks: number
-  processed_stocks: number
-  success_count: number
-  failed_count: number
-  collected_count: number
-  skipped_count: number
-  start_time: string
-  end_time?: string
-  error_message?: string
-  failed_details: string[]
-}
-
-interface CurrentTask {
-  task_id: string
-  status: string
-  start_time: string
-}
 
 interface FormData {
   start_date: string
@@ -1387,18 +1370,6 @@ interface HKFormData {
 interface RealtimeFormData {
   collection_type: 'single' | 'all'
   stock_code: string
-}
-
-interface RequestData {
-  start_date: string
-  end_date: string
-  test_mode: boolean
-  stock_codes?: string[]
-  full_collection_mode?: boolean
-  market?: string
-  force_update?: boolean
-  indicators?: string[]
-  sync_from_realtime?: boolean
 }
 
 interface RealtimeHistRequest {
@@ -1494,11 +1465,15 @@ const hkFileForm = ref<FileFormData>({
   file_type: 'csv'
 })
 
-// 状态数据
-const tasks = ref<Task[]>([])
-const currentTask = ref<CurrentTask | null>(null)
-/** 仅 status===running 视为占用；避免任务结束后未刷新接口时仍误判为「有任务」 */
-const currentTaskIsRunning = computed(() => currentTask.value?.status === 'running')
+// 状态数据（复用共用采集任务 composable）
+const {
+  tasks,
+  currentTask,
+  currentTaskIsRunning,
+  loadTasks,
+  loadCurrentTask,
+  cancelTask: cancelCollectTask,
+} = useDataCollectTasks()
 const loading = ref(false)
 const hkLoading = ref(false)
 const tushareLoading = ref(false)
@@ -1519,8 +1494,6 @@ const hkFundFlowUploadData = computed(() => {
   const d = (hkFundFlowTradeDate.value || '').trim()
   return d ? { trade_date: d } : {}
 })
-const pollingInterval = ref<NodeJS.Timeout | null>(null)
-
 // ETF 相关数据
 const etfSyncLoading = ref(false)
 const etfCollectLoading = ref(false)
@@ -1535,7 +1508,7 @@ const etfForm = ref({
 let etfPollingTimer: NodeJS.Timeout | null = null
 
 // 计算属性
-const allIndicators = ['ma', 'mavol', 'kdj', 'rsi', 'boll', 'pvfrs', 'icost']
+const allIndicators = [...DATA_COLLECT_INDICATOR_KEYS]
 
 // 确保 indicators 始终是数组的计算属性
 const safeIndicators = computed({
@@ -1730,37 +1703,28 @@ const startCollection = async () => {
       return
     }
     
-    // 准备请求数据
-    const requestData: RequestData = {
-      start_date: form.value.start_date,
-      end_date: form.value.end_date,
-      test_mode: form.value.test_mode,
-      indicators: safeIndicators.value  // 使用安全的数组值
+    // 校验股票代码并组装请求数据
+    if (form.value.collection_type === 'single' && !form.value.single_stock_code.trim()) {
+      ElMessage.error('请输入股票代码')
+      return
     }
-
-    // 根据采集类型设置股票代码
-    if (form.value.collection_type === 'single') {
-      if (!form.value.single_stock_code.trim()) {
-        ElMessage.error('请输入股票代码')
-        return
-      }
-      requestData.stock_codes = [form.value.single_stock_code.trim()]
-    } else if (form.value.collection_type === 'multiple') {
-      const stockCodes = form.value.stock_codes_text
-        .split('\n')
-        .map(code => code.trim())
-        .filter(code => code.length > 0)
-      
+    if (form.value.collection_type === 'multiple') {
+      const stockCodes = parseStockCodes(form.value.stock_codes_text)
       if (stockCodes.length === 0) {
         ElMessage.error('请输入至少一个股票代码')
         return
       }
-      
-      requestData.stock_codes = stockCodes
-    } else if (form.value.collection_type === 'all') {
-      // 全量采集模式
-      requestData.full_collection_mode = true
     }
+
+    const requestData = buildHistoryCollectPayload({
+      startDate: form.value.start_date,
+      endDate: form.value.end_date,
+      collectionType: form.value.collection_type,
+      singleStockCode: form.value.single_stock_code,
+      stockCodesText: form.value.stock_codes_text,
+      testMode: form.value.test_mode,
+      indicators: safeIndicators.value,
+    })
 
     console.log('发送请求:', requestData)
     const response = await axios.post(
@@ -1877,25 +1841,15 @@ const startHKCollection = async () => {
     }
     
     // 准备请求数据
-    const requestData: RequestData = {
-      start_date: hkForm.value.start_date,
-      end_date: hkForm.value.end_date,
-      test_mode: false,
+    const requestData = buildHistoryCollectPayload({
+      startDate: hkForm.value.start_date,
+      endDate: hkForm.value.end_date,
+      collectionType: hkForm.value.collection_type,
+      stockCodesText: hkForm.value.stock_codes_text,
+      testMode: false,
       market: 'HK',
-      force_update: hkForm.value.force_update
-    }
-
-    if (hkForm.value.collection_type === 'specified') {
-      const stockCodes = hkForm.value.stock_codes_text
-        .split('\n')
-        .map(code => code.trim())
-        .filter(code => code.length > 0)
-      requestData.stock_codes = stockCodes
-    } else if (hkForm.value.collection_type === 'all') {
-      requestData.full_collection_mode = true
-    } else if (hkForm.value.collection_type === 'sync_realtime') {
-      requestData.sync_from_realtime = true
-    }
+      forceUpdate: hkForm.value.force_update,
+    })
 
     console.log('发送港股采集请求:', requestData)
     const response = await axios.post(
@@ -1928,38 +1882,6 @@ const startHKCollection = async () => {
   }
 }
 
-const loadTasks = async () => {
-  try {
-    const response = await axios.get(`${API_BASE}/api/data-collection/tasks`, withAuth())
-    // 确保 tasks.value 始终是数组
-    const data = response.data
-    if (Array.isArray(data)) {
-      tasks.value = data
-    } else if (data && Array.isArray(data.tasks)) {
-      tasks.value = data.tasks
-    } else if (data && Array.isArray(data.data)) {
-      tasks.value = data.data
-    } else {
-      // 如果数据格式不符合预期，设置为空数组
-      console.warn('任务列表数据格式不符合预期:', data)
-      tasks.value = []
-    }
-  } catch (error) {
-    console.error('加载任务列表失败:', error)
-    // 发生错误时确保 tasks 是空数组
-    tasks.value = []
-  }
-}
-
-const loadCurrentTask = async () => {
-  try {
-    const response = await axios.get(`${API_BASE}/api/data-collection/current-task`, withAuth())
-    currentTask.value = response.data.current_task
-  } catch (error) {
-    console.error('加载当前任务信息失败:', error)
-  }
-}
-
 const cancelTask = async (taskId: string) => {
   try {
     await ElMessageBox.confirm('确定要取消这个任务吗？', '确认取消', {
@@ -1968,10 +1890,8 @@ const cancelTask = async (taskId: string) => {
       type: 'warning'
     })
 
-    await axios.delete(`${API_BASE}/api/data-collection/tasks/${taskId}`, withAuth())
+    await cancelCollectTask(taskId)
     ElMessage.success('任务已取消')
-    loadTasks()
-    loadCurrentTask()
     
   } catch (error: any) {
     if (error !== 'cancel') {
@@ -2393,69 +2313,9 @@ const startHKRealtimeCollection = async () => {
   }
 }
 
-const getStatusText = (status: string): string => {
-  const statusMap: Record<string, string> = {
-    'running': '运行中',
-    'completed': '已完成',
-    'failed': '失败',
-    'cancelled': '已取消'
-  }
-  return statusMap[status] || status
-}
-
-const getStatusType = (status: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' => {
-  const typeMap: Record<string, 'primary' | 'success' | 'warning' | 'info' | 'danger'> = {
-    'running': 'primary',
-    'completed': 'success',
-    'failed': 'danger',
-    'cancelled': 'warning'
-  }
-  return typeMap[status] || 'info'
-}
-
-const formatTime = (timeStr: string): string => {
-  if (!timeStr) return ''
-  const date = new Date(timeStr)
-  return date.toLocaleString('zh-CN')
-}
-
-/*
-const startPolling = () => {
-  // 仅在任务运行时轮询 current-task，避免频繁刷接口导致日志/网络压力过大
-  const tick = async () => {
-    await loadCurrentTask()
-    // 当任务不处于运行中时停止轮询，并在停止前刷新任务列表一次
-    if (currentTask.value && currentTask.value.status && currentTask.value.status !== 'running') {
-      stopPolling()
-      await loadTasks()
-    }
-  }
-  // 每 15 秒刷新一次（生产环境建议更长轮询间隔）
-  pollingInterval.value = setInterval(tick, 15000)
-}
-*/
-
-const stopPolling = () => {
-  if (pollingInterval.value) {
-    clearInterval(pollingInterval.value)
-    pollingInterval.value = null
-  }
-}
-
-// 有运行中任务时定时同步 current-task / 任务列表，结束后自动清空界面状态
-watch(
-  currentTaskIsRunning,
-  (running) => {
-    stopPolling()
-    if (running) {
-      pollingInterval.value = setInterval(async () => {
-        await loadCurrentTask()
-        await loadTasks()
-      }, 12000)
-    }
-  },
-  { immediate: true }
-)
+const getStatusText = getTaskStatusText
+const getStatusType = getTaskStatusType
+const formatTime = formatCollectTime
 
 // 生命周期
 onMounted(() => {
@@ -2752,7 +2612,7 @@ const startETFCollection = async () => {
       ElMessage.warning('请输入ETF代码')
       return
     }
-    etf_codes = text.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+    etf_codes = parseStockCodes(text)
     if (etf_codes.length === 0) {
       ElMessage.warning('请输入有效的ETF代码')
       return
@@ -2801,7 +2661,6 @@ watch(() => activeMainTab.value, (val) => {
 })
 
 onUnmounted(() => {
-  stopPolling()
   if (etfPollingTimer) {
     clearInterval(etfPollingTimer)
     etfPollingTimer = null
