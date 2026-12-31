@@ -230,6 +230,7 @@ defineExpose({ clearQueue })
 
 <style scoped>
 .m-upload-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;

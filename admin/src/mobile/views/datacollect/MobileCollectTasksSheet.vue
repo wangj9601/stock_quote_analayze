@@ -16,6 +16,7 @@ interface Props {
   currentTask: CurrentCollectTask | null
   currentTaskIsRunning: boolean
   loading: boolean
+  error?: string
   onRefresh: () => Promise<void>
   onCancel: (taskId: string) => Promise<void>
 }
@@ -74,11 +75,23 @@ async function handleCancel(taskId: string): Promise<void> {
         <span class="m-num">开始: {{ formatCollectTime(currentTask.start_time) }}</span>
       </div>
 
-      <div v-if="tasks.length === 0" class="m-tasks-empty">
+      <div v-if="error" class="m-tasks-error" role="alert">
+        <span class="m-tasks-error-text">{{ error }}</span>
+        <button
+          type="button"
+          class="m-btn m-tasks-retry-btn"
+          :disabled="loading"
+          @click="onRefresh()"
+        >
+          {{ loading ? '重试中...' : '重试' }}
+        </button>
+      </div>
+
+      <div v-if="tasks.length === 0 && !error" class="m-tasks-empty">
         暂无采集任务记录
       </div>
 
-      <div v-else class="m-tasks-list">
+      <div v-else-if="tasks.length > 0" class="m-tasks-list">
         <article v-for="task in tasks" :key="task.task_id" class="m-task-card">
           <div class="m-task-head">
             <div class="m-task-id-wrap">
@@ -182,6 +195,35 @@ async function handleCancel(taskId: string): Promise<void> {
   background: var(--m-warn-soft);
   color: var(--m-warn);
   font-size: 12px;
+}
+
+.m-tasks-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--m-rise);
+  border-radius: var(--m-radius-sm);
+  background: var(--m-rise-soft);
+  color: var(--m-rise);
+  font-size: 13px;
+}
+
+.m-tasks-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.m-tasks-retry-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 12px;
+  border-color: var(--m-rise);
+  color: var(--m-rise);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .m-tasks-empty {

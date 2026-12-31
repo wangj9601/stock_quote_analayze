@@ -23,6 +23,7 @@ const {
   currentTask,
   currentTaskIsRunning,
   tasksLoading,
+  tasksError,
   refreshAll,
   cancelTask,
 } = useDataCollectTasks()
@@ -113,6 +114,7 @@ onMounted(() => {
       :current-task="currentTask"
       :current-task-is-running="currentTaskIsRunning"
       :loading="tasksLoading"
+      :error="tasksError"
       :on-refresh="refreshAll"
       :on-cancel="cancelTask"
     />
