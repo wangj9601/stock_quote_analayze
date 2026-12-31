@@ -1,0 +1,228 @@
+/* ==========================================================================
+   长尾桌面页面移动端兼容适配样式
+   严格隔离在 html[data-m-admin="1"] .m-legacy-wrap 与移动态 Element Plus 弹层下
+   ========================================================================== */
+
+html[data-m-admin="1"] .m-legacy-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  padding: 10px 12px 24px;
+  color: var(--m-ink);
+}
+
+/* 防止旧页面内固定宽卡片或容器撑破视口 */
+html[data-m-admin="1"] .m-legacy-wrap > *,
+html[data-m-admin="1"] .m-legacy-wrap .el-card,
+html[data-m-admin="1"] .m-legacy-wrap .el-tabs {
+  max-width: 100%;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-card,
+html[data-m-admin="1"] .m-legacy-wrap .bg-white {
+  background: var(--m-surface) !important;
+  border-color: var(--m-border) !important;
+  color: var(--m-ink);
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-card__header,
+html[data-m-admin="1"] .m-legacy-wrap .el-card__body {
+  padding: 12px;
+  color: var(--m-ink);
+}
+
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-900,
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-800,
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-700 {
+  color: var(--m-ink) !important;
+}
+
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-600,
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-500,
+html[data-m-admin="1"][data-m-theme="dark"] .m-legacy-wrap .text-gray-400 {
+  color: var(--m-muted) !important;
+}
+
+/* 表格内部顺滑横滑，不撑破整页宽度 */
+html[data-m-admin="1"] .m-legacy-wrap .el-table {
+  width: 100% !important;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-table__inner-wrapper,
+html[data-m-admin="1"] .m-legacy-wrap .el-table__body-wrapper {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 多列栅格与行内表单垂直堆叠或自动折行 */
+html[data-m-admin="1"] .m-legacy-wrap .el-row {
+  flex-wrap: wrap !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 10px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-row > [class*="el-col-"] {
+  flex: 0 0 100% !important;
+  max-width: 100% !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-form--inline {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-form--inline .el-form-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-right: 0 !important;
+  margin-bottom: 4px !important;
+  width: 100%;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-form--inline .el-form-item__label {
+  justify-content: flex-start;
+  text-align: left;
+  padding-bottom: 4px;
+  line-height: 1.3;
+  height: auto;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-form--inline .el-form-item__content {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-select,
+html[data-m-admin="1"] .m-legacy-wrap .el-date-editor.el-input,
+html[data-m-admin="1"] .m-legacy-wrap .el-date-editor.el-input__wrapper,
+html[data-m-admin="1"] .m-legacy-wrap .el-input-number {
+  width: 100% !important;
+  max-width: 100%;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-select__placeholder,
+html[data-m-admin="1"] .m-legacy-wrap .el-select__selected-item,
+html[data-m-admin="1"] .m-legacy-wrap .el-range-input {
+  font-size: 16px;
+}
+
+/* 常见头部操作区与 Tailwind 多列网格在窄屏自动换行 */
+html[data-m-admin="1"] .m-legacy-wrap .page-header,
+html[data-m-admin="1"] .m-legacy-wrap .ops-head,
+html[data-m-admin="1"] .m-legacy-wrap .toolbar,
+html[data-m-admin="1"] .m-legacy-wrap .filter-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+/* 触控热区基线与标签栏紧凑横滑 */
+html[data-m-admin="1"] .m-legacy-wrap .el-tabs__nav-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-tabs__item {
+  min-height: 44px;
+  line-height: 44px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-button + .el-button {
+  margin-left: 6px;
+}
+
+/* 分页控件窄屏折行 */
+html[data-m-admin="1"] .m-legacy-wrap .el-pagination {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 8px;
+  column-gap: 4px;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-m-admin="1"] .m-legacy-wrap .el-pagination .el-pagination__sizes,
+html[data-m-admin="1"] .m-legacy-wrap .el-pagination .el-pagination__jump {
+  margin-left: 4px;
+}
+
+/* 移动态下 Element Plus Dialog / MessageBox / Drawer 视口约束 */
+html[data-m-admin="1"] .el-dialog {
+  width: min(94vw, 560px) !important;
+  max-width: 94vw !important;
+  max-height: 88dvh;
+  margin: 6dvh auto !important;
+  display: flex;
+  flex-direction: column;
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-lg);
+  overflow: hidden;
+}
+
+html[data-m-admin="1"] .el-dialog__header {
+  flex-shrink: 0;
+  margin-right: 0;
+  padding: 14px 44px 12px 16px;
+  border-bottom: 1px solid var(--m-divider);
+}
+
+html[data-m-admin="1"] .el-dialog__headerbtn {
+  width: 44px;
+  height: 44px;
+  top: 4px;
+  right: 4px;
+}
+
+html[data-m-admin="1"] .el-dialog__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+  color: var(--m-ink);
+}
+
+html[data-m-admin="1"] .el-dialog__footer {
+  flex-shrink: 0;
+  padding: 10px 16px calc(10px + var(--m-safe-bottom));
+  border-top: 1px solid var(--m-divider);
+}
+
+html[data-m-admin="1"] .el-message-box {
+  width: min(92vw, 420px) !important;
+  max-width: 92vw !important;
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-lg);
+  color: var(--m-ink);
+}
+
+html[data-m-admin="1"] .el-message-box__btns .el-button {
+  min-height: 44px;
+  min-width: 72px;
+}
+
+html[data-m-admin="1"] .el-drawer {
+  max-width: 94vw !important;
+  background: var(--m-surface);
+  color: var(--m-ink);
+}

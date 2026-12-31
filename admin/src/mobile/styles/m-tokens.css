@@ -1,0 +1,194 @@
+/* ==========================================================================
+   管理后台手机端双主题设计令牌（严格隔离在 html[data-m-admin="1"] 下）
+   严禁在 main.ts 或 style.css 全局引入，仅由移动壳层/移动登录页按需加载。
+   ========================================================================== */
+
+html[data-m-admin="1"],
+html[data-m-admin="1"][data-m-theme="light"] {
+  color-scheme: light;
+
+  /* 浅色暖米纸 + 藏蓝 + 牛皮金主色系 */
+  --m-bg: #f3f1ec;
+  --m-surface: #ffffff;
+  --m-surface-2: #f7f4ee;
+  --m-topbar-bg: #234e70;
+  --m-topbar-ink: #f3f1ec;
+  --m-brand: #234e70;
+  --m-accent: #d7b56d;
+  --m-ink: #1a2332;
+  --m-muted: #4b5866;
+  --m-border: #d8d2c7;
+  --m-divider: #e7e2d9;
+  --m-rise: #c23b3b;
+  --m-fall: #2f9e6b;
+  --m-warn: #c97a16;
+
+  /* 语义柔色与浮层变量 */
+  --m-brand-soft: rgba(35, 78, 112, 0.1);
+  --m-accent-soft: rgba(215, 181, 109, 0.2);
+  --m-rise-soft: rgba(194, 59, 59, 0.12);
+  --m-fall-soft: rgba(47, 158, 107, 0.12);
+  --m-warn-soft: rgba(201, 122, 22, 0.14);
+  --m-mask: rgba(26, 35, 50, 0.48);
+  --m-shadow-sm: 0 1px 3px rgba(26, 35, 50, 0.08);
+  --m-shadow-md: 0 8px 24px rgba(26, 35, 50, 0.14);
+  --m-skeleton-from: #e7e2d9;
+  --m-skeleton-to: #f5f2eb;
+
+  /* 布局尺寸、圆角、安全区与层级 */
+  --m-topbar-h: 48px;
+  --m-tabbar-h: 56px;
+  --m-tap-min: 44px;
+  --m-radius-sm: 6px;
+  --m-radius-md: 10px;
+  --m-radius-lg: 14px;
+  --m-radius-pill: 999px;
+  --m-safe-top: env(safe-area-inset-top, 0px);
+  --m-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --m-safe-left: env(safe-area-inset-left, 0px);
+  --m-safe-right: env(safe-area-inset-right, 0px);
+  --m-z-sticky: 20;
+  --m-z-topbar: 40;
+  --m-z-tabbar: 45;
+  --m-z-sheet-mask: 1200;
+  --m-z-sheet: 1210;
+
+  /* Element Plus 浅色令牌覆盖 */
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-bg-color-page: #f3f1ec;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f7f4ee;
+  --el-fill-color-lighter: #faf8f4;
+  --el-text-color-primary: #1a2332;
+  --el-text-color-regular: #1a2332;
+  --el-text-color-secondary: #4b5866;
+  --el-text-color-placeholder: #6b7684;
+  --el-border-color: #d8d2c7;
+  --el-border-color-light: #e7e2d9;
+  --el-border-color-lighter: #efebe3;
+  --el-color-primary: #234e70;
+  --el-color-primary-light-3: #4d7390;
+  --el-color-primary-light-5: #91afc4;
+  --el-color-primary-light-7: #c5d5e2;
+  --el-color-primary-light-8: #dbe6ee;
+  --el-color-primary-light-9: #eef3f7;
+  --el-color-primary-dark-2: #1b3d58;
+  --el-color-success: #2f9e6b;
+  --el-color-warning: #c97a16;
+  --el-color-danger: #c23b3b;
+  --el-mask-color: rgba(26, 35, 50, 0.48);
+  --el-table-bg-color: #ffffff;
+  --el-table-tr-bg-color: #ffffff;
+  --el-table-header-bg-color: #f7f4ee;
+  --el-table-row-hover-bg-color: #f5efe2;
+  --el-table-border-color: #e7e2d9;
+  --el-table-text-color: #1a2332;
+  --el-table-header-text-color: #4b5866;
+}
+
+html[data-m-admin="1"][data-m-theme="dark"] {
+  color-scheme: dark;
+
+  /* 深色高对比夜间复盘主色系 */
+  --m-bg: #0f141c;
+  --m-surface: #171e29;
+  --m-surface-2: #1f2836;
+  --m-topbar-bg: #131922;
+  --m-topbar-ink: #edf2f7;
+  --m-brand: #5b9bd5;
+  --m-accent: #e0be76;
+  --m-ink: #edf2f7;
+  --m-muted: #9aa6b5;
+  --m-border: rgba(255, 255, 255, 0.12);
+  --m-divider: rgba(255, 255, 255, 0.07);
+  --m-rise: #f2555a;
+  --m-fall: #2ec486;
+  --m-warn: #eab308;
+
+  /* 深色语义柔色与浮层变量 */
+  --m-brand-soft: rgba(91, 155, 213, 0.18);
+  --m-accent-soft: rgba(224, 190, 118, 0.16);
+  --m-rise-soft: rgba(242, 85, 90, 0.16);
+  --m-fall-soft: rgba(46, 196, 134, 0.16);
+  --m-warn-soft: rgba(234, 179, 8, 0.16);
+  --m-mask: rgba(5, 9, 15, 0.68);
+  --m-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --m-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --m-skeleton-from: #1f2836;
+  --m-skeleton-to: #2a3547;
+
+  /* Element Plus 深色令牌覆盖 */
+  --el-bg-color: #171e29;
+  --el-bg-color-overlay: #1f2836;
+  --el-bg-color-page: #0f141c;
+  --el-fill-color-blank: #171e29;
+  --el-fill-color-light: #1f2836;
+  --el-fill-color-lighter: #253041;
+  --el-fill-color-extra-light: #1b2431;
+  --el-text-color-primary: #edf2f7;
+  --el-text-color-regular: #d8e1ec;
+  --el-text-color-secondary: #9aa6b5;
+  --el-text-color-placeholder: #728094;
+  --el-border-color: rgba(255, 255, 255, 0.12);
+  --el-border-color-light: rgba(255, 255, 255, 0.08);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
+  --el-color-primary: #5b9bd5;
+  --el-color-primary-light-3: #4b82b5;
+  --el-color-primary-light-5: #3a668f;
+  --el-color-primary-light-7: #2b4a68;
+  --el-color-primary-light-8: #213a52;
+  --el-color-primary-light-9: #1a2d40;
+  --el-color-primary-dark-2: #76afe2;
+  --el-color-success: #2ec486;
+  --el-color-warning: #eab308;
+  --el-color-danger: #f2555a;
+  --el-mask-color: rgba(5, 9, 15, 0.72);
+  --el-table-bg-color: #171e29;
+  --el-table-tr-bg-color: #171e29;
+  --el-table-header-bg-color: #1f2836;
+  --el-table-row-hover-bg-color: #243043;
+  --el-table-border-color: rgba(255, 255, 255, 0.08);
+  --el-table-text-color: #edf2f7;
+  --el-table-header-text-color: #9aa6b5;
+}
+
+/* 横屏紧凑模式（高度 <= 450px 压缩顶栏至 40px、底栏至 44px） */
+@media (max-height: 450px) {
+  html[data-m-admin="1"] {
+    --m-topbar-h: 40px;
+    --m-tabbar-h: 44px;
+  }
+}
+
+/* 仅在移动管理态生效的根容器底色与防横向溢出 */
+html[data-m-admin="1"] {
+  background: var(--m-bg);
+  color: var(--m-ink);
+  -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
+}
+
+html[data-m-admin="1"] body,
+html[data-m-admin="1"] #app {
+  background: var(--m-bg);
+  color: var(--m-ink);
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+
+/* 防止 iOS Safari 聚焦输入控件时自动放大页面（字号 >= 16px） */
+html[data-m-admin="1"] input,
+html[data-m-admin="1"] textarea,
+html[data-m-admin="1"] select,
+html[data-m-admin="1"] .el-input__inner,
+html[data-m-admin="1"] .el-textarea__inner {
+  font-size: 16px;
+}
+
+/* 数值与短码等宽排版 */
+html[data-m-admin="1"] .m-num,
+html[data-m-admin="1"] .m-code {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}

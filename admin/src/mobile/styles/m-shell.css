@@ -1,0 +1,326 @@
+/* ==========================================================================
+   管理后台手机端壳层与通用排版样式（严格隔离在 html[data-m-admin="1"] 下）
+   ========================================================================== */
+
+html[data-m-admin="1"] .m-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--m-bg);
+  color: var(--m-ink);
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 固定顶栏（叠加顶部与左右安全区） */
+html[data-m-admin="1"] .m-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--m-z-topbar);
+  height: calc(var(--m-topbar-h) + var(--m-safe-top));
+  padding-top: var(--m-safe-top);
+  padding-left: calc(8px + var(--m-safe-left));
+  padding-right: calc(8px + var(--m-safe-right));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--m-topbar-bg);
+  color: var(--m-topbar-ink);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: var(--m-shadow-sm);
+}
+
+html[data-m-admin="1"] .m-topbar-left,
+html[data-m-admin="1"] .m-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+html[data-m-admin="1"] .m-topbar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-m-admin="1"] .m-topbar-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-m-admin="1"] .m-archive-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--m-radius-sm);
+  background: var(--m-accent-soft);
+  border: 1px solid rgba(215, 181, 109, 0.45);
+  color: var(--m-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-m-admin="1"] .m-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--m-tap-min);
+  min-height: var(--m-tap-min);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--m-radius-sm);
+  background: transparent;
+  color: var(--m-topbar-ink);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+html[data-m-admin="1"] .m-topbar-btn:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* 主内容区（为固定顶底栏预留避让空间） */
+html[data-m-admin="1"] .m-main {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  padding-top: calc(var(--m-topbar-h) + var(--m-safe-top));
+  padding-bottom: calc(var(--m-tabbar-h) + var(--m-safe-bottom) + 12px);
+  padding-left: var(--m-safe-left);
+  padding-right: var(--m-safe-right);
+  overflow-x: clip;
+}
+
+html[data-m-admin="1"] .m-shell--detail .m-main {
+  padding-bottom: calc(var(--m-safe-bottom) + 16px);
+}
+
+html[data-m-admin="1"] .m-page {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+/* 固定底部 5-Tab 导航栏（叠加底部与左右安全区） */
+html[data-m-admin="1"] .m-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--m-z-tabbar);
+  height: calc(var(--m-tabbar-h) + var(--m-safe-bottom));
+  padding-bottom: var(--m-safe-bottom);
+  padding-left: var(--m-safe-left);
+  padding-right: var(--m-safe-right);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  background: var(--m-surface);
+  border-top: 1px solid var(--m-border);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
+}
+
+html[data-m-admin="1"] .m-tabbar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: var(--m-tap-min);
+  min-height: var(--m-tap-min);
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--m-muted);
+  text-decoration: none;
+  font-size: 11px;
+  line-height: 1.15;
+  cursor: pointer;
+  position: relative;
+}
+
+html[data-m-admin="1"] .m-tabbar-item.is-active {
+  color: var(--m-brand);
+  font-weight: 600;
+}
+
+html[data-m-admin="1"] .m-tabbar-item.is-active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 24%;
+  right: 24%;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--m-brand);
+}
+
+/* 通用移动卡片、按钮与语义色 */
+html[data-m-admin="1"] .m-card {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-md);
+  padding: 12px;
+  box-shadow: var(--m-shadow-sm);
+}
+
+html[data-m-admin="1"] .m-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+html[data-m-admin="1"] .m-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--m-ink);
+  line-height: 1.3;
+}
+
+html[data-m-admin="1"] .m-muted {
+  color: var(--m-muted);
+}
+
+html[data-m-admin="1"] .m-tone-rise {
+  color: var(--m-rise);
+}
+
+html[data-m-admin="1"] .m-tone-fall {
+  color: var(--m-fall);
+}
+
+html[data-m-admin="1"] .m-tone-warn {
+  color: var(--m-warn);
+}
+
+html[data-m-admin="1"] .m-tone-brand {
+  color: var(--m-brand);
+}
+
+html[data-m-admin="1"] .m-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--m-tap-min);
+  min-height: var(--m-tap-min);
+  padding: 0 14px;
+  border-radius: var(--m-radius-sm);
+  border: 1px solid var(--m-border);
+  background: var(--m-surface);
+  color: var(--m-ink);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+html[data-m-admin="1"] .m-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+html[data-m-admin="1"] .m-btn--primary {
+  background: var(--m-brand);
+  border-color: var(--m-brand);
+  color: #ffffff;
+}
+
+html[data-m-admin="1"] .m-btn--danger {
+  background: var(--m-rise-soft);
+  border-color: var(--m-rise);
+  color: var(--m-rise);
+}
+
+html[data-m-admin="1"] .m-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--m-brand);
+}
+
+/* 横向隐藏滚动条工具类 */
+html[data-m-admin="1"] .m-scroll-x {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+html[data-m-admin="1"] .m-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* 骨架屏闪烁动画 */
+@keyframes m-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+html[data-m-admin="1"] .m-skeleton {
+  border-radius: var(--m-radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--m-skeleton-from) 25%,
+    var(--m-skeleton-to) 50%,
+    var(--m-skeleton-from) 75%
+  );
+  background-size: 200% 100%;
+  animation: m-shimmer 1.4s ease-in-out infinite;
+}
+
+/* 横屏紧凑排版（高度 <= 450px） */
+@media (max-height: 450px) {
+  html[data-m-admin="1"] .m-topbar {
+    height: calc(40px + var(--m-safe-top));
+  }
+
+  html[data-m-admin="1"] .m-topbar-title {
+    font-size: 14px;
+  }
+
+  html[data-m-admin="1"] .m-tabbar {
+    height: calc(44px + var(--m-safe-bottom));
+  }
+
+  html[data-m-admin="1"] .m-tabbar-item {
+    flex-direction: row;
+    gap: 4px;
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-m-admin="1"] .m-skeleton {
+    animation: none;
+  }
+}
