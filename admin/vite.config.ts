@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 import { resolve } from 'path'
+import { shouldSkipFrontendStatic } from './src/utils/frontendStaticGuard'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 /** 网站前端静态根目录（stock_gms_trace.html、stock.html、css、js 等），与 admin 同端口开发时由此提供，避免 404 */
@@ -31,19 +32,10 @@ function createFrontendStaticMiddleware() {
   return (req: any, res: any, next: () => void) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next()
     const rawUrl = req.url || ''
-    if (
-      rawUrl.startsWith('/api') ||
-      rawUrl.startsWith('/@') ||
-      rawUrl.startsWith('/src/') ||
-      rawUrl.startsWith('/node_modules/') ||
-      rawUrl.startsWith('/assets/')
-    ) {
+    if (shouldSkipFrontendStatic(rawUrl)) {
       return next()
     }
     const pathname = rawUrl.split('?')[0] || ''
-    if (!pathname || pathname === '/') return next()
-    // 避免与 Vite 提供的管理端入口冲突（仓库 frontend 也有 index.html）
-    if (pathname === '/index.html') return next()
     const rel = pathname.replace(/^\//, '')
     const filePath = path.normalize(path.join(FRONTEND_STATIC_ROOT, rel))
     if (!filePath.startsWith(rootNorm)) return next()

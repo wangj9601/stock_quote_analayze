@@ -9,6 +9,106 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>北京冰枫堂商贸有限公司 - 管理后台</title>
     <meta name="description" content="北京冰枫堂商贸有限公司 - 数据分析系统管理后台" />
+    <script>
+      (function (win, doc) {
+        'use strict';
+
+        var MODE_KEY = 'admin_ui_mode';
+        var THEME_KEY = 'admin_mobile_theme';
+
+        var rawBase = '%BASE_URL%';
+        if (!rawBase || rawBase.charAt(0) === '%' || rawBase === '/') rawBase = '';
+        var trimmedBase = rawBase.replace(/^\/+|\/+$/g, '');
+        var basePrefix = trimmedBase ? '/' + trimmedBase : '';
+
+        var rawPath = win.location.pathname || '/';
+        if (!rawPath.startsWith('/')) rawPath = '/' + rawPath;
+        var appPath = rawPath;
+        if (basePrefix) {
+          if (rawPath === basePrefix) {
+            appPath = '/';
+          } else if (rawPath.startsWith(basePrefix + '/')) {
+            appPath = rawPath.slice(basePrefix.length) || '/';
+          }
+        }
+
+        var search = win.location.search || '';
+        var hash = win.location.hash || '';
+        var nextSearch = search;
+        var viewStripped = false;
+        var explicitMode = null;
+
+        if (search && search.indexOf('view=') !== -1) {
+          try {
+            var params = new URLSearchParams(search);
+            var view = params.get('view');
+            if (view === 'desktop' || view === 'mobile' || view === 'auto') {
+              explicitMode = view;
+              try {
+                win.localStorage.setItem(MODE_KEY, view);
+              } catch (_) {}
+              params.delete('view');
+              var qs = params.toString();
+              nextSearch = qs ? '?' + qs : '';
+              viewStripped = true;
+            }
+          } catch (_) {}
+        }
+
+        var mode = 'auto';
+        if (explicitMode) {
+          mode = explicitMode;
+        } else {
+          try {
+            var stored = win.localStorage.getItem(MODE_KEY);
+            if (stored === 'desktop' || stored === 'mobile' || stored === 'auto') {
+              mode = stored;
+            }
+          } catch (_) {}
+        }
+
+        var vw = win.innerWidth || (doc.documentElement && doc.documentElement.clientWidth) || 0;
+        var vh = win.innerHeight || (doc.documentElement && doc.documentElement.clientHeight) || 0;
+        var isPhoneViewport = false;
+        if (vw && vh) {
+          var sw = win.screen && win.screen.width ? win.screen.width : vw;
+          var sh = win.screen && win.screen.height ? win.screen.height : vh;
+          var screenShort = Math.min(sw, sh);
+          var viewportShort = Math.min(vw, vh);
+          var isPhoneLandscape = viewportShort <= 540 && Math.max(vw, vh) <= 960 && screenShort <= 540;
+          var isPhonePortrait = vw < 768 && (screenShort <= 540 || vw <= 540);
+          isPhoneViewport = isPhonePortrait || isPhoneLandscape;
+        }
+
+        var shouldUseMobile = mode === 'mobile' || (mode === 'auto' && isPhoneViewport);
+        var isMobile = appPath === '/m' || appPath.startsWith('/m/');
+        var targetAppPath = appPath;
+        if (shouldUseMobile && !isMobile) {
+          targetAppPath = appPath === '/' ? '/m' : '/m' + appPath;
+        } else if (!shouldUseMobile && isMobile) {
+          targetAppPath = appPath === '/m' || appPath === '/m/' ? '/' : appPath.slice(2);
+        }
+
+        if (targetAppPath !== appPath || viewStripped) {
+          try {
+            if (win.history && win.history.replaceState) {
+              win.history.replaceState(null, '', basePrefix + targetAppPath + nextSearch + hash);
+            }
+          } catch (_) {}
+        }
+
+        var finalAppPath = targetAppPath;
+        var finalIsMobile = finalAppPath === '/m' || finalAppPath.startsWith('/m/');
+        if (finalIsMobile && doc.documentElement) {
+          var storedTheme = 'light';
+          try {
+            storedTheme = win.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+          } catch (_) {}
+          doc.documentElement.setAttribute('data-m-admin', '1');
+          doc.documentElement.setAttribute('data-m-theme', storedTheme);
+        }
+      })(window, document);
+    </script>
   </head>
   <body>
     <div id="app"></div>
