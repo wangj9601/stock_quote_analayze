@@ -212,7 +212,10 @@ async function toggleEnabled(item: EnrichedPushConfig, nextEnabled: boolean): Pr
   togglingId.value = item.id
   try {
     await pushService.adminUpdatePushConfigByConfigId(item.id, { enabled: nextEnabled })
-    item.enabled = nextEnabled
+    const target = configs.value.find((c) => c.id === item.id)
+    if (target) {
+      target.enabled = nextEnabled
+    }
     ElMessage.success(nextEnabled ? '已启用推送' : '已停用推送')
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || e?.message || '状态更新失败')

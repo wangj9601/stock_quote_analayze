@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { pushService, type EmailSendLogResponse } from '@/services/push.service'
 import { usersService } from '@/services/users.service'
 import type { User } from '@/types/users.types'
@@ -98,15 +99,32 @@ async function loadLogs(): Promise<void> {
   try {
     const successParam =
       filters.success === 'true' ? true : filters.success === 'false' ? false : undefined
-    const list = await pushService.getEmailLogs({
+    const baseParams = {
       user_id: filters.user_id === '' ? undefined : Number(filters.user_id),
       start_date: filters.start_date || undefined,
       end_date: filters.end_date || undefined,
       success: successParam,
       limit: PAGE_SIZE,
+    }
+    const list = await pushService.getEmailLogs({
+      ...baseParams,
       offset: (page.value - 1) * PAGE_SIZE,
     })
-    logs.value = Array.isArray(list) ? list : []
+    const fetched = Array.isArray(list) ? list : []
+    if (page.value > 1 && fetched.length === 0) {
+      page.value -= 1
+      total.value = page.value * PAGE_SIZE
+      ElMessage.info('已是最后一页')
+      if (logs.value.length === 0) {
+        const prevList = await pushService.getEmailLogs({
+          ...baseParams,
+          offset: (page.value - 1) * PAGE_SIZE,
+        })
+        logs.value = Array.isArray(prevList) ? prevList : []
+      }
+      return
+    }
+    logs.value = fetched
     if (logs.value.length < PAGE_SIZE) {
       total.value = (page.value - 1) * PAGE_SIZE + logs.value.length
     } else {

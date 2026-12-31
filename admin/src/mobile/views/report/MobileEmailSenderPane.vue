@@ -5,6 +5,7 @@ import { pushService, type EmailSenderConfigUpdateRequest } from '@/services/pus
 import MobileBottomSheet from '@/mobile/components/MobileBottomSheet.vue'
 
 const loading = ref(false)
+const hasLoadedOnce = ref(false)
 const error = ref('')
 const saving = ref(false)
 const testing = ref(false)
@@ -35,6 +36,7 @@ async function loadConfig(): Promise<void> {
     form.from_name = res.from_name ?? '股票分析系统'
     form.use_tls = res.use_tls ?? true
     form.updated_at = res.updated_at ?? ''
+    hasLoadedOnce.value = true
   } catch (e: any) {
     error.value = e?.response?.data?.detail || e?.message || '加载发件邮箱配置失败'
   } finally {
@@ -112,7 +114,7 @@ onMounted(() => {
       <div class="m-skeleton m-sk-row" />
     </section>
 
-    <section v-else class="m-card m-sender-card">
+    <section v-else-if="hasLoadedOnce && !error" class="m-card m-sender-card">
       <div class="m-card-head">
         <h3 class="m-section-title">SMTP 发件服务器</h3>
         <span v-if="form.updated_at" class="m-muted m-num m-updated-at">
