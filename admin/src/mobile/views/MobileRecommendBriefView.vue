@@ -168,17 +168,56 @@ function isIOS(): boolean {
   return typeof navigator !== 'undefined' && /(iPhone|iPad|iPod)/i.test(navigator.userAgent)
 }
 
-/** 移动端下载兜底：iOS 的 PDF 用新窗口预览；其余走 <a download> */
-function mobileDownloadBlob(blob: Blob, filename: string, kind: 'xlsx' | 'pdf'): void {
+const fallbackPdfUrl = ref('')
+let fallbackTimer: number | undefined
+
+function setFallbackPdf(url: string): void {
+  if (fallbackTimer) window.clearTimeout(fallbackTimer)
+  if (fallbackPdfUrl.value) URL.revokeObjectURL(fallbackPdfUrl.value)
+  fallbackPdfUrl.value = url
+  fallbackTimer = window.setTimeout(() => {
+    URL.revokeObjectURL(url)
+    if (fallbackPdfUrl.value === url) fallbackPdfUrl.value = ''
+  }, 60000)
+}
+
+/** 从 blob 错误响应中提取后端 detail */
+async function blobErrDetail(e: any): Promise<string> {
+  const data = e?.response?.data
+  if (data instanceof Blob) {
+    try {
+      const txt = await data.text()
+      const j = JSON.parse(txt)
+      if (j?.detail) return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+    } catch {
+      /* ignore */
+    }
+    return e?.message || ''
+  }
+  return errDetail(e)
+}
+
+/**
+ * 移动端下载兜底：iOS 的 PDF 用（手势内预开的）新窗口预览；其余走 <a download>。
+ * preWin 必须在用户手势内同步 window.open('', '_blank') 得到。
+ */
+function mobileDownloadBlob(
+  blob: Blob,
+  filename: string,
+  kind: 'xlsx' | 'pdf',
+  preWin: Window | null
+): void {
   const url = URL.createObjectURL(blob)
   if (isIOS() && kind === 'pdf') {
-    const w = window.open(url, '_blank')
-    if (w) {
+    if (preWin && !preWin.closed) {
+      preWin.location.href = url
       ElMessage.success('已在浏览器打开 PDF，可通过系统分享按钮保存')
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } else {
-      ElMessage.warning('浏览器拦截了新窗口，请允许弹窗后重试')
+      // 弹窗被拦截：保留导出面板并给出可点击链接（60s 后自动 revoke）
+      setFallbackPdf(url)
+      ElMessage.warning('新窗口被拦截，请点击面板中的“打开 PDF”链接')
     }
-    window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     return
   }
   const a = document.createElement('a')
@@ -194,16 +233,28 @@ function mobileDownloadBlob(blob: Blob, filename: string, kind: 'xlsx' | 'pdf'):
 
 async function doExport(kind: 'xlsx' | 'pdf') {
   exporting.value = true
+  // iOS 必须在用户手势内同步预开窗口，await 之后再 open 会被拦截
+  let preWin: Window | null = null
+  if (kind === 'pdf' && isIOS()) preWin = window.open('', '_blank')
   try {
     const blob = await apiService.get<Blob>(`${PREFIX}/export/${kind}`, {
       params: { horizon: horizon.value, asof_date: asofDate.value || undefined },
       responseType: 'blob',
     })
-    exportVisible.value = false
-    mobileDownloadBlob(blob, `recommend_${horizon.value}_${asofDate.value || 'latest'}.${kind}`, kind)
+    const iosPdfBlocked = kind === 'pdf' && isIOS() && (!preWin || preWin.closed)
+    if (!iosPdfBlocked) exportVisible.value = false
+    mobileDownloadBlob(
+      blob,
+      `recommend_${horizon.value}_${asofDate.value || 'latest'}.${kind}`,
+      kind,
+      preWin
+    )
+    preWin = null
   } catch (e: any) {
+    if (preWin && !preWin.closed) preWin.close()
+    const detail = await blobErrDetail(e)
     ElMessage.error(
-      kind === 'pdf' ? 'PDF 导出失败（需 reportlab 与中文字体）' : errDetail(e) || 'Excel 导出失败'
+      detail || (kind === 'pdf' ? 'PDF 导出失败（需 reportlab 与中文字体）' : 'Excel 导出失败')
     )
   } finally {
     exporting.value = false
@@ -348,6 +399,14 @@ onMounted(() => {
         <button type="button" class="m-rb-btn" :disabled="exporting" @click="doExport('pdf')">
           导出 PDF
         </button>
+        <a
+          v-if="fallbackPdfUrl"
+          class="m-rb-btn is-primary m-rb-linkbtn"
+          :href="fallbackPdfUrl"
+          target="_self"
+        >
+          打开 PDF
+        </a>
         <p class="m-rb-note">iOS 上 PDF 将在新窗口打开，可通过系统分享按钮保存。</p>
       </div>
     </MobileBottomSheet>
