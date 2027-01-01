@@ -1,7 +1,10 @@
 <template>
   <div class="dashboard-view">
     <el-tabs v-model="dashboardTab" class="dashboard-tabs" @tab-change="onDashboardTabChange">
-      <el-tab-pane label="资金流向" name="fund-flow">
+      <el-tab-pane label="系统运维概览" name="ops-overview">
+        <OpsOverviewPanel />
+      </el-tab-pane>
+      <el-tab-pane label="资金流向" name="fund-flow" lazy>
     <!-- 行业 / 概念板块资金流向（日 / 周 / 月） -->
     <div class="fund-flow-charts">
       <el-card class="fund-flow-card board-flow-card">
@@ -427,9 +430,11 @@ import {
   yuanToYi
 } from '@/composables/useFundFlowDashboard'
 
+import OpsOverviewPanel from '@/components/OpsOverviewPanel.vue'
+
 const formatPct = (v: number | null | undefined) => formatPctWithSymbol(v, false)
 
-const dashboardTab = ref('fund-flow')
+const dashboardTab = ref('ops-overview')
 const reviewSubTab = ref('daily')
 type FundFlowChartViewMode = 'rank' | 'trend' | 'structure' | 'list'
 type SlopeViewMode = 'chart' | 'list'

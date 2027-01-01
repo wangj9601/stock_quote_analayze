@@ -21,6 +21,7 @@ echo Remote: ManualProcessDeploy, same as prod_release.bat
 echo.
 echo Options:
 echo   deploy_baidu.bat -PackOnly
+echo   deploy_baidu.bat -SkipPack
 echo   deploy_baidu.bat -SkipAdminBuild
 echo   deploy_baidu.bat -WhatIf
 echo   deploy_baidu.bat -SkipDbMigrate

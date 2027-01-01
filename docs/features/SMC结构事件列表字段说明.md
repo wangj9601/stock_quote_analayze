@@ -33,11 +33,13 @@
 
 | `event_key` | `event_type` | `direction` | 列表中文（`event_key_label`） | 触发条件（收盘有效破位） |
 | :--- | :--- | :--- | :--- | :--- |
-| `choch_bullish` | `choch` | `bullish` | 看涨性质转换 | 结构偏向 `bearish` 时上破最近摆动高 |
-| `choch_bearish` | `choch` | `bearish` | 看跌性质转换 | 结构偏向 `bullish` 时下破最近摆动低 |
-| `bos_bullish` | `bos` | `bullish` | 看涨结构延续 | 结构偏向 `bullish` 时上破最近摆动高 |
-| `bos_bearish` | `bos` | `bearish` | 看跌结构延续 | 结构偏向 `bearish` 时下破最近摆动低 |
-| `structure_shift_unconfirmed` | `bos` | `bullish` 或 `bearish` | 结构位移未确认 | 结构偏向 `neutral` 时上破高或下破低（不升格 CHOCH） |
+| `choch_bullish` | `choch` | `bullish` | 看涨性质转换 | 破位语境为 `bearish` 时上破最近摆动高 |
+| `choch_bearish` | `choch` | `bearish` | 看跌性质转换 | 破位语境为 `bullish` 时下破最近摆动低 |
+| `bos_bullish` | `bos` | `bullish` | 看涨结构延续 | 破位语境为 `bullish` 时上破最近摆动高 |
+| `bos_bearish` | `bos` | `bearish` | 看跌结构延续 | 破位语境为 `bearish` 时下破最近摆动低 |
+| `structure_shift_unconfirmed` | `bos` | `bullish` 或 `bearish` | 结构位移未确认 | 破位语境为 `neutral` 时上破高或下破低（不升格 CHOCH） |
+
+破位语境不等于列表上的展示偏向。展示偏向在趋势为转换、震荡或信息不足时为 `neutral`；趋势为 `transition` 时，分类仍可能沿用前序空头或看多语境。细则见 §3.3。
 
 列表标签文案规则：
 
@@ -61,17 +63,17 @@
 
 ## 3. 趋势 / 偏向
 
-### 3.1 日线（周线）趋势 `trend`
+### 3.1 日线 / 周线 / 月线趋势 `trend`
 
 | `trend` | `trend_label` | 含义 |
 | :--- | :--- | :--- |
 | `uptrend` | 上升趋势 | HH/HL 序列主导上升 |
 | `downtrend` | 下降趋势 | LH/LL 序列主导下降 |
-| `transition` | 趋势转换 | 高低点结构处于切换过程 |
+| `transition` | 趋势转换 | 高低点结构处于切换过程，见 §3.3 |
 | `range` | 震荡整理 | 无明显单边结构 |
 | `insufficient` | 信息不足 | 摆动点/样本不足以判趋势 |
 
-来源：ZigZag 确认摆动点上的 HH/HL/LH/LL 标注（`market_structure._trend_from_labels`）。
+来源：ZigZag 摆动点上的 HH/HL/LH/LL 标注（`market_structure._trend_from_labels`）。入库的 `trend` 取触发日收盘后的整段结构结果。
 
 ### 3.2 结构偏向 `structure_bias`
 
@@ -85,6 +87,31 @@
 
 - `structure_bias_basis = hh_hl_trend`
 - **单次 CHOCH/BOS 不会立刻改写偏向**；可出现「偏向看涨 + 当日 `choch_bearish`」等并存，表示已有性质转换迹象、大结构尚未确认翻转。
+- 列表列使用上表的展示偏向。CHOCH/BOS 分类使用破位语境，见 §3.3。详情中的 `detail.last_event.structure_bias` 是该次破位语境，趋势为转换时可以与列表列不同。
+
+### 3.3 趋势转换如何判定
+
+日线、周线、月线共用 `market_structure._trend_from_labels`。完整算法见 `docs/features/支撑阻力与形态识别_算法说明.md` §1.3。
+
+1. 分形默认左右各 2 根，再经 ZigZag 过滤得到摆动点；新高/新低相对前一同向极值标注为 `HH`/`LH` 或 `HL`/`LL`。
+2. 只看最近 8 个摆动点。少于 4 个摆动点时为信息不足。
+3. 判定顺序：
+   - 最近一组为 `HH+HL`，近端仍有至少 2 个 `LH`/`LL`，且尚未连续两组高点、低点都抬高 → `transition`（`bull_pair_after_bear`）
+   - 最近一组为 `LH+LL`，近端仍有至少 2 个 `HH`/`HL`，且尚未连续两组高点、低点都降低 → `transition`（`bear_pair_after_bull`）
+   - 连续抬高或近 4 个标注明显偏多 → `uptrend`；连续降低或近 4 个标注明显偏空 → `downtrend`
+   - 近端多头或空头计数占优 → 对应单边趋势
+   - 高低点方向不一致，或只形成一组多头/空头组合 → `transition`（`mixed_legs`）
+   - 其余有标注的情况 → `range`
+
+`transition` 时列表偏向为中性。破位分类还会看 `trend_meta.reason`：
+
+| 原因或计数 | 破位语境 | 上破摆动高 | 下破摆动低 |
+| :--- | :--- | :--- | :--- |
+| `bull_pair_after_bear`，或空头标注不少于 2 且多于多头 | `bearish` | `choch_bullish` | `bos_bearish` |
+| `bear_pair_after_bull`，或多头标注不少于 2 且多于空头 | `bullish` | `bos_bullish` | `choch_bearish` |
+| 无法判出前序多空 | `neutral` | `structure_shift_unconfirmed` | `structure_shift_unconfirmed` |
+
+对照例子：`688291` 于 2026-06-23 收盘 63.78，上破摆动高 57.28，超幅约 11.35%。近端为 `LH`、`LL` 之后出现 `HH`、`HL`、`HH`，趋势为转换、展示偏向为中性；破位语境为 `bearish`，事件为看涨 CHOCH。详情摆动点表可核对这组标注，`detail.trend_meta.reason` 为 `bull_pair_after_bear`。
 
 ---
 
@@ -177,6 +204,8 @@
 | 订单块表 | `detail.order_blocks[]` | `direction`、`low`/`high`、`status`、`relevance`、`source_event`、`bar_date` 等 |
 | FVG 表 | `detail.fvgs[]` | `direction`、区间、`status`、`start_date`、`end_date` 等 |
 | 摆动点表 | `detail.points[]` | `date`、`kind`(high/low)、`price`、`structure`(HH/HL/LH/LL/—) |
+| 趋势判定明细 | `detail.trend_meta` | 近 8 点的 `HH`/`HL`/`LH`/`LL` 计数、`last4`、`reason`（如 `bull_pair_after_bear`） |
+| 破位语境偏向 | `detail.last_event.structure_bias` | 该次 CHOCH/BOS 分类所用语境；趋势为转换时可能与列表列 `structure_bias` 不同 |
 | 参数快照 | `detail.params`（若有） | 计算窗口、缓冲、合并阈值等点时参数 |
 
 `detail` 为触发日 **Point-in-Time** 快照，后续交易日不会回改历史行。

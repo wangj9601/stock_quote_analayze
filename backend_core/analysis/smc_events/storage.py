@@ -668,6 +668,153 @@ def _attach_prior_sweeps_for_items(
                 break
 
 
+_TREND_REASON_ZH: Dict[str, str] = {
+    "bull_pair_after_bear": "空转多转换",
+    "bear_pair_after_bull": "多转空转换",
+    "hh_hl": "连续抬升",
+    "lh_ll": "连续降低",
+    "hh_hl_count": "多头计数占优",
+    "lh_ll_count": "空头计数占优",
+    "expanding_range": "扩张震荡",
+    "contracting_range": "收敛震荡",
+    "single_bull_pair": "单组多头结构",
+    "single_bear_pair": "单组空头结构",
+    "mixed_legs": "高低点交叉",
+    "no_clear_series": "无清晰序列",
+    "pivots_lt_4": "摆动点不足",
+    "no_labels": "无有效标注",
+}
+
+_BIAS_ZH: Dict[str, str] = {
+    "bullish": "看涨",
+    "bearish": "看跌",
+    "neutral": "中性",
+}
+
+
+def _deserialize_json_obj(raw: Any) -> Dict[str, Any]:
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="ignore")
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return {}
+        try:
+            obj = json.loads(s)
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _deserialize_json_list(raw: Any) -> List[Any]:
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="ignore")
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        try:
+            obj = json.loads(s)
+            return obj if isinstance(obj, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def _extract_structure_context(
+    *,
+    trend_meta: Dict[str, Any],
+    points: Sequence[Any],
+    last_event: Dict[str, Any],
+    params: Dict[str, Any],
+    trade_date: Optional[str] = None,
+    max_chain: int = 6,
+) -> Dict[str, Any]:
+    """从 detail 子字段提取结构依据：原因、仅已确认的结构链、破位语境及主/内部标记。"""
+    reason = str(trend_meta.get("reason") or "").strip() or None
+    reason_label = _TREND_REASON_ZH.get(reason, reason or "") if reason else ""
+
+    raw_bias = str(last_event.get("structure_bias") or "").strip().lower()
+    break_bias = raw_bias if raw_bias in _BIAS_ZH else None
+    break_bias_label = _BIAS_ZH.get(break_bias, "") if break_bias else ""
+
+    is_internal_raw = last_event.get("is_internal")
+    is_internal: Optional[bool] = (
+        bool(is_internal_raw) if is_internal_raw is not None else None
+    )
+
+    # 仅拼接已完成右侧确认的摆动点标签，避免将当日未确认极值写进依据
+    confirm_right = 2
+    try:
+        if params.get("confirm_right") is not None:
+            confirm_right = max(0, int(params["confirm_right"]))
+    except (TypeError, ValueError):
+        confirm_right = 2
+
+    bar_index: Optional[int] = None
+    try:
+        if last_event.get("bar_index") is not None:
+            bar_index = int(last_event["bar_index"])
+    except (TypeError, ValueError):
+        bar_index = None
+
+    td_s = str(trade_date or "")[:10]
+    confirmed_labels: List[str] = []
+    for p in points or []:
+        if not isinstance(p, dict):
+            continue
+        st = str(p.get("structure") or "").strip()
+        if st not in ("HH", "HL", "LH", "LL"):
+            continue
+        p_idx = p.get("index")
+        if bar_index is not None and p_idx is not None:
+            try:
+                if int(p_idx) + confirm_right >= bar_index:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        elif td_s:
+            p_date = str(p.get("date") or "")[:10]
+            if p_date and p_date >= td_s:
+                continue
+        confirmed_labels.append(st)
+
+    chain = "→".join(confirmed_labels[-max(1, int(max_chain)) :]) if confirmed_labels else ""
+    sample_bars: Optional[int] = None
+    design_window: Optional[int] = None
+    try:
+        if params.get("sample_bars") is not None:
+            sample_bars = int(params["sample_bars"])
+    except (TypeError, ValueError):
+        sample_bars = None
+    try:
+        if params.get("design_window") is not None:
+            design_window = int(params["design_window"])
+        elif params.get("max_bars") is not None:
+            design_window = int(params["max_bars"])
+    except (TypeError, ValueError):
+        design_window = None
+    return {
+        "trend_reason": reason,
+        "trend_reason_label": reason_label,
+        "confirmed_structure_chain": chain,
+        "break_context_bias": break_bias,
+        "break_context_bias_label": break_bias_label,
+        "is_internal": is_internal,
+        "sample_bars": sample_bars,
+        "design_window": design_window,
+    }
+
+
 def _row_to_item(
     r: Any,
     *,
@@ -715,6 +862,35 @@ def _row_to_item(
     if include_detail:
         parsed_detail = _deserialize_detail(m["detail"])
         item["detail"] = parsed_detail
+
+    # 提取趋势原因、仅已确认的结构链、破位语境与主/内部标记
+    has_ctx_cols = any(
+        k in m
+        for k in ("detail_trend_meta", "detail_points", "detail_last_event", "detail_params")
+    )
+    if has_ctx_cols or parsed_detail is not None or "detail" in m:
+        if has_ctx_cols:
+            t_meta = _deserialize_json_obj(m["detail_trend_meta"] if "detail_trend_meta" in m else None)
+            pts = _deserialize_json_list(m["detail_points"] if "detail_points" in m else None)
+            le = _deserialize_json_obj(m["detail_last_event"] if "detail_last_event" in m else None)
+            prms = _deserialize_json_obj(m["detail_params"] if "detail_params" in m else None)
+        else:
+            if parsed_detail is None:
+                parsed_detail = _deserialize_detail(m["detail"])
+            t_meta = parsed_detail.get("trend_meta") if isinstance(parsed_detail.get("trend_meta"), dict) else {}
+            pts = parsed_detail.get("points") if isinstance(parsed_detail.get("points"), list) else []
+            le = parsed_detail.get("last_event") if isinstance(parsed_detail.get("last_event"), dict) else {}
+            prms = parsed_detail.get("params") if isinstance(parsed_detail.get("params"), dict) else {}
+        item.update(
+            _extract_structure_context(
+                trend_meta=t_meta,
+                points=pts,
+                last_event=le,
+                params=prms,
+                trade_date=item.get("trade_date"),
+            )
+        )
+
     if include_zone_preview:
         raw_obs: Any = None
         raw_fvgs: Any = None
@@ -906,7 +1082,9 @@ def query_smc_events(
     offset = (pg - 1) * ps
 
     zone_preview_cols = (
-        "detail->'order_blocks' AS detail_order_blocks, detail->'fvgs' AS detail_fvgs,"
+        "detail->'order_blocks' AS detail_order_blocks, detail->'fvgs' AS detail_fvgs, "
+        "detail->'trend_meta' AS detail_trend_meta, detail->'points' AS detail_points, "
+        "detail->'last_event' AS detail_last_event, detail->'params' AS detail_params,"
         if is_pg
         else "detail,"
     )

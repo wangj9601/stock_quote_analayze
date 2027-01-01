@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .cost_model import calc_blended_legs_return
-from .execution_rules import stop_fill_price, target_fill_price, unfillable_limit_down
+from .execution_rules import is_suspended_bar, stop_fill_price, target_fill_price, unfillable_limit_down
 from .types import CostConfig, ExitDecision, ExitLeg, PositionState, StopTrigger, TradeResult
 
 RuleEvaluator = Callable[[PositionState, Dict[str, Any], int], ExitDecision]
@@ -38,6 +38,8 @@ def simulate_position_lifecycle(
     horizon_days: int = 20,
     max_exit_delay_days: int = 5,
     defer_on_limit_down: bool = True,
+    freeze_on_suspension: bool = True,
+    trade_notional: Optional[float] = None,
     cost: Optional[CostConfig] = None,
     custom_evaluator: Optional[RuleEvaluator] = None,
     post_bar_updater: Optional[StateUpdater] = None,
@@ -98,6 +100,11 @@ def simulate_position_lifecycle(
 
         mfe = max(mfe, hi / pos.entry_price - 1.0)
         mae = min(mae, lo / pos.entry_price - 1.0)
+
+        # A 股停牌日：当日冻结买卖，不触发盘中止损/止盈，也不成交顺延出场，保持盯市
+        if freeze_on_suspension and is_suspended_bar(bar):
+            prev_close = cl
+            continue
 
         # A 股 T+1：入场当日（前 min_hold_bars 根）不可卖出，仅更新收盘后状态
         if bar_i <= int(min_hold_bars or 0) and dt <= pos.entry_date:
@@ -236,6 +243,7 @@ def simulate_position_lifecycle(
         cost_cfg,
         market_type=market_type,
         initial_stop_price=pos.initial_stop_price,
+        trade_notional=trade_notional,
     )
     return TradeResult(
         code=pos.code,

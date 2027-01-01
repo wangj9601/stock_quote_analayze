@@ -57,7 +57,8 @@ from backend_api.services.gms_job_tracker import note_screening_request, record_
 
 from jose import jwt, JWTError
 
-from backend_api.auth import SECRET_KEY, ALGORITHM
+from backend_api.auth import SECRET_KEY, ALGORITHM, AuthUserOrAdmin, get_current_admin, get_current_user_or_admin
+from backend_api.permissions import require_admin_or_permission
 from backend_api.models import Watchlist, TokenData
 
 from backend_api.database import get_db, SessionLocal
@@ -76,7 +77,11 @@ logger.info(
     RPE_SCREENING_TIMEOUT,
 )
 
-router = APIRouter(prefix="/api/screening", tags=["screening"])
+router = APIRouter(
+    prefix="/api/screening",
+    tags=["screening"],
+    dependencies=[Depends(require_admin_or_permission("channel.screening"))],
+)
 
 
 def _fill_gms_indicator_fallback(db: Session, code: str, target_date: str, market_type: str) -> Optional[Dict[str, Any]]:
@@ -760,7 +765,10 @@ async def get_pvfrs_params():
 
 
 @router.post("/pvfrs-params")
-async def save_pvfrs_params(body: Dict[str, Any] = Body(...)):
+async def save_pvfrs_params(
+    body: Dict[str, Any] = Body(...),
+    _admin=Depends(get_current_admin),
+):
     """保存 PVFARS 选股策略参数"""
     if not _ensure_pvfrs_imports():
         return JSONResponse(
@@ -3765,8 +3773,15 @@ async def screening_post_vsb_signals_recalculate(
     boom_lookback_min: Optional[int] = Query(None, ge=1, le=250),
     boom_lookback_max: Optional[int] = Query(None, ge=1, le=250),
     db: Session = Depends(get_db),
+    current_actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
 ):
     """单股重算 VSB 并落库（与 POST /api/vsb/signals/recalculate 同源）。"""
+    from backend_api.stock.vsb_signal_routes import check_vsb_recalculate_rate_limit
+
+    check_vsb_recalculate_rate_limit(
+        f"{'admin' if current_actor.is_admin else 'user'}:{current_actor.username}",
+        replay_range=replay_range,
+    )
     if not _ensure_vsb_imports() or VolumeShrinkBreakoutFrontendInterface is None:
         return JSONResponse(
             status_code=503,

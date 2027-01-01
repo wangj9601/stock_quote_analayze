@@ -64,11 +64,13 @@
 
 | `event_key` | `event_type` | `direction` | 中文标签 | 触发语义 |
 | :--- | :--- | :--- | :--- | :--- |
-| `choch_bullish` | `choch` | `bullish` | 看涨性质转换 | 空头结构偏向（`bearish`）下收盘有效突破最近摆动高点 |
-| `choch_bearish` | `choch` | `bearish` | 看跌性质转换 | 多头结构偏向（`bullish`）下收盘有效跌破最近摆动低点 |
-| `bos_bullish` | `bos` | `bullish` | 看涨结构延续 | 多头结构偏向（`bullish`）下收盘有效突破最近摆动高点 |
-| `bos_bearish` | `bos` | `bearish` | 看跌结构延续 | 空头结构偏向（`bearish`）下收盘有效跌破最近摆动低点 |
-| `structure_shift_unconfirmed` | `bos` | `bullish` / `bearish` | 结构位移未确认 | 中性偏向（`neutral`，对应震荡/转换/样本初期）下破摆动高或摆动低 |
+| `choch_bullish` | `choch` | `bullish` | 看涨性质转换 | 破位语境为 `bearish` 时，收盘有效突破最近摆动高点 |
+| `choch_bearish` | `choch` | `bearish` | 看跌性质转换 | 破位语境为 `bullish` 时，收盘有效跌破最近摆动低点 |
+| `bos_bullish` | `bos` | `bullish` | 看涨结构延续 | 破位语境为 `bullish` 时，收盘有效突破最近摆动高点 |
+| `bos_bearish` | `bos` | `bearish` | 看跌结构延续 | 破位语境为 `bearish` 时，收盘有效跌破最近摆动低点 |
+| `structure_shift_unconfirmed` | `bos` | `bullish` / `bearish` | 结构位移未确认 | 破位语境为 `neutral` 时上破摆动高或下破摆动低 |
+
+入库列 `trend` / `trend_label` 由 `market_structure._trend_from_labels` 给出，`transition` 的中文标签为「趋势转换」。入库列 `structure_bias` 只按趋势映射：上升为看涨、下降为看跌，转换、震荡、信息不足为中性。CHOCH/BOS 分类另用破位语境：趋势为 `transition` 时，若 `trend_meta` 仍能识别前序空头或看多结构，上破或下破可以记为 CHOCH，不因展示偏向为中性而改记「结构位移未确认」。判定顺序、原因码和展示偏向的差异见 `docs/features/支撑阻力与形态识别_算法说明.md` §1.3，列表读法见 `docs/features/SMC结构事件列表字段说明.md` §3。
 
 ### 2.5 附带结构上下文（Q8）
 利用两阶段策略——**全市场先算轻量结构事件，仅对当日命中事件的个股补算 OB / FVG**（额外耗时 < 5 秒）：

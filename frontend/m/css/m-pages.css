@@ -179,6 +179,28 @@
     color: var(--m-down);
 }
 
+.m-wl-context.is-rs-very-strong {
+    color: #f46a6a;
+    font-weight: 600;
+}
+
+.m-wl-context.is-rs-strong {
+    color: #eab340;
+}
+
+.m-wl-context.is-rs-neutral {
+    color: #a6b7c9;
+}
+
+.m-wl-context.is-rs-weak {
+    color: #5ec29a;
+}
+
+.m-wl-context.is-rs-very-weak {
+    color: #34d399;
+    font-weight: 600;
+}
+
 .m-pct-box {
     min-width: 76px;
     height: 32px;

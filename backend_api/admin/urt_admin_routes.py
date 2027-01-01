@@ -13,13 +13,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_api.services.urt_audit_service import write_urt_audit
 from backend_core.strategies.urt.config import URTConfigManager
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/urt", tags=["URT Admin"])
+router = APIRouter(
+    prefix="/api/admin/urt",
+    tags=["URT Admin"],
+    dependencies=[Depends(get_current_admin)],
+)
 
 
 class StrategyConfigCreateBody(BaseModel):

@@ -14,13 +14,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_api.services.operation_logs_schema import ensure_operation_logs_system_schema
 from backend_core.strategies.csb.config import CSBConfigManager
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/csb", tags=["CSB Admin"])
+router = APIRouter(
+    prefix="/api/admin/csb",
+    tags=["CSB Admin"],
+    dependencies=[Depends(get_current_admin)],
+)
 
 
 class StrategyConfigCreateBody(BaseModel):

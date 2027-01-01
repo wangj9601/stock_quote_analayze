@@ -173,13 +173,15 @@ body.ops-map[data-channel="watchlist"] .current-price {
     font-family: var(--font-mark) !important;
 }
 
-body.ops-map[data-channel="watchlist"] .price-change.positive,
-body.ops-map[data-channel="watchlist"] .change-percent.positive {
+body.ops-map[data-channel="watchlist"] .main-content .current-price.positive,
+body.ops-map[data-channel="watchlist"] .main-content .price-change.positive,
+body.ops-map[data-channel="watchlist"] .main-content .change-percent.positive {
     color: var(--color-rise) !important;
 }
 
-body.ops-map[data-channel="watchlist"] .price-change.negative,
-body.ops-map[data-channel="watchlist"] .change-percent.negative {
+body.ops-map[data-channel="watchlist"] .main-content .current-price.negative,
+body.ops-map[data-channel="watchlist"] .main-content .price-change.negative,
+body.ops-map[data-channel="watchlist"] .main-content .change-percent.negative {
     color: var(--color-fall) !important;
 }
 
@@ -190,16 +192,16 @@ body.ops-map[data-channel="watchlist"] .wl-card-context {
     margin: -0.35rem 0 0.75rem;
 }
 
-body.ops-map[data-channel="watchlist"] .wl-rs-hint,
-body.ops-map[data-channel="watchlist"] .wl-smc-hint {
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint,
+body.ops-map[data-channel="watchlist"] .main-content .wl-smc-hint {
     display: inline-flex;
     align-items: center;
     max-width: 100%;
     padding: 2px 6px;
     border: 1px solid rgba(217, 226, 236, 0.18);
-    border-radius: 1px;
+    border-radius: 2px;
     background: rgba(217, 226, 236, 0.04);
-    color: var(--ops-ink);
+    color: var(--ops-ink) !important;
     font-family: var(--font-mark);
     font-size: 0.75rem;
     letter-spacing: 0.04em;
@@ -207,19 +209,55 @@ body.ops-map[data-channel="watchlist"] .wl-smc-hint {
     white-space: nowrap;
 }
 
-body.ops-map[data-channel="watchlist"] .wl-rs-hint.is-empty,
-body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-empty {
-    color: var(--ops-ink-muted);
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-empty,
+body.ops-map[data-channel="watchlist"] .main-content .wl-smc-hint.is-empty {
+    color: var(--ops-ink-muted) !important;
 }
 
-body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-bull {
-    color: var(--color-rise);
-    border-color: rgba(194, 59, 59, 0.35);
+/* RS 强弱五档配色（压过 ops-surfaces.css .main-content span） */
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-very-strong {
+    color: #f46a6a !important;
+    border-color: rgba(244, 106, 106, 0.52);
+    background: rgba(194, 59, 59, 0.18);
+    font-weight: 600;
 }
 
-body.ops-map[data-channel="watchlist"] .wl-smc-hint.is-bear {
-    color: var(--color-fall);
-    border-color: rgba(47, 158, 107, 0.35);
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-strong {
+    color: #eab340 !important;
+    border-color: rgba(234, 179, 64, 0.48);
+    background: rgba(201, 162, 39, 0.14);
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-neutral {
+    color: #a6b7c9 !important;
+    border-color: rgba(166, 183, 201, 0.30);
+    background: rgba(166, 183, 201, 0.08);
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-weak {
+    color: #5ec29a !important;
+    border-color: rgba(94, 194, 154, 0.40);
+    background: rgba(47, 158, 107, 0.11);
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .wl-rs-hint.is-very-weak {
+    color: #34d399 !important;
+    border-color: rgba(52, 211, 153, 0.52);
+    background: rgba(47, 158, 107, 0.20);
+    font-weight: 600;
+}
+
+/* SMC 看涨 / 看跌配色 */
+body.ops-map[data-channel="watchlist"] .main-content .wl-smc-hint.is-bull {
+    color: #f46a6a !important;
+    border-color: rgba(244, 106, 106, 0.50);
+    background: rgba(194, 59, 59, 0.16);
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .wl-smc-hint.is-bear {
+    color: #3ec98c !important;
+    border-color: rgba(62, 201, 140, 0.48);
+    background: rgba(47, 158, 107, 0.16);
 }
 
 body.ops-map[data-channel="watchlist"] .stocks-list .wl-smc-hint {
@@ -243,6 +281,14 @@ body.ops-map[data-channel="watchlist"] .detail-row span:first-child {
 body.ops-map[data-channel="watchlist"] .detail-row span:last-child {
     color: var(--ops-ink) !important;
     font-family: var(--font-mark) !important;
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .detail-row span.positive {
+    color: var(--color-rise) !important;
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .detail-row span.negative {
+    color: var(--color-fall) !important;
 }
 
 body.ops-map[data-channel="watchlist"] .action-btn {
@@ -287,6 +333,16 @@ body.ops-map[data-channel="watchlist"] .table th {
 body.ops-map[data-channel="watchlist"] .table td {
     color: var(--ops-ink) !important;
     border-bottom-color: rgba(217, 226, 236, 0.1) !important;
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .table td.positive {
+    color: var(--color-rise) !important;
+    font-weight: 600;
+}
+
+body.ops-map[data-channel="watchlist"] .main-content .table td.negative {
+    color: var(--color-fall) !important;
+    font-weight: 600;
 }
 
 body.ops-map[data-channel="watchlist"] .table tbody tr:hover {

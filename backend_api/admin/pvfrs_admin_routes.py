@@ -12,6 +12,7 @@ import logging
 import traceback
 import json
 
+from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_core.strategies.pvfrs.admin_interface import (
     AdminInterface, BacktestConfig, BacktestTask, BacktestReport, 
@@ -26,7 +27,11 @@ from backend_core.strategies.pvfrs.backtest_storage import BacktestStorage
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/pvfrs", tags=["PVFRS管理端接口"])
+router = APIRouter(
+    prefix="/api/admin/pvfrs",
+    tags=["PVFRS管理端接口"],
+    dependencies=[Depends(get_current_admin)],
+)
 
 # 全局管理端接口实例
 _admin_interface: Optional[AdminInterface] = None

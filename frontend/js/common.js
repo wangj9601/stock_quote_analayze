@@ -70,7 +70,8 @@ async function smartFetch(url, options = {}) {
         '/api/stock/urt-trade-observe',
         '/api/stock/urt-formal-trade',
         '/api/stock/vsb-observe-stocks',
-        '/api/recommend'
+        '/api/recommend',
+        '/api/screening/'
     ];
 
     const needsAuth = authRequiredEndpoints.some(endpoint => url.includes(endpoint));
@@ -84,6 +85,36 @@ async function smartFetch(url, options = {}) {
 
 window.authFetch = authFetch;
 window.smartFetch = smartFetch;
+
+// 兼容层：为同源/API_BASE_URL 下的 /api/screening/ 请求自动补充登录 Bearer Token，
+// 避免历史脚本直接使用原生 fetch() 时在开启后端 channel.screening 鉴权后误报 401。
+(function () {
+    if (typeof window === 'undefined' || typeof window.fetch !== 'function' || window.__screeningFetchAuthPatched) {
+        return;
+    }
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        try {
+            const urlStr = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
+            if (urlStr && urlStr.includes('/api/screening/')) {
+                const token = localStorage.getItem('access_token') || localStorage.getItem('token') || localStorage.getItem('admin_token');
+                if (token) {
+                    const nextInit = Object.assign({}, init || {});
+                    const hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
+                    if (!hdrs.has('Authorization')) {
+                        hdrs.set('Authorization', `Bearer ${token}`);
+                    }
+                    nextInit.headers = hdrs;
+                    return _origFetch(input, nextInit);
+                }
+            }
+        } catch (_) {
+            // 忽略解析异常，回退原始 fetch
+        }
+        return _origFetch(input, init);
+    };
+    window.__screeningFetchAuthPatched = true;
+})();
 
 /** 按需加载脚本：相对 `js/config.js` 解析路径，失败时可走 CDN。 */
 (function () {

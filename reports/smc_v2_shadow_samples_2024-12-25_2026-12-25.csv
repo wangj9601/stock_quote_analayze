@@ -1,0 +1,95 @@
+﻿code,name,trade_date,close,base_event,base_trend,base_level,base_tg,exp1_event,exp1_trend,exp2_event,exp2_trend,exp2_level,exp2_protected,exp2_is_internal,exp2_tg,t5,t10,t20
+688291,金橙子,2025-01-02,18.88,choch_bearish,transition/bear_pair_after_bull,19.42,A,choch_bearish,transition/bear_pair_after_bull,choch_bearish,transition/bear_pair_after_bull,19.42,19.06,True,A,2.172,1.059,-11.758
+688291,金橙子,2025-01-20,19.19,choch_bullish,downtrend/lh_ll,18.83,A,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,18.83,18.83,False,A,4.638,17.092,26.42
+688291,金橙子,2025-02-21,24.06,choch_bullish,transition/bull_pair_after_bear,22.78,A,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,22.78,18.83,False,,-11.056,2.203,-10.183
+688291,金橙子,2025-03-21,21.61,choch_bearish,uptrend/hh_hl_count,22.12,,choch_bearish,uptrend/hh_hl_count,choch_bearish,uptrend/hh_hl_count,22.12,20.72,True,,6.293,21.934,-0.879
+688291,金橙子,2025-04-07,16.87,choch_bearish,transition/bear_pair_after_bull,19.85,,choch_bearish,transition/bear_pair_after_bull,choch_bearish,transition/bear_pair_after_bull,19.85,20.72,False,,-13.278,-29.223,-39.834
+688291,金橙子,2025-04-21,21.8,bos_bullish,transition/bear_pair_after_bull,19.77,,bos_bullish,transition/bear_pair_after_bull,bos_bullish,transition/bear_pair_after_bull,19.77,25.08,True,,-1.284,8.211,2.431
+688291,金橙子,2025-05-08,23.59,bos_bullish,transition/bear_pair_after_bull,22.79,,bos_bullish,transition/bear_pair_after_bull,bos_bullish,transition/bear_pair_after_bull,22.79,25.08,True,,-4.621,-5.341,-3.222
+688291,金橙子,2025-06-13,27.11,choch_bullish,transition/bull_pair_after_bear,23.85,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,uptrend/hh_hl_count,23.85,25.08,False,,19.255,11.804,28.218
+688291,金橙子,2025-07-08,40.75,choch_bullish,transition/bull_pair_after_bear,36.91,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bull_pair_after_bear,36.91,25.08,False,,-15.632,-19.46,1.129
+688291,金橙子,2025-07-22,32.82,choch_bearish,uptrend/hh_hl,33.7,A,choch_bearish,uptrend/hh_hl,choch_bearish,uptrend/hh_hl,33.7,28.7,True,A,-8.836,-25.564,-28.367
+688291,金橙子,2025-10-14,33.3,choch_bearish,transition/bear_pair_after_bull,33.96,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,transition/bear_pair_after_bull,33.96,36.31,False,,2.192,0.991,7.988
+688291,金橙子,2025-10-17,31.63,structure_shift_unconfirmed,range/no_clear_series,32.32,,structure_shift_unconfirmed,transition/expanding_range,bos_bearish,transition/bear_pair_after_bull,32.32,36.31,False,,-5.027,-1.296,3.573
+688291,金橙子,2025-11-04,30.67,choch_bearish,transition/bear_pair_after_bull,31.46,,choch_bearish,transition/bear_pair_after_bull,bos_bearish,downtrend/lh_ll,31.46,36.31,False,,0.098,0.261,-12.912
+688291,金橙子,2025-11-21,29.03,bos_bearish,downtrend/lh_ll_count,29.88,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,29.88,29.88,False,,-27.11,-16.776,-30.21
+688291,金橙子,2025-11-24,34.84,bos_bullish,transition/bear_pair_after_bull,34.14,,bos_bullish,transition/bear_pair_after_bull,structure_shift_unconfirmed,transition/expanding_range,32.18,32.17,False,,2.669,2.382,8.783
+688291,金橙子,2025-12-03,32.95,structure_shift_unconfirmed,range/no_clear_series,34.88,,structure_shift_unconfirmed,transition/contracting_range,bos_bearish,transition/bull_pair_after_bear,34.88,28.41,True,,-4.917,-10.47,-29.651
+688291,金橙子,2025-12-16,38.11,choch_bullish,downtrend/lh_ll_count,36.99,A,choch_bullish,downtrend/lh_ll_count,structure_shift_unconfirmed,transition/contracting_range,36.99,32.18,False,,-3.7,0.446,15.98
+688291,金橙子,2025-12-29,41.66,choch_bullish,transition/bull_pair_after_bear,40.0,A,choch_bullish,transition/bull_pair_after_bear,choch_bullish,transition/bull_pair_after_bear,40.0,32.18,False,A,11.234,4.441,15.771
+688291,金橙子,2026-01-19,51.05,bos_bullish,uptrend/hh_hl,49.5,,bos_bullish,uptrend/hh_hl,bos_bullish,uptrend/hh_hl,49.5,32.18,False,,-5.367,-12.125,-5.975
+688291,金橙子,2026-02-26,54.36,bos_bullish,uptrend/hh_hl_count,51.78,,bos_bullish,uptrend/hh_hl_count,bos_bullish,uptrend/hh_hl_count,51.78,32.18,False,,-13.558,-21.854,-30.096
+688291,金橙子,2026-03-13,41.5,choch_bearish,downtrend/lh_ll,42.8,B,choch_bearish,transition/bear_pair_after_bull,choch_bearish,transition/bear_pair_after_bull,42.8,42.31,True,B,7.181,5.108,1.205
+688291,金橙子,2026-04-14,43.35,choch_bullish,downtrend/lh_ll,41.11,,choch_bullish,downtrend/lh_ll,bos_bullish,transition/bear_pair_after_bull,41.11,55.5,True,,-0.161,-0.6,16.217
+688291,金橙子,2026-04-30,46.18,choch_bullish,transition/bull_pair_after_bear,44.28,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bear_pair_after_bull,44.28,55.5,True,,3.465,16.111,1.083
+688291,金橙子,2026-05-19,53.62,choch_bullish,downtrend/lh_ll_count,50.85,A,structure_shift_unconfirmed,transition/expanding_range,bos_bullish,uptrend/hh_hl_count,50.85,55.5,True,,-2.182,-12.943,-7.535
+688291,金橙子,2026-06-18,54.68,structure_shift_unconfirmed,range/no_clear_series,50.53,,structure_shift_unconfirmed,transition/contracting_range,choch_bullish,downtrend/lh_ll_count,50.53,57.28,True,A,6.346,3.054,-28.676
+688291,金橙子,2026-06-23,63.78,choch_bullish,transition/bull_pair_after_bear,57.28,,choch_bullish,transition/bull_pair_after_bear,,,,,,,-8.31,-19.74,-39.793
+688291,金橙子,2026-07-08,48.05,choch_bearish,uptrend/hh_hl_count,52.0,B,choch_bearish,uptrend/hh_hl,bos_bearish,transition/bull_pair_after_bear,52.0,45.72,True,,1.082,22.872,13.881
+688291,金橙子,2026-08-05,41.38,bos_bullish,transition/bear_pair_after_bull,38.92,,bos_bullish,transition/bear_pair_after_bull,bos_bullish,transition/bear_pair_after_bull,38.92,61.0,True,,1.063,-1.45,-1.208
+688291,金橙子,2026-08-17,44.28,choch_bullish,transition/bull_pair_after_bear,42.5,A,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bear_pair_after_bull,42.5,61.0,True,,-4.855,-7.227,-12.715
+688291,金橙子,2026-09-07,44.4,structure_shift_unconfirmed,range/no_clear_series,43.47,,structure_shift_unconfirmed,transition/contracting_range,structure_shift_unconfirmed,transition/contracting_range,43.47,61.0,True,,0.0,-8.716,-22.545
+688291,金橙子,2026-10-30,28.56,bos_bearish,downtrend/lh_ll_count,30.0,,bos_bearish,downtrend/lh_ll_count,bos_bearish,downtrend/lh_ll_count,30.0,39.18,False,,-5.287,0.245,-6.968
+688291,金橙子,2026-11-19,26.77,choch_bearish,transition/bear_pair_after_bull,27.66,,choch_bearish,transition/bear_pair_after_bull,bos_bearish,downtrend/lh_ll_count,27.66,39.18,False,,9.488,-14.793,-12.962
+688291,金橙子,2026-11-30,30.55,,,,,,,bos_bullish,transition/bear_pair_after_bull,27.36,32.29,True,,-10.933,-2.619,
+688291,金橙子,2026-12-24,32.51,choch_bullish,downtrend/lh_ll_count,31.31,B,choch_bullish,downtrend/lh_ll_count,choch_bullish,downtrend/lh_ll_count,31.31,32.29,True,A,,,
+000001,平安银行,2025-03-24,11.38,bos_bearish,transition/bull_pair_after_bear,11.44,,bos_bearish,transition/bull_pair_after_bear,choch_bearish,transition/bull_pair_after_bear,11.44,11.44,False,,1.054,4.921,2.988
+000001,平安银行,2025-03-31,11.26,bos_bearish,downtrend/lh_ll_count,11.34,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,11.34,11.44,False,,3.908,2.753,2.487
+000001,平安银行,2025-04-07,10.7,bos_bearish,downtrend/lh_ll_count,11.22,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,11.22,11.44,False,,-2.15,-2.991,-3.551
+000001,平安银行,2025-04-18,11.18,bos_bullish,transition/bear_pair_after_bull,11.04,,bos_bullish,transition/bear_pair_after_bull,bos_bullish,transition/bear_pair_after_bull,11.04,12.0,True,,-1.521,-1.342,2.683
+000001,平安银行,2025-05-13,11.29,bos_bullish,uptrend/hh_hl_count,11.19,,bos_bullish,uptrend/hh_hl_count,bos_bullish,uptrend/hh_hl_count,11.19,12.0,True,,0.886,1.771,4.96
+000001,平安银行,2025-06-03,11.81,choch_bullish,transition/bull_pair_after_bear,11.6,B,choch_bullish,transition/bull_pair_after_bear,choch_bullish,transition/bull_pair_after_bear,11.6,12.0,True,B,0.0,-0.423,4.149
+000001,平安银行,2025-07-07,12.78,choch_bullish,uptrend/hh_hl,12.58,A,choch_bullish,transition/bull_pair_after_bear,bos_bullish,uptrend/hh_hl,12.58,12.0,False,,1.565,-1.33,-3.756
+000001,平安银行,2025-07-31,12.23,choch_bearish,uptrend/hh_hl,12.32,,choch_bearish,uptrend/hh_hl,choch_bearish,uptrend/hh_hl,12.32,11.96,True,,-1.962,0.245,1.226
+000001,平安银行,2025-08-15,12.08,choch_bearish,transition/bear_pair_after_bull,12.15,,choch_bearish,transition/bear_pair_after_bull,choch_bearish,uptrend/hh_hl_count,12.15,11.96,True,,0.166,0.248,2.98
+000001,平安银行,2025-09-03,11.75,bos_bearish,downtrend/lh_ll,11.94,,bos_bearish,downtrend/lh_ll,choch_bearish,transition/bear_pair_after_bull,11.94,11.96,False,B,-0.17,0.936,2.979
+000001,平安银行,2025-12-10,11.33,choch_bearish,uptrend/hh_hl,11.4,,choch_bearish,uptrend/hh_hl,choch_bearish,uptrend/hh_hl,11.4,11.3,True,,-1.765,-1.853,-1.147
+000001,平安银行,2026-02-05,11.09,choch_bullish,downtrend/lh_ll,11.03,,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,11.03,11.82,True,,-1.172,-1.713,-1.443
+000001,平安银行,2026-04-27,11.38,choch_bullish,transition/bull_pair_after_bear,11.32,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bull_pair_after_bear,11.32,11.07,False,,-0.088,-2.9,-6.327
+000001,平安银行,2026-05-18,10.86,bos_bearish,transition/bull_pair_after_bear,10.92,,bos_bearish,transition/bull_pair_after_bear,choch_bearish,transition/bull_pair_after_bear,10.92,10.92,False,,1.657,-1.197,-1.842
+000001,平安银行,2026-06-10,11.32,structure_shift_unconfirmed,range/no_clear_series,11.1,,structure_shift_unconfirmed,transition/contracting_range,structure_shift_unconfirmed,transition/contracting_range,11.1,11.6,True,,-4.77,-7.951,-7.332
+000001,平安银行,2026-06-17,10.78,bos_bearish,transition/bull_pair_after_bear,10.88,,bos_bearish,transition/bull_pair_after_bear,bos_bearish,transition/bull_pair_after_bear,10.88,10.77,True,,3.34,4.638,0.093
+000001,平安银行,2026-06-26,10.23,choch_bearish,transition/bear_pair_after_bull,10.42,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,transition/bear_pair_after_bull,10.42,10.77,False,,-0.587,-2.151,-8.504
+000001,平安银行,2026-07-15,10.84,choch_bullish,downtrend/lh_ll,10.63,B,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,10.63,10.91,True,B,1.292,4.059,3.782
+000001,平安银行,2026-07-28,11.2,choch_bullish,downtrend/lh_ll_count,11.13,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,11.13,10.91,False,,2.143,0.536,4.732
+000001,平安银行,2026-08-25,11.59,bos_bullish,transition/bear_pair_after_bull,11.4,,bos_bullish,transition/bear_pair_after_bull,,,,,,,2.847,1.639,1.035
+000001,平安银行,2026-08-26,11.73,,,,,,,bos_bullish,transition/bull_pair_after_bear,11.66,10.91,False,,1.535,-0.256,-1.108
+000001,平安银行,2026-09-24,11.3,bos_bearish,transition/bull_pair_after_bear,11.56,,bos_bearish,transition/bull_pair_after_bear,choch_bearish,uptrend/hh_hl,11.56,11.03,True,,-2.566,-3.097,-2.124
+000001,平安银行,2026-11-25,12.4,choch_bullish,transition/bull_pair_after_bear,12.32,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bull_pair_after_bear,12.32,11.68,False,,-2.339,-2.581,-2.419
+000001,平安银行,2026-12-16,11.85,choch_bearish,uptrend/hh_hl_count,11.93,,choch_bearish,uptrend/hh_hl_count,choch_bearish,uptrend/hh_hl_count,11.93,11.91,True,,-2.11,,
+000002,万 科Ａ,2024-12-30,7.36,structure_shift_unconfirmed,range/no_clear_series,7.47,,structure_shift_unconfirmed,transition/expanding_range,bos_bearish,transition/bear_pair_after_bull,7.47,8.88,False,,4.212,6.114,5.299
+000002,万 科Ａ,2025-01-21,7.36,choch_bullish,downtrend/lh_ll_count,7.07,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,7.07,7.03,False,,-5.299,8.152,6.522
+000002,万 科Ａ,2025-03-24,7.18,bos_bearish,downtrend/lh_ll,7.33,,bos_bearish,downtrend/lh_ll,choch_bearish,transition/bear_pair_after_bull,7.33,6.88,True,B,1.811,5.292,-0.0
+000002,万 科Ａ,2025-05-22,6.67,structure_shift_unconfirmed,range/no_clear_series,6.73,,structure_shift_unconfirmed,transition/contracting_range,bos_bearish,downtrend/lh_ll_count,6.73,6.92,False,,-0.45,1.049,5.697
+000002,万 科Ａ,2025-07-07,6.52,choch_bullish,downtrend/lh_ll_count,6.48,,choch_bullish,downtrend/lh_ll_count,choch_bullish,downtrend/lh_ll_count,6.48,6.63,True,,2.147,1.227,-1.687
+000002,万 科Ａ,2025-08-01,6.39,bos_bearish,transition/bull_pair_after_bear,6.46,,bos_bearish,transition/bull_pair_after_bear,bos_bearish,transition/bull_pair_after_bear,6.46,6.31,True,,-0.939,-2.191,-6.26
+000002,万 科Ａ,2025-09-04,6.53,bos_bearish,transition/bull_pair_after_bear,6.62,,bos_bearish,transition/bull_pair_after_bear,bos_bearish,transition/bull_pair_after_bear,6.62,6.35,True,,-4.594,-3.675,-3.369
+000002,万 科Ａ,2025-09-15,6.97,structure_shift_unconfirmed,range/no_clear_series,6.91,,structure_shift_unconfirmed,transition/contracting_range,bos_bullish,uptrend/hh_hl_count,6.91,6.88,False,,0.43,-2.296,-8.178
+000002,万 科Ａ,2025-10-13,6.57,choch_bearish,uptrend/hh_hl_count,6.68,,choch_bearish,uptrend/hh_hl_count,choch_bearish,uptrend/hh_hl_count,6.68,6.35,True,,3.501,3.805,4.718
+000002,万 科Ａ,2025-11-19,6.06,bos_bearish,downtrend/lh_ll,6.15,,bos_bearish,downtrend/lh_ll,choch_bearish,transition/bear_pair_after_bull,6.15,6.35,False,A,2.805,17.327,18.152
+000002,万 科Ａ,2025-12-29,4.74,structure_shift_unconfirmed,range/no_clear_series,4.8,,structure_shift_unconfirmed,transition/contracting_range,bos_bearish,downtrend/lh_ll_count,4.8,6.35,False,,0.211,1.055,-2.532
+000002,万 科Ａ,2025-12-30,4.62,choch_bearish,downtrend/lh_ll,4.7,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,downtrend/lh_ll,4.7,6.35,False,,-6.061,-4.978,-11.039
+000002,万 科Ａ,2026-03-02,4.75,choch_bearish,uptrend/hh_hl_count,4.83,A,choch_bearish,uptrend/hh_hl_count,,,,,,,2.105,1.895,15.579
+000002,万 科Ａ,2026-04-14,4.02,choch_bullish,downtrend/lh_ll,3.98,A,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,3.98,4.76,True,A,-2.985,-6.716,-5.97
+000002,万 科Ａ,2026-04-27,3.73,,,,,,,bos_bearish,downtrend/lh_ll,3.76,4.72,False,,-6.702,-3.753,11.26
+000002,万 科Ａ,2026-05-20,3.6,bos_bearish,downtrend/lh_ll_count,3.7,,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,3.7,3.7,False,,7.5,8.889,14.167
+000002,万 科Ａ,2026-06-04,3.21,choch_bearish,downtrend/lh_ll,3.26,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,downtrend/lh_ll,3.26,3.7,False,,2.804,4.673,3.738
+000002,万 科Ａ,2026-07-16,3.23,choch_bullish,downtrend/lh_ll_count,3.17,A,choch_bullish,downtrend/lh_ll_count,choch_bullish,downtrend/lh_ll_count,3.17,3.64,True,A,-1.858,3.096,-0.31
+000002,万 科Ａ,2026-07-30,3.33,choch_bullish,transition/bull_pair_after_bear,3.26,,choch_bullish,transition/bull_pair_after_bear,choch_bullish,transition/bull_pair_after_bear,3.26,3.64,True,,-2.102,-3.303,-5.105
+000002,万 科Ａ,2026-08-17,3.12,choch_bearish,uptrend/hh_hl_count,3.15,B,choch_bearish,uptrend/hh_hl_count,choch_bearish,uptrend/hh_hl_count,3.15,3.05,True,B,0.962,-1.282,3.205
+000002,万 科Ａ,2026-09-15,3.02,structure_shift_unconfirmed,range/no_clear_series,3.06,,structure_shift_unconfirmed,transition/contracting_range,choch_bearish,uptrend/hh_hl_count,3.06,3.03,True,B,-26.159,-41.06,-9.603
+000002,万 科Ａ,2026-09-30,4.26,choch_bullish,transition/bull_pair_after_bear,4.19,A,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,4.19,3.29,False,,-15.493,-22.3,-23.944
+000002,万 科Ａ,2026-10-19,3.5,bos_bearish,transition/bull_pair_after_bear,3.65,,bos_bearish,transition/bull_pair_after_bear,choch_bearish,transition/bull_pair_after_bear,3.65,3.65,False,A,2.0,8.571,15.429
+000002,万 科Ａ,2026-12-23,2.8,bos_bearish,transition/bull_pair_after_bear,2.91,,bos_bearish,transition/bull_pair_after_bear,bos_bearish,transition/bull_pair_after_bear,2.91,2.83,True,,,,
+000006,深振业Ａ,2025-04-08,5.71,bos_bearish,downtrend/lh_ll_count,6.33,,structure_shift_unconfirmed,transition/expanding_range,choch_bearish,transition/bull_pair_after_bear,6.39,6.39,False,B,-9.982,-12.434,-12.785
+000006,深振业Ａ,2025-05-08,6.66,choch_bullish,downtrend/lh_ll_count,6.55,A,choch_bullish,downtrend/lh_ll_count,bos_bullish,transition/bear_pair_after_bull,6.56,8.22,True,,-2.102,2.853,2.102
+000006,深振业Ａ,2025-05-19,6.96,choch_bullish,transition/bull_pair_after_bear,6.83,,choch_bullish,transition/bull_pair_after_bear,bos_bullish,transition/bear_pair_after_bull,6.83,8.22,True,,-1.006,-3.161,-2.011
+000006,深振业Ａ,2025-08-12,7.46,choch_bullish,downtrend/lh_ll,6.9,B,choch_bullish,downtrend/lh_ll,,,,,,,5.362,-2.011,-0.134
+000006,深振业Ａ,2025-11-04,11.93,choch_bearish,uptrend/hh_hl,12.58,A,choch_bearish,uptrend/hh_hl,choch_bearish,uptrend/hh_hl,12.58,11.17,True,A,0.587,3.856,15.004
+000006,深振业Ａ,2025-12-03,9.88,choch_bearish,uptrend/hh_hl_count,10.3,A,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,10.3,11.17,False,,-4.96,3.543,-0.709
+000006,深振业Ａ,2026-02-02,8.71,choch_bearish,transition/bear_pair_after_bull,9.0,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,transition/bear_pair_after_bull,9.0,9.55,False,,-7.692,-6.429,-4.937
+000006,深振业Ａ,2026-02-25,9.68,choch_bullish,downtrend/lh_ll,9.53,A,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,9.53,10.04,True,A,-11.57,-5.682,-8.471
+000006,深振业Ａ,2026-04-03,8.15,bos_bearish,transition/bull_pair_after_bear,8.6,,bos_bearish,transition/bull_pair_after_bear,bos_bearish,transition/bull_pair_after_bear,8.6,8.0,True,,-5.276,-19.387,-15.828
+000006,深振业Ａ,2026-04-20,9.73,choch_bullish,downtrend/lh_ll_count,9.55,B,structure_shift_unconfirmed,transition/expanding_range,structure_shift_unconfirmed,transition/expanding_range,9.55,9.55,False,,-3.905,-2.98,7.503
+000006,深振业Ａ,2026-06-25,7.36,choch_bearish,transition/bear_pair_after_bull,7.59,A,choch_bearish,transition/bear_pair_after_bull,bos_bearish,transition/bear_pair_after_bull,7.59,9.62,False,,0.136,7.065,16.576
+000006,深振业Ａ,2026-08-05,6.79,choch_bullish,downtrend/lh_ll,6.69,A,choch_bullish,downtrend/lh_ll,choch_bullish,downtrend/lh_ll,6.69,8.51,True,A,3.093,1.767,2.798

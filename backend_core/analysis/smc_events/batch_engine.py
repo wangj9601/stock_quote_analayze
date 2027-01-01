@@ -66,11 +66,13 @@ from backend_core.analysis.swing_zigzag import (
     DEFAULT_FRACTAL,
     DEFAULT_MAX_BARS,
     DEFAULT_MIN_SWING_BARS,
+    MIN_DEPTH_PCT,
     _augment_with_window_extremes,
     _depth_threshold,
     _parse_bars,
     find_fractal_pivots,
     wilder_atr,
+    wilder_atr_series,
     zigzag_from_fractals,
 )
 
@@ -624,12 +626,18 @@ def _stage1_scan(
     if len(parsed) < MIN_REQUIRED_BARS:
         return empty
 
-    atr = wilder_atr(parsed)
+    atr_series = wilder_atr_series(parsed)
+    atr = atr_series[-1] if atr_series else wilder_atr(parsed)
     last_close = float(parsed[-1][3])
     depth = _depth_threshold(last_close, atr)
     pivots = find_fractal_pivots(parsed, left=DEFAULT_FRACTAL, right=DEFAULT_FRACTAL)
     pivots = _augment_with_window_extremes(parsed, pivots)
-    zz = zigzag_from_fractals(pivots, depth=depth)
+    zz = zigzag_from_fractals(
+        pivots,
+        depth=depth,
+        min_depth_pct=MIN_DEPTH_PCT,
+        atr_series=atr_series,
+    )
     if len(zz) < 2:
         return empty
 
@@ -643,13 +651,23 @@ def _stage1_scan(
         return empty
 
     events = detect_structure_events(
-        ohlc, labeled, confirm_right=DEFAULT_FRACTAL, atr=atr
+        ohlc,
+        labeled,
+        confirm_right=DEFAULT_FRACTAL,
+        atr=atr,
+        atr_series=atr_series,
     )
     last_event = events[-1] if events else None
     if last_event is None and ohlc:
         from backend_core.analysis.smc_engine import _break_context_bias
 
-        trend, tmeta = _trend_from_labels(labeled)
+        last_bar_idx = int(ohlc[-1]["index"])
+        confirmed_for_trend = [
+            p
+            for p in labeled
+            if p.get("index") is not None and int(p["index"]) + DEFAULT_FRACTAL < last_bar_idx
+        ]
+        trend, tmeta = _trend_from_labels(confirmed_for_trend)
         bias = _break_context_bias(trend, tmeta)
         last_event = _snapshot_last_event(ohlc[-1], labeled, bias, atr=atr)
 
@@ -788,13 +806,20 @@ def _build_event_record(
     nearest_ob = _pick_nearest_zone(active_obs, le.get("close"))
     nearest_fvg = _pick_nearest_zone(open_fvgs, le.get("close"))
 
+    ms_params = ms.get("params") or {}
+    merged_params = dict(smc.get("params") or {})
+    if ms_params.get("sample_bars") is not None:
+        merged_params["sample_bars"] = ms_params["sample_bars"]
+    if ms_params.get("design_window") is not None:
+        merged_params["design_window"] = ms_params["design_window"]
+
     detail = {
         "last_event": le,
         "order_blocks": obs,
         "fvgs": fvgs,
         "points": ms.get("points") or [],
         "trend_meta": ms.get("trend_meta") or {},
-        "params": smc.get("params") or {},
+        "params": merged_params,
         "structure_bias_note": smc.get("structure_bias_note"),
         "price_action": smc.get("price_action"),
     }

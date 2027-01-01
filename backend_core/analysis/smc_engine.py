@@ -68,10 +68,19 @@ STRUCTURE_BIAS_NOTE = (
 )
 
 
-def _trend_from_labels(points: Sequence[Dict[str, Any]]):
+def _trend_from_labels(
+    points: Sequence[Dict[str, Any]],
+    *,
+    forbid_count_override_latest: bool = True,
+    split_mixed_legs: bool = True,
+):
     from backend_core.analysis.market_structure import _trend_from_labels as _fn
 
-    return _fn(points)
+    return _fn(
+        points,
+        forbid_count_override_latest=forbid_count_override_latest,
+        split_mixed_legs=split_mixed_legs,
+    )
 
 
 def structure_bias_meta(bias: str) -> Dict[str, str]:
@@ -186,12 +195,16 @@ def trend_to_structure_bias(trend: str) -> str:
 def _break_context_bias(
     trend: str,
     trend_meta: Optional[Dict[str, Any]] = None,
+    *,
+    split_mixed_legs: bool = True,
 ) -> str:
     """破位分类语境偏向。
 
     - uptrend / downtrend 直接映射 bullish / bearish
     - transition 区分前序主趋势（例如前空后多 bull_pair_after_bear 语境仍属空头转多，
       向上破位归 choch_bullish 而非落入 structure_shift_unconfirmed）
+    - 当 split_mixed_legs=True 时，扩张/收敛震荡与混合交叉（expanding_range /
+      contracting_range / mixed_legs / single_*_pair）严格保持 neutral，不再按近 8 点数量硬凑 CHOCH
     - range / insufficient 保持 neutral
     """
     base = trend_to_structure_bias(trend)
@@ -205,6 +218,8 @@ def _break_context_bias(
         return "bearish"
     if reason == "bear_pair_after_bull":
         return "bullish"
+    if split_mixed_legs:
+        return "neutral"
     bull_cnt = int(meta.get("hh") or 0) + int(meta.get("hl") or 0)
     bear_cnt = int(meta.get("lh") or 0) + int(meta.get("ll") or 0)
     if bear_cnt >= 2 and bear_cnt > bull_cnt:
@@ -212,6 +227,62 @@ def _break_context_bias(
     if bull_cnt >= 2 and bull_cnt > bear_cnt:
         return "bullish"
     return "neutral"
+
+
+def _protected_swing_for_side(
+    active: Sequence[Dict[str, Any]],
+    side: str,
+) -> Optional[Dict[str, Any]]:
+    """识别主结构受保护摆动位（Protected Swing）。
+
+    - side == "high"（空头语境受保护高点）：制造最近一个 LL（若无则取近 8 点最低 low）之前的最后一个确认高点。
+    - side == "low"（多头语境受保护低点）：制造最近一个 HH（若无则取近 8 点最高 high）之前的最后一个确认低点。
+    """
+    if not active:
+        return None
+    if side == "high":
+        anchor_idx: Optional[int] = None
+        for idx in range(len(active) - 1, -1, -1):
+            p = active[idx]
+            if p.get("kind") == "low" and p.get("structure") == "LL":
+                anchor_idx = idx
+                break
+        if anchor_idx is None:
+            recent_start = max(0, len(active) - 8)
+            lows = [
+                (idx, float(active[idx]["price"]))
+                for idx in range(recent_start, len(active))
+                if active[idx].get("kind") == "low" and active[idx].get("price") is not None
+            ]
+            if lows:
+                anchor_idx = min(lows, key=lambda x: x[1])[0]
+        if anchor_idx is not None:
+            for idx in range(anchor_idx - 1, -1, -1):
+                if active[idx].get("kind") == "high" and active[idx].get("price") is not None:
+                    return active[idx]
+        return _last_swing(active, "high")
+
+    # side == "low"
+    anchor_idx = None
+    for idx in range(len(active) - 1, -1, -1):
+        p = active[idx]
+        if p.get("kind") == "high" and p.get("structure") == "HH":
+            anchor_idx = idx
+            break
+    if anchor_idx is None:
+        recent_start = max(0, len(active) - 8)
+        highs = [
+            (idx, float(active[idx]["price"]))
+            for idx in range(recent_start, len(active))
+            if active[idx].get("kind") == "high" and active[idx].get("price") is not None
+        ]
+        if highs:
+            anchor_idx = max(highs, key=lambda x: x[1])[0]
+    if anchor_idx is not None:
+        for idx in range(anchor_idx - 1, -1, -1):
+            if active[idx].get("kind") == "low" and active[idx].get("price") is not None:
+                return active[idx]
+    return _last_swing(active, "low")
 
 
 def _apply_zone_relevance(
@@ -464,6 +535,9 @@ def detect_structure_events(
     price_adjust: Optional[str] = None,
     is_index_or_board: bool = False,
     guard_ex_dividend_gap: bool = False,
+    forbid_count_override_latest: bool = True,
+    split_mixed_legs: bool = True,
+    protected_swing_mode: bool = True,
 ) -> List[Dict[str, Any]]:
     """沿 K 线扫描：用已确认摆动点判定 BOS/CHOCH。"""
     if len(ohlc) < 3 or len(labeled) < 2:
@@ -487,10 +561,16 @@ def detect_structure_events(
 
     ptr = 0
     active_cache: List[Dict[str, Any]] = []
+    trend = "insufficient"
+    tmeta: Dict[str, Any] = {}
     bias = "neutral"
     last_high: Optional[Dict[str, Any]] = None
     last_low: Optional[Dict[str, Any]] = None
+    prot_high: Optional[Dict[str, Any]] = None
+    prot_low: Optional[Dict[str, Any]] = None
     prev_close: Optional[float] = None
+    # 主结构受保护位是否已被收盘有效突破（按最近一次兑现方向记录）
+    major_shift_confirmed_dir: Optional[str] = None
 
     for pos, bar in enumerate(ohlc):
         i = int(bar["index"])
@@ -515,18 +595,40 @@ def detect_structure_events(
             if len(active) < 2:
                 continue
             if changed:
-                trend, tmeta = _trend_from_labels(active)
-                bias = _break_context_bias(trend, tmeta)
+                trend, tmeta = _trend_from_labels(
+                    active,
+                    forbid_count_override_latest=forbid_count_override_latest,
+                    split_mixed_legs=split_mixed_legs,
+                )
+                bias = _break_context_bias(
+                    trend, tmeta, split_mixed_legs=split_mixed_legs
+                )
                 last_high = _last_swing(active, "high")
                 last_low = _last_swing(active, "low")
+                if protected_swing_mode:
+                    prot_high = _protected_swing_for_side(active, "high")
+                    prot_low = _protected_swing_for_side(active, "low")
+                    if trend == "uptrend":
+                        major_shift_confirmed_dir = "bullish"
+                    elif trend == "downtrend":
+                        major_shift_confirmed_dir = "bearish"
         else:
             active = [p for idx_p, p in indexed_labeled if idx_p + cr < i]
             if len(active) < 2:
                 continue
-            trend, tmeta = _trend_from_labels(active)
-            bias = _break_context_bias(trend, tmeta)
+            trend, tmeta = _trend_from_labels(
+                active,
+                forbid_count_override_latest=forbid_count_override_latest,
+                split_mixed_legs=split_mixed_legs,
+            )
+            bias = _break_context_bias(
+                trend, tmeta, split_mixed_legs=split_mixed_legs
+            )
             last_high = _last_swing(active, "high")
             last_low = _last_swing(active, "low")
+            if protected_swing_mode:
+                prot_high = _protected_swing_for_side(active, "high")
+                prot_low = _protected_swing_for_side(active, "low")
 
         candidates: List[Dict[str, Any]] = []
         if last_high is not None:
@@ -537,25 +639,55 @@ def detect_structure_events(
             )
             thr = lvl * up_m
             if key not in broken_high_keys and close >= thr:
-                etype, direction, ekey = _classify_break(bias=bias, break_side="high")
-                candidates.append(
-                    {
-                        "type": etype,
-                        "direction": direction,
-                        "event_key": ekey,
-                        "event_key_label": event_key_zh(ekey),
-                        "buffer_mult": round(up_m, 6),
-                        "level": _round_px(lvl),
-                        "level_date": last_high.get("date"),
-                        "level_index": last_high.get("index"),
-                        "bar_date": bar.get("date"),
-                        "bar_index": i,
-                        "close": _round_px(close),
-                        "excess_pct": round((close / lvl - 1.0) * 100.0, 3) if lvl else None,
-                        "structure_bias": bias,
-                        "leg_start_index": _leg_start_index(active, "bullish"),
-                    }
-                )
+                eff_bias = bias
+                is_internal: Optional[bool] = None
+                prot_px: Optional[float] = None
+                prot_dt: Optional[str] = None
+                if protected_swing_mode:
+                    if prot_high is not None and prot_high.get("price") is not None:
+                        prot_px = float(prot_high["price"])
+                        prot_dt = prot_high.get("date")
+                        p_up_m, _ = adaptive_break_mults(
+                            prot_px,
+                            bar_atr,
+                            break_mult_up=break_mult_up,
+                            break_mult_down=break_mult_down,
+                        )
+                        clears_prot = (lvl >= prot_px) or (close >= prot_px * p_up_m)
+                        is_internal = not clears_prot
+                    else:
+                        is_internal = False
+                    # 若主结构空翻多此前已由收盘有效兑现，再破更新 HH 归为 BOS 看涨
+                    if (
+                        not is_internal
+                        and major_shift_confirmed_dir == "bullish"
+                        and trend == "transition"
+                        and str(tmeta.get("reason") or "") == "bull_pair_after_bear"
+                    ):
+                        eff_bias = "bullish"
+
+                etype, direction, ekey = _classify_break(bias=eff_bias, break_side="high")
+                ev_item: Dict[str, Any] = {
+                    "type": etype,
+                    "direction": direction,
+                    "event_key": ekey,
+                    "event_key_label": event_key_zh(ekey),
+                    "buffer_mult": round(up_m, 6),
+                    "level": _round_px(lvl),
+                    "level_date": last_high.get("date"),
+                    "level_index": last_high.get("index"),
+                    "bar_date": bar.get("date"),
+                    "bar_index": i,
+                    "close": _round_px(close),
+                    "excess_pct": round((close / lvl - 1.0) * 100.0, 3) if lvl else None,
+                    "structure_bias": eff_bias,
+                    "leg_start_index": _leg_start_index(active, "bullish"),
+                }
+                if protected_swing_mode:
+                    ev_item["is_internal"] = bool(is_internal)
+                    ev_item["protected_level"] = _round_px(prot_px)
+                    ev_item["protected_date"] = prot_dt
+                candidates.append(ev_item)
                 broken_high_keys.add(key)
         if last_low is not None and not ex_div_gap:
             lvl = float(last_low["price"])
@@ -565,35 +697,76 @@ def detect_structure_events(
             )
             thr = lvl * down_m
             if key not in broken_low_keys and close <= thr:
-                etype, direction, ekey = _classify_break(bias=bias, break_side="low")
-                candidates.append(
-                    {
-                        "type": etype,
-                        "direction": direction,
-                        "event_key": ekey,
-                        "event_key_label": event_key_zh(ekey),
-                        "buffer_mult": round(down_m, 6),
-                        "level": _round_px(lvl),
-                        "level_date": last_low.get("date"),
-                        "level_index": last_low.get("index"),
-                        "bar_date": bar.get("date"),
-                        "bar_index": i,
-                        "close": _round_px(close),
-                        "excess_pct": round((close / lvl - 1.0) * 100.0, 3) if lvl else None,
-                        "structure_bias": bias,
-                        "leg_start_index": _leg_start_index(active, "bearish"),
-                    }
-                )
+                eff_bias = bias
+                is_internal = None
+                prot_px = None
+                prot_dt = None
+                if protected_swing_mode:
+                    if prot_low is not None and prot_low.get("price") is not None:
+                        prot_px = float(prot_low["price"])
+                        prot_dt = prot_low.get("date")
+                        _, p_down_m = adaptive_break_mults(
+                            prot_px,
+                            bar_atr,
+                            break_mult_up=break_mult_up,
+                            break_mult_down=break_mult_down,
+                        )
+                        clears_prot = (lvl <= prot_px) or (close <= prot_px * p_down_m)
+                        is_internal = not clears_prot
+                    else:
+                        is_internal = False
+                    if (
+                        not is_internal
+                        and major_shift_confirmed_dir == "bearish"
+                        and trend == "transition"
+                        and str(tmeta.get("reason") or "") == "bear_pair_after_bull"
+                    ):
+                        eff_bias = "bearish"
+                    elif (
+                        not is_internal
+                        and major_shift_confirmed_dir == "bullish"
+                        and trend == "transition"
+                        and str(tmeta.get("reason") or "") == "bull_pair_after_bear"
+                    ):
+                        eff_bias = "bullish"
+
+                etype, direction, ekey = _classify_break(bias=eff_bias, break_side="low")
+                ev_item = {
+                    "type": etype,
+                    "direction": direction,
+                    "event_key": ekey,
+                    "event_key_label": event_key_zh(ekey),
+                    "buffer_mult": round(down_m, 6),
+                    "level": _round_px(lvl),
+                    "level_date": last_low.get("date"),
+                    "level_index": last_low.get("index"),
+                    "bar_date": bar.get("date"),
+                    "bar_index": i,
+                    "close": _round_px(close),
+                    "excess_pct": round((close / lvl - 1.0) * 100.0, 3) if lvl else None,
+                    "structure_bias": eff_bias,
+                    "leg_start_index": _leg_start_index(active, "bearish"),
+                }
+                if protected_swing_mode:
+                    ev_item["is_internal"] = bool(is_internal)
+                    ev_item["protected_level"] = _round_px(prot_px)
+                    ev_item["protected_date"] = prot_dt
+                candidates.append(ev_item)
                 broken_low_keys.add(key)
 
         if not candidates:
             continue
-        if len(candidates) == 1:
-            events.append(candidates[0])
-        else:
-            events.append(
-                max(candidates, key=lambda c: abs(float(c.get("excess_pct") or 0)))
-            )
+        chosen_ev = (
+            candidates[0]
+            if len(candidates) == 1
+            else max(candidates, key=lambda c: abs(float(c.get("excess_pct") or 0)))
+        )
+        events.append(chosen_ev)
+        if protected_swing_mode and not chosen_ev.get("is_internal"):
+            if chosen_ev.get("event_key") in ("choch_bullish", "bos_bullish"):
+                major_shift_confirmed_dir = "bullish"
+            elif chosen_ev.get("event_key") in ("choch_bearish", "bos_bearish"):
+                major_shift_confirmed_dir = "bearish"
 
     return events
 
@@ -1205,6 +1378,10 @@ def analyze_smc(
     max_fvgs: int = MAX_FVGS,
     zone_merge_ratio: float = ZONE_MERGE_OVERLAP_RATIO,
     remote_pct: float = REMOTE_DISTANCE_PCT,
+    align_trend_confirm: bool = True,
+    forbid_count_override_latest: bool = True,
+    split_mixed_legs: bool = True,
+    protected_swing_mode: bool = True,
 ) -> Dict[str, Any]:
     """SMC 结构，外加扫单事件链的四个回答与波段折价/溢价区。"""
     from backend_core.analysis.smc_price_action import build_price_action_chain
@@ -1235,9 +1412,24 @@ def analyze_smc(
     if atr is None:
         atr = atr_series[-1] if atr_series else wilder_atr(_parsed_hlc_for_atr(ohlc))
 
-    trend, trend_meta = _trend_from_labels(labeled_zigzag)
+    last_bar_idx = int(ohlc[-1]["index"])
+    if align_trend_confirm:
+        confirmed_for_trend = [
+            p
+            for p in labeled_zigzag
+            if p.get("index") is not None and int(p["index"]) + int(confirm_right) < last_bar_idx
+        ]
+    else:
+        confirmed_for_trend = labeled_zigzag
+    trend, trend_meta = _trend_from_labels(
+        confirmed_for_trend,
+        forbid_count_override_latest=forbid_count_override_latest,
+        split_mixed_legs=split_mixed_legs,
+    )
     bias = trend_to_structure_bias(trend)
-    break_bias = _break_context_bias(trend, trend_meta)
+    break_bias = _break_context_bias(
+        trend, trend_meta, split_mixed_legs=split_mixed_legs
+    )
     bias_meta = structure_bias_meta(bias)
     events = detect_structure_events(
         ohlc,
@@ -1248,6 +1440,9 @@ def analyze_smc(
         price_adjust=price_adjust,
         is_index_or_board=is_index_or_board,
         guard_ex_dividend_gap=guard_ex_dividend_gap,
+        forbid_count_override_latest=forbid_count_override_latest,
+        split_mixed_legs=split_mixed_legs,
+        protected_swing_mode=protected_swing_mode,
     )
     last_event = events[-1] if events else None
     # 若历史扫描无事件，用最新收盘对全链做一次即时判定（与旧 last_bos_like 对齐）

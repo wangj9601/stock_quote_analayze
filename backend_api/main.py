@@ -104,7 +104,7 @@ import sys
 from sqlalchemy.orm import Session
 
 from backend_api.database import get_db
-from backend_api.auth import get_current_admin
+from backend_api.auth import get_current_admin, get_current_user_or_admin, AuthUserOrAdmin
 from backend_api.models import Admin
 
 # 配置日志
@@ -734,8 +734,15 @@ async def vsb_signals_recalculate_on_app(
     boom_lookback_min: Optional[int] = Query(None, ge=1, le=250),
     boom_lookback_max: Optional[int] = Query(None, ge=1, le=250),
     db: Session = Depends(get_db),
+    current_actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
 ):
     """单股按最新日线重算 VSB，或可选区间内逐日回放；命中则 upsert 至 volume_shrink_breakout_signals。"""
+    from backend_api.stock.vsb_signal_routes import check_vsb_recalculate_rate_limit
+
+    check_vsb_recalculate_rate_limit(
+        f"{'admin' if current_actor.is_admin else 'user'}:{current_actor.username}",
+        replay_range=replay_range,
+    )
     try:
         from backend_core.strategies.volume_shrink_breakout import VolumeShrinkBreakoutFrontendInterface
     except ImportError:
@@ -1479,15 +1486,38 @@ try:
 except Exception as _agent_exc:
     print(f"内置 Agent 路由注册失败: {_agent_exc}")
 
+try:
+    from backend_api.admin.async_tasks_routes import router as async_tasks_admin_router
+    app.include_router(async_tasks_admin_router)
+    print("异步任务队列管理路由注册成功 (/api/admin/async-tasks)")
+except Exception as _async_task_exc:
+    print(f"异步任务队列管理路由注册失败: {_async_task_exc}")
+
 # 全局异常处理：确保错误响应也带 CORS 头，避免前端跨域时报 No 'Access-Control-Allow-Origin'
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     import traceback
+    import uuid
+
+    trace_id = uuid.uuid4().hex[:12]
     tb = traceback.format_exc()
-    logger.error("未捕获异常: %s\n%s", exc, tb)
+    logger.error("未捕获异常 [trace_id=%s] %s %s: %s\n%s", trace_id, request.method, request.url.path, exc, tb)
     # 同步打到 stderr，避免仅写入 app.log 时终端看不到（便于排查 ORM/PG 错误）
-    print(f"[未捕获异常] {exc}\n{tb}", file=sys.stderr, flush=True)
-    body = {"detail": str(exc), "success": False}
+    print(f"[未捕获异常][trace_id={trace_id}] {exc}\n{tb}", file=sys.stderr, flush=True)
+
+    is_dev_debug = (
+        os.getenv("ENVIRONMENT", "development").strip().lower() == "development"
+        and os.getenv("DEBUG", "").strip().lower() in ("1", "true", "yes")
+    )
+    body: dict = {
+        "detail": "服务器内部错误，请稍后重试或联系管理员",
+        "code": "INTERNAL_ERROR",
+        "trace_id": trace_id,
+        "success": False,
+    }
+    if is_dev_debug:
+        body["debug_detail"] = str(exc)
+
     response = JSONResponse(status_code=500, content=body)
     origin = request.headers.get("origin")
     if origin and _is_allowed_origin(origin):

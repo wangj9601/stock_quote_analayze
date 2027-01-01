@@ -64,13 +64,13 @@ export const ADMIN_MENU_SECTIONS: AdminMenuSection[] = [
         path: '/smc-events-thirdparty',
         name: 'SMC 结构事件-第三方组件',
         group: 'strategy',
-        showInDesktopSidebar: true,
+        showInDesktopSidebar: false,
       },
       {
         path: '/smc-liquidity-thirdparty',
         name: 'SMC 扫荡池-第三方组件',
         group: 'strategy',
-        showInDesktopSidebar: true,
+        showInDesktopSidebar: false,
       },
       {
         path: '/pvfrs-strategy',
@@ -101,7 +101,7 @@ export const ADMIN_MENU_SECTIONS: AdminMenuSection[] = [
         group: 'collect',
         showInDesktopSidebar: true,
       },
-      { path: '/datasource', name: '数据源配置', group: 'collect', showInDesktopSidebar: true },
+      { path: '/datasource', name: '数据源配置', group: 'collect', showInDesktopSidebar: false },
       { path: '/env-sync', name: '环境数据同步', group: 'collect', showInDesktopSidebar: true },
       { path: '/datacollect', name: '数据采集', group: 'collect', showInDesktopSidebar: true },
       {
@@ -127,7 +127,7 @@ export const ADMIN_MENU_SECTIONS: AdminMenuSection[] = [
       { path: '/monitoring', name: '系统监控', group: 'audit', showInDesktopSidebar: true },
       { path: '/scheduled-jobs', name: '定时任务', group: 'audit', showInDesktopSidebar: true },
       { path: '/agent-monitor', name: 'AI助手监控', group: 'audit', showInDesktopSidebar: true },
-      { path: '/models', name: '预测模型', group: 'audit', showInDesktopSidebar: true },
+      { path: '/models', name: '预测模型', group: 'audit', showInDesktopSidebar: false },
       { path: '/logs', name: '系统日志', group: 'audit', showInDesktopSidebar: true },
       { path: '/report-management', name: '报告管理', group: 'audit', showInDesktopSidebar: true },
     ],

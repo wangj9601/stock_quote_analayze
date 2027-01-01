@@ -14,12 +14,14 @@ from backend_core.analysis.swing_zigzag import (
     DEFAULT_FRACTAL,
     DEFAULT_MAX_BARS,
     DEFAULT_MIN_SWING_BARS,
+    MIN_DEPTH_PCT,
     PRICE_DECIMALS,
     _augment_with_window_extremes,
     _depth_threshold,
     _parse_bars,
     find_fractal_pivots,
     wilder_atr,
+    wilder_atr_series,
     zigzag_from_fractals,
 )
 
@@ -93,11 +95,19 @@ def _label_hhhl(zigzag: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
-def _trend_from_labels(points: Sequence[Dict[str, Any]]) -> Tuple[str, Dict[str, Any]]:
+def _trend_from_labels(
+    points: Sequence[Dict[str, Any]],
+    *,
+    forbid_count_override_latest: bool = True,
+    split_mixed_legs: bool = True,
+) -> Tuple[str, Dict[str, Any]]:
     """
     趋势判定（轻量，近端优先）：
     - 近端刚形成 HH+HL 且此前有空头标注 → transition（避免仍报下降）
     - 连续抬高高低点 → uptrend；连续降低 → downtrend
+    - 可选开关（默认 False，保持现行线上口径不变）：
+      * forbid_count_override_latest：最新已确认低点为 LL 时禁止 hh_hl_count 判 uptrend（LH/downtrend 对称）
+      * split_mixed_legs：将原 mixed_legs 拆分为 expanding_range / contracting_range / single_bull_pair / single_bear_pair
     """
     if len(points) < 4:
         return "insufficient", {"reason": "pivots_lt_4", "hh": 0, "hl": 0, "lh": 0, "ll": 0}
@@ -150,13 +160,41 @@ def _trend_from_labels(points: Sequence[Dict[str, Any]]) -> Tuple[str, Dict[str,
         return "uptrend", {**meta, "reason": "hh_hl"}
     if (falling_highs and falling_lows) or (last4_bear >= 3 and last4_bull <= 1 and recent_bear_pair):
         return "downtrend", {**meta, "reason": "lh_ll"}
-    if counts["HH"] >= 2 and counts["HL"] >= 2 and counts["HH"] + counts["HL"] > counts["LH"] + counts["LL"]:
+
+    allow_bull_count = not (forbid_count_override_latest and last_low_st == "LL")
+    allow_bear_count = not (forbid_count_override_latest and last_high_st == "HH")
+    if (
+        allow_bull_count
+        and counts["HH"] >= 2
+        and counts["HL"] >= 2
+        and counts["HH"] + counts["HL"] > counts["LH"] + counts["LL"]
+    ):
         return "uptrend", {**meta, "reason": "hh_hl_count"}
-    if counts["LH"] >= 2 and counts["LL"] >= 2 and counts["LH"] + counts["LL"] > counts["HH"] + counts["HL"]:
+    if (
+        allow_bear_count
+        and counts["LH"] >= 2
+        and counts["LL"] >= 2
+        and counts["LH"] + counts["LL"] > counts["HH"] + counts["HL"]
+    ):
         return "downtrend", {**meta, "reason": "lh_ll_count"}
 
-    if (rising_highs and falling_lows) or (falling_highs and rising_lows) or recent_bull_pair or recent_bear_pair:
-        return "transition", {**meta, "reason": "mixed_legs"}
+    if split_mixed_legs:
+        if rising_highs and falling_lows:
+            return "transition", {**meta, "reason": "expanding_range"}
+        if falling_highs and rising_lows:
+            return "transition", {**meta, "reason": "contracting_range"}
+        if recent_bull_pair:
+            return "transition", {**meta, "reason": "single_bull_pair"}
+        if recent_bear_pair:
+            return "transition", {**meta, "reason": "single_bear_pair"}
+        if (last_high_st == "HH" and last_low_st == "LL"):
+            return "transition", {**meta, "reason": "expanding_range"}
+        if (last_high_st == "LH" and last_low_st == "HL"):
+            return "transition", {**meta, "reason": "contracting_range"}
+    else:
+        if (rising_highs and falling_lows) or (falling_highs and rising_lows) or recent_bull_pair or recent_bear_pair:
+            return "transition", {**meta, "reason": "mixed_legs"}
+
     if counts["HH"] or counts["HL"] or counts["LH"] or counts["LL"]:
         return "range", {**meta, "reason": "no_clear_series"}
     return "insufficient", {**meta, "reason": "no_labels"}
@@ -536,6 +574,11 @@ def analyze_market_structure(
     max_points: int = 12,
     period: str = "daily",
     max_events: Optional[int] = 12,
+    align_trend_confirm: bool = True,
+    forbid_count_override_latest: bool = True,
+    split_mixed_legs: bool = True,
+    use_relative_zigzag: bool = True,
+    protected_swing_mode: bool = True,
 ) -> Dict[str, Any]:
     """从 OHLC（升序）计算波段与趋势结构；period=daily|weekly|monthly 仅影响文案前缀。"""
     parsed = _parse_bars(bars)
@@ -564,6 +607,8 @@ def analyze_market_structure(
         "period": period_n,
         "params": {
             "max_bars": mb,
+            "sample_bars": len(parsed),
+            "design_window": mb,
             "fractal_left": fractal_left,
             "fractal_right": fractal_right,
             "min_swing_bars": min_n,
@@ -576,13 +621,22 @@ def analyze_market_structure(
     if len(parsed) < need:
         return empty
 
-    atr = wilder_atr(parsed)
+    atr_series = wilder_atr_series(parsed) if use_relative_zigzag else None
+    atr = atr_series[-1] if atr_series else wilder_atr(parsed)
     last_close = float(parsed[-1][3])
     asof = parsed[-1][0].isoformat()
     depth = _depth_threshold(last_close, atr)
     pivots = find_fractal_pivots(parsed, left=fractal_left, right=fractal_right)
     pivots = _augment_with_window_extremes(parsed, pivots)
-    zz_raw = zigzag_from_fractals(pivots, depth=depth)
+    if use_relative_zigzag:
+        zz_raw = zigzag_from_fractals(
+            pivots,
+            depth=depth,
+            min_depth_pct=MIN_DEPTH_PCT,
+            atr_series=atr_series,
+        )
+    else:
+        zz_raw = zigzag_from_fractals(pivots, depth=depth)
 
     # 过滤过短相邻腿（对齐 Fib min_swing_bars 精神：展示链保留，但过密点可合并已在 zigzag 完成）
     zz_clean: List[Dict[str, Any]] = []
@@ -610,7 +664,20 @@ def analyze_market_structure(
     labeled = _label_hhhl(zz_clean)
     # 对外只返回最近 max_points；标注仍基于全链（相对前一同向极值）
     points = labeled[-max_pts:]
-    trend, trend_meta = _trend_from_labels(labeled)
+    last_bar_idx = len(parsed) - 1
+    if align_trend_confirm:
+        confirmed_for_trend = [
+            p
+            for p in labeled
+            if p.get("index") is not None and int(p["index"]) + fractal_right < last_bar_idx
+        ]
+    else:
+        confirmed_for_trend = labeled
+    trend, trend_meta = _trend_from_labels(
+        confirmed_for_trend,
+        forbid_count_override_latest=forbid_count_override_latest,
+        split_mixed_legs=split_mixed_legs,
+    )
     bos = _last_bos_like(labeled, last_close=last_close, atr=atr)
     from backend_core.analysis.smc_engine import (
         analyze_smc,
@@ -640,7 +707,12 @@ def analyze_market_structure(
         labeled,
         confirm_right=fractal_right,
         atr=atr,
+        atr_series=atr_series,
         max_events=max_events,
+        align_trend_confirm=align_trend_confirm,
+        forbid_count_override_latest=forbid_count_override_latest,
+        split_mixed_legs=split_mixed_legs,
+        protected_swing_mode=protected_swing_mode,
     )
     # 兼容：优先 SMC last_event 映射；无事件时回退旧 bos_like
     bos_compat = event_to_bos_like(smc.get("last_event")) if smc.get("ok") else None
@@ -684,6 +756,8 @@ def analyze_market_structure(
         "period": period_n,
         "params": {
             "max_bars": mb,
+            "sample_bars": len(parsed),
+            "design_window": mb,
             "fractal_left": fractal_left,
             "fractal_right": fractal_right,
             "min_swing_bars": min_n,

@@ -345,7 +345,7 @@ async def logout(
         if token:
             try:
                 payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-                revoke_token_jti(payload.get("jti"))
+                revoke_token_jti(payload.get("jti"), expires_at=payload.get("exp"))
             except JWTError:
                 pass
         process_time = time.time() - start_time

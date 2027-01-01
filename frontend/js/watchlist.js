@@ -168,14 +168,34 @@ const WatchlistPage = {
             .replace(/"/g, '&quot;');
     },
 
+    rsToneClass(stock) {
+        const rating = stock && stock.rs_rating;
+        if (rating != null && rating !== '' && !Number.isNaN(Number(rating))) {
+            const r = Number(rating);
+            if (r >= 90) return 'is-very-strong';
+            if (r >= 70) return 'is-strong';
+            if (r >= 50) return 'is-neutral';
+            if (r >= 30) return 'is-weak';
+            return 'is-very-weak';
+        }
+        const label = String((stock && stock.strength_label) || '');
+        if (label.includes('很强')) return 'is-very-strong';
+        if (label.includes('偏强')) return 'is-strong';
+        if (label.includes('中性')) return 'is-neutral';
+        if (label.includes('偏弱')) return 'is-weak';
+        if (label.includes('很弱')) return 'is-very-weak';
+        return '';
+    },
+
     rsHintHtml(stock) {
         const rating = stock && stock.rs_rating;
         if (rating == null || rating === '') {
             return '<span class="wl-rs-hint is-empty" title="暂无 RS 评级，需日终预计算">RS --</span>';
         }
+        const tone = this.rsToneClass(stock);
         const label = stock.strength_label ? ` ${this.escapeHtml(stock.strength_label)}` : '';
         const date = stock.rs_date ? `，截至 ${this.escapeHtml(stock.rs_date)}` : '';
-        return `<span class="wl-rs-hint" title="相对强度评级 ${this.escapeHtml(rating)}${label}${date}。1–99，越高表示相对越强">RS ${this.escapeHtml(rating)}${label}</span>`;
+        return `<span class="wl-rs-hint ${tone}" title="相对强度评级 ${this.escapeHtml(rating)}${label}${date}。1–99，越高表示相对越强">RS ${this.escapeHtml(rating)}${label}</span>`;
     },
 
     smcHintHtml(stock) {
@@ -184,8 +204,17 @@ const WatchlistPage = {
             return '<span class="wl-smc-hint is-empty" title="暂无日线 SMC 结构事件">SMC --</span>';
         }
         const dir = String(ev.direction || '').toLowerCase();
-        const tone = dir === 'bullish' ? 'is-bull' : dir === 'bearish' ? 'is-bear' : '';
         const label = ev.event_key_label || ev.event_key || '结构事件';
+        let tone = '';
+        if (dir === 'bullish' || dir === 'bull' || dir === 'up') {
+            tone = 'is-bull';
+        } else if (dir === 'bearish' || dir === 'bear' || dir === 'down') {
+            tone = 'is-bear';
+        } else if (String(label).includes('看涨')) {
+            tone = 'is-bull';
+        } else if (String(label).includes('看跌')) {
+            tone = 'is-bear';
+        }
         const date = String(ev.trade_date).slice(5);
         const title = `${ev.trade_date} 日线 ${label}`;
         return `<span class="wl-smc-hint ${tone}" title="${this.escapeHtml(title)}">SMC ${this.escapeHtml(date)} ${this.escapeHtml(label)}</span>`;

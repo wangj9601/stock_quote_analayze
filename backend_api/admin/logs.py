@@ -70,7 +70,7 @@ LOG_TABLES = {
 }
 
 @router.get("/tables")
-async def get_log_tables():
+async def get_log_tables(current_user=Depends(get_current_admin)):
     """获取可用的日志表列表"""
     return {
         "tables": [

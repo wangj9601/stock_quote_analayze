@@ -7,8 +7,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.jobstores.memory import MemoryJobStore
+from contextlib import contextmanager
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Callable, ContextManager, List, Dict, Any, Optional
 import logging
 
 logger = logging.getLogger(__name__)
@@ -44,19 +45,23 @@ class PushScheduler:
 
     def __init__(
         self,
-        push_service,
+        push_service=None,
         default_push_times: Optional[List[str]] = None,
         enable_weekend_push: bool = False,
         refresh_interval_minutes: int = 5,
+        push_service_factory: Optional[Callable[[], ContextManager[Any]]] = None,
     ):
         """
         初始化调度器
 
         Args:
-            push_service: 推送服务实例 (PushService)，其 config_service 用于读取表内推送时间
+            push_service: 推送服务实例 (PushService)，兼容旧调用方式；
+                生产推荐传入 push_service_factory，使每次任务使用独立的短生命周期 DB Session
             default_push_times: 仅当无法从表读取时使用的兜底时间（可为空）
+            push_service_factory: 返回 PushService 上下文管理器的工厂函数，退出时自动关闭 DB Session
         """
         self.push_service = push_service
+        self.push_service_factory = push_service_factory
         self.fallback_push_times = default_push_times or []
         self.scheduler = BackgroundScheduler(timezone='Asia/Shanghai')
         self.enable_weekend_push = bool(enable_weekend_push)
@@ -64,16 +69,27 @@ class PushScheduler:
         self._is_running = False
         self._refresh_job_id = "refresh_push_times_job"
         logger.info(
-            "PushScheduler 初始化完成，推送时间以 user_push_configs 表为准，周末推送=%s，刷新间隔=%s分钟",
+            "PushScheduler 初始化完成，推送时间以 user_push_configs 表为准，周末推送=%s，刷新间隔=%s分钟，短会话工厂=%s",
             self.enable_weekend_push,
             self.refresh_interval_minutes,
+            bool(self.push_service_factory),
         )
+
+    @contextmanager
+    def _acquire_push_service(self):
+        """按次获取 PushService：优先使用短生命周期工厂，确保每次任务结束后释放 DB 连接。"""
+        if self.push_service_factory is not None:
+            with self.push_service_factory() as svc:
+                yield svc
+        else:
+            yield self.push_service
 
     def _get_push_times_from_config(self) -> List[str]:
         """从 user_push_configs 表读取所有需要调度的推送时间点（去重）。"""
         try:
-            if getattr(self.push_service, 'config_service', None) is not None:
-                return self.push_service.config_service.get_all_distinct_push_times()
+            with self._acquire_push_service() as svc:
+                if getattr(svc, 'config_service', None) is not None:
+                    return svc.config_service.get_all_distinct_push_times()
         except Exception as e:
             logger.warning(f"从 user_push_configs 读取推送时间失败，使用兜底: {e}")
         return list(self.fallback_push_times)
@@ -356,8 +372,9 @@ class PushScheduler:
         logger.info(f"[{datetime.now()}] 开始执行定时推送任务: push_time={push_time}")
         
         try:
-            # 调用推送服务执行批量推送
-            result = self.push_service.execute_scheduled_push(push_time)
+            # 调用推送服务执行批量推送（通过短会话上下文，执行完毕自动释放 DB 连接）
+            with self._acquire_push_service() as svc:
+                result = svc.execute_scheduled_push(push_time)
             
             logger.info(
                 f"定时推送任务完成: push_time={push_time}, "

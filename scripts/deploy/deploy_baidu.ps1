@@ -6,6 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File .\scripts\deploy\deploy_baidu.ps1
 #   .\deploy_baidu.bat
 #   .\deploy_baidu.bat -PackOnly
+#   .\deploy_baidu.bat -SkipPack
 #   .\deploy_baidu.bat -SkipAdminBuild
 #   .\deploy_baidu.bat -WhatIf
 #   .\deploy_baidu.bat -SkipDbMigrate
@@ -23,6 +24,7 @@ param(
     [string]$PythonExe = "C:\Users\Administrator\AppData\Local\Programs\Python\Python313\python.exe",
     [string]$NginxHome = "C:\work\stock_quote_analayze\tools\nginx-1.28.0",
     [switch]$PackOnly,
+    [switch]$SkipPack,
     [switch]$SkipAdminBuild,
     [switch]$WhatIf,
     # 默认发布成功后执行 alembic upgrade；跳过则加 -SkipDbMigrate
@@ -42,11 +44,48 @@ function Invoke-DeployCommand {
         [Parameter(Mandatory = $true)]
         [string]$Program,
         [Parameter(Mandatory = $true)]
-        [string[]]$Arguments
+        [string[]]$Arguments,
+        [int]$MaxRetries = 1,
+        [int]$RetryDelaySeconds = 3
     )
-    & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw ("Command failed: {0} {1}" -f $Program, ($Arguments -join ' '))
+    $attempts = [Math]::Max(1, $MaxRetries)
+    for ($i = 1; $i -le $attempts; $i++) {
+        & $Program @Arguments
+        if ($LASTEXITCODE -eq 0) {
+            return
+        }
+        $code = $LASTEXITCODE
+        if ($i -lt $attempts) {
+            Write-Host ("[WARN] {0} failed (exit={1}), retry {2}/{3} in {4}s..." -f $Program, $code, ($i + 1), $attempts, $RetryDelaySeconds) -ForegroundColor Yellow
+            Start-Sleep -Seconds $RetryDelaySeconds
+        }
+        else {
+            throw ("Command failed (exit={0}): {1} {2}" -f $code, $Program, ($Arguments -join ' '))
+        }
+    }
+}
+
+function Invoke-SshCapture {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments,
+        [int]$MaxRetries = 3,
+        [int]$RetryDelaySeconds = 3
+    )
+    $attempts = [Math]::Max(1, $MaxRetries)
+    for ($i = 1; $i -le $attempts; $i++) {
+        $out = & ssh @Arguments 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            return ($out -join "`n")
+        }
+        $code = $LASTEXITCODE
+        if ($i -lt $attempts) {
+            Write-Host ("[WARN] ssh query failed (exit={0}), retry {1}/{2} in {3}s..." -f $code, ($i + 1), $attempts, $RetryDelaySeconds) -ForegroundColor Yellow
+            Start-Sleep -Seconds $RetryDelaySeconds
+        }
+        else {
+            throw ("ssh query failed (exit={0}): {1}" -f $code, ($out -join "`n"))
+        }
     }
 }
 
@@ -119,6 +158,7 @@ try {
     Write-Host " Release   : $ReleaseScript"
     Write-Host " DeployRoot: $DeployRoot"
     Write-Host " PackOnly  : $PackOnly"
+    Write-Host " SkipPack  : $SkipPack"
     Write-Host " DbMigrate : $(if ($SkipDbMigrate) { 'skip' } else { 'alembic upgrade (default)' })"
     Write-Host " VerifyMig : $(if ($SkipDbMigrate) { 'n/a' } elseif ($SkipDbMigrateVerify) { 'skip' } else { 'enabled' })"
     Write-Host "========================================"
@@ -136,13 +176,24 @@ try {
     }
 
     $sshTarget = "$ServerUser@$ServerHost"
-    $sshBase = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new")
+    $sshBase = @(
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=20",
+        "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=4",
+        "-o", "StrictHostKeyChecking=accept-new"
+    )
     if ($resolvedKey) {
         $sshBase += "-i", $resolvedKey
     }
 
     if ($WhatIf) {
-        Write-Host "[WhatIf] Would run: powershell -NoProfile -ExecutionPolicy Bypass -File $packScript$(if ($SkipAdminBuild) { ' -SkipAdminBuild' })" -ForegroundColor Yellow
+        if ($SkipPack) {
+            Write-Host "[WhatIf] SkipPack enabled: would reuse latest zip in dist\" -ForegroundColor Yellow
+        }
+        else {
+            Write-Host "[WhatIf] Would run: powershell -NoProfile -ExecutionPolicy Bypass -File $packScript$(if ($SkipAdminBuild) { ' -SkipAdminBuild' })" -ForegroundColor Yellow
+        }
         if (-not $PackOnly) {
             Write-Host "[WhatIf] Would scp latest zip to ${sshTarget}:$(Convert-ToScpPath $RemoteTempDir)/" -ForegroundColor Yellow
             Write-Host "[WhatIf] Would ssh run prod_release.ps1 -PackagePath <remote-zip> -DeployRoot $DeployRoot -ManualProcessDeploy" -ForegroundColor Yellow
@@ -157,15 +208,20 @@ try {
         exit 0
     }
 
-    Write-Step "Local pack via deploy.ps1"
-    $packArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $packScript)
-    if ($SkipAdminBuild) {
-        $packArgs += "-SkipAdminBuild"
+    if ($SkipPack) {
+        Write-Step "SkipPack: reusing latest zip in dist"
     }
-    $p = Start-Process -FilePath "powershell.exe" -ArgumentList $packArgs -Wait -PassThru -NoNewWindow
-    if ($null -eq $p -or $p.ExitCode -ne 0) {
-        $code = if ($null -eq $p) { -1 } else { $p.ExitCode }
-        throw ("deploy.ps1 failed, exit code: {0}" -f $code)
+    else {
+        Write-Step "Local pack via deploy.ps1"
+        $packArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $packScript)
+        if ($SkipAdminBuild) {
+            $packArgs += "-SkipAdminBuild"
+        }
+        $p = Start-Process -FilePath "powershell.exe" -ArgumentList $packArgs -Wait -PassThru -NoNewWindow
+        if ($null -eq $p -or $p.ExitCode -ne 0) {
+            $code = if ($null -eq $p) { -1 } else { $p.ExitCode }
+            throw ("deploy.ps1 failed, exit code: {0}" -f $code)
+        }
     }
 
     $projectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\")
@@ -202,10 +258,10 @@ try {
     }
 
     Write-Step "Ensure remote temp dir"
-    Invoke-DeployCommand -Program "ssh" -Arguments ($sshBase + $sshTarget + ("cmd /c if not exist {0} mkdir {0}" -f $RemoteTempDir))
+    Invoke-DeployCommand -Program "ssh" -Arguments ($sshBase + $sshTarget + ("cmd /c if not exist {0} mkdir {0}" -f $RemoteTempDir)) -MaxRetries 3 -RetryDelaySeconds 3
 
     Write-Step "Upload zip via scp"
-    Invoke-DeployCommand -Program "scp" -Arguments ($sshBase + $latest.FullName + ($sshTarget + ":" + $remoteZipScp))
+    Invoke-DeployCommand -Program "scp" -Arguments ($sshBase + $latest.FullName + ($sshTarget + ":" + $remoteZipScp)) -MaxRetries 3 -RetryDelaySeconds 3
 
     Write-Step "Remote prod_release.ps1"
     # 远端默认 shell 是 cmd.exe。路径无空格，整段作为一条远程命令，避免引号被吃掉。
@@ -224,18 +280,14 @@ try {
         # alembic.ini 的 script_location 相对当前目录，所以先 cd 到 current。
         $currentRoot = Join-Path $DeployRoot "current"
         Assert-NoSpacePath -Label "current" -Path $currentRoot
-        $migrateCmd = "cd /d $currentRoot && $PythonExe scripts\db_migrate.py upgrade --yes"
+        $migrateCmd = "set PYTHONUTF8=1&& cd /d $currentRoot && $PythonExe scripts\db_migrate.py upgrade --yes"
         Invoke-DeployCommand -Program "ssh" -Arguments ($sshBase + $sshTarget + $migrateCmd)
 
         if (-not $SkipDbMigrateVerify) {
             Write-Step "Verify DB migration status and required table"
             # 1) 打印并校验 status（当前版本应与 head 一致）
-            $statusCmd = "cd /d $currentRoot && $PythonExe scripts\db_migrate.py status"
-            $statusOut = & ssh @sshBase $sshTarget $statusCmd 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw ("DB migration verify failed while reading status: {0}" -f ($statusOut -join "`n"))
-            }
-            $statusText = ($statusOut -join "`n")
+            $statusCmd = "set PYTHONUTF8=1&& cd /d $currentRoot && $PythonExe scripts\db_migrate.py status"
+            $statusText = Invoke-SshCapture -Arguments ($sshBase + $sshTarget + $statusCmd) -MaxRetries 3 -RetryDelaySeconds 3
             Write-Host $statusText
 
             $headMatch = [regex]::Match($statusText, "版本 head\s*:\s*([A-Za-z0-9_]+)")
@@ -258,12 +310,8 @@ with engine.begin() as conn:
         v = conn.execute(text(f"select to_regclass('public.{name}')")).scalar()
         print(f"{name}={v or ''}")
 '@
-            $verifyTableCmd = "cd /d $currentRoot && $PythonExe -c ""$($verifyTableScript -replace '"','\"')"""
-            $tableOut = & ssh @sshBase $sshTarget $verifyTableCmd 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw ("DB migration verify failed while checking schema tables: {0}" -f ($tableOut -join "`n"))
-            }
-            $tableText = ($tableOut -join "`n").Trim()
+            $verifyTableCmd = "set PYTHONUTF8=1&& cd /d $currentRoot && $PythonExe -c ""$($verifyTableScript -replace '"','\"')"""
+            $tableText = (Invoke-SshCapture -Arguments ($sshBase + $sshTarget + $verifyTableCmd) -MaxRetries 3 -RetryDelaySeconds 3).Trim()
             if ($tableText -notmatch "smc_structure_events=") {
                 throw ("DB migration verify failed: smc_structure_events not found (output: {0})" -f $tableText)
             }

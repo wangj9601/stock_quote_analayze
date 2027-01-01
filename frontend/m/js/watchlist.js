@@ -88,10 +88,34 @@
         return 'SMC ' + String(ev.trade_date).slice(5) + ' ' + (ev.event_key_label || ev.event_key || '结构事件');
     }
 
+    function rsToneClass(stock) {
+        var rating = stock && stock.rs_rating;
+        if (rating != null && rating !== '' && !isNaN(Number(rating))) {
+            var r = Number(rating);
+            if (r >= 90) return ' is-rs-very-strong';
+            if (r >= 70) return ' is-rs-strong';
+            if (r >= 50) return ' is-rs-neutral';
+            if (r >= 30) return ' is-rs-weak';
+            return ' is-rs-very-weak';
+        }
+        var label = String((stock && stock.strength_label) || '');
+        if (label.indexOf('很强') !== -1) return ' is-rs-very-strong';
+        if (label.indexOf('偏强') !== -1) return ' is-rs-strong';
+        if (label.indexOf('中性') !== -1) return ' is-rs-neutral';
+        if (label.indexOf('偏弱') !== -1) return ' is-rs-weak';
+        if (label.indexOf('很弱') !== -1) return ' is-rs-very-weak';
+        return '';
+    }
+
     function smcToneClass(stock) {
-        var dir = stock.smc_event && String(stock.smc_event.direction || '').toLowerCase();
-        if (dir === 'bullish') return ' is-bull';
-        if (dir === 'bearish') return ' is-bear';
+        var ev = stock && stock.smc_event;
+        if (!ev) return '';
+        var dir = String(ev.direction || '').toLowerCase();
+        if (dir === 'bullish' || dir === 'bull' || dir === 'up') return ' is-bull';
+        if (dir === 'bearish' || dir === 'bear' || dir === 'down') return ' is-bear';
+        var label = String(ev.event_key_label || ev.event_key || '');
+        if (label.indexOf('看涨') !== -1) return ' is-bull';
+        if (label.indexOf('看跌') !== -1) return ' is-bear';
         return '';
     }
 
@@ -309,7 +333,7 @@
                     '<a href="' + href + '" style="min-width:0;display:block;">' +
                         '<div class="m-quote-name">' + esc(s.name) + '</div>' +
                         '<div class="m-quote-code m-num"><span>' + esc(s.code) + '</span><span class="m-badge m-pill-flat">' + esc(s.group) + '</span></div>' +
-                        '<div class="m-quote-sub m-wl-context" title="' + esc(rsHintText(s)) + '">' + esc(rsHintText(s)) + '</div>' +
+                        '<div class="m-quote-sub m-wl-context' + rsToneClass(s) + '" title="' + esc(rsHintText(s)) + '">' + esc(rsHintText(s)) + '</div>' +
                         '<div class="m-quote-sub m-wl-context' + smcToneClass(s) + '" title="' + esc(smcHintText(s)) + '">' + esc(smcHintText(s)) + '</div>' +
                     '</a>' +
                     '<a href="' + href + '" class="m-quote-mid" style="display:block;">' +

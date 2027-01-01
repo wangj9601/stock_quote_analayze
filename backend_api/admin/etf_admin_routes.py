@@ -13,13 +13,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
+from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_api.models import FundBasicInfo
 from backend_core.config.config import is_etf_enabled
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/etf", tags=["ETF基金管理"])
+router = APIRouter(
+    prefix="/api/admin/etf",
+    tags=["ETF基金管理"],
+    dependencies=[Depends(get_current_admin)],
+)
 
 
 def _ensure_etf_enabled():

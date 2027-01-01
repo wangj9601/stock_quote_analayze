@@ -22,7 +22,7 @@ OPERATION_LOGS_CONFIG = {
 }
 
 @router.get("/info")
-async def get_operation_logs_info():
+async def get_operation_logs_info(current_user=Depends(get_current_admin)):
     """获取系统操作日志表信息"""
     return {
         "table_name": OPERATION_LOGS_CONFIG["table_name"],

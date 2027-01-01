@@ -110,7 +110,11 @@ class GMSApiService {
     return token ? { Authorization: `Bearer ${token}` } : {}
   }
 
-  private async request<T = any>(url: string, options: RequestInit = {}): Promise<T> {
+  private async request<T = any>(
+    url: string,
+    options: RequestInit = {},
+    opts?: { skipAuthRedirect?: boolean }
+  ): Promise<T> {
     const response = await fetch(`${API_BASE}${url}`, {
       ...options,
       headers: {
@@ -120,7 +124,9 @@ class GMSApiService {
       },
     })
     if (!response.ok) {
-      handleFetchUnauthorized(response)
+      if (!opts?.skipAuthRedirect) {
+        handleFetchUnauthorized(response)
+      }
       const err = await response.json().catch(() => ({ detail: 'Request failed' }))
       throw new Error(err.detail || err.message || 'Request failed')
     }
@@ -156,7 +162,9 @@ class GMSApiService {
 
   async getGmsScreeningPreferences(): Promise<Record<string, unknown>> {
     const res = await this.request<{ success: boolean; data: Record<string, unknown> }>(
-      '/api/user/preferences/gms-screening'
+      '/api/user/preferences/gms-screening',
+      {},
+      { skipAuthRedirect: true }
     )
     return res.data || {}
   }
@@ -164,7 +172,8 @@ class GMSApiService {
   async putGmsScreeningPreferences(body: Record<string, unknown>) {
     const res = await this.request<{ success: boolean; data: Record<string, unknown> }>(
       '/api/user/preferences/gms-screening',
-      { method: 'PUT', body: JSON.stringify(body) }
+      { method: 'PUT', body: JSON.stringify(body) },
+      { skipAuthRedirect: true }
     )
     return res.data
   }

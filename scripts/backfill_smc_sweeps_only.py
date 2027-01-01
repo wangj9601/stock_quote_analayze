@@ -52,11 +52,13 @@ def _compute_sweeps_for_code(args: Tuple[Any, ...]) -> List[Dict[str, Any]]:
     from backend_core.analysis.smc_price_action import sweep_on_date
     from backend_core.analysis.swing_zigzag import (
         DEFAULT_FRACTAL,
+        MIN_DEPTH_PCT,
         _augment_with_window_extremes,
         _depth_threshold,
         _parse_bars,
         find_fractal_pivots,
         wilder_atr,
+        wilder_atr_series,
         zigzag_from_fractals,
     )
 
@@ -97,12 +99,18 @@ def _compute_sweeps_for_code(args: Tuple[Any, ...]) -> List[Dict[str, Any]]:
         parsed = parsed_all[start_i:pos]
         if len(parsed) < MIN_REQUIRED_BARS:
             continue
-        atr = wilder_atr(parsed)
+        atr_series = wilder_atr_series(parsed)
+        atr = atr_series[-1] if atr_series else wilder_atr(parsed)
         last_close = float(parsed[-1][3])
         depth = _depth_threshold(last_close, atr)
         pivots = find_fractal_pivots(parsed, left=DEFAULT_FRACTAL, right=DEFAULT_FRACTAL)
         pivots = _augment_with_window_extremes(parsed, pivots)
-        zz = zigzag_from_fractals(pivots, depth=depth)
+        zz = zigzag_from_fractals(
+            pivots,
+            depth=depth,
+            min_depth_pct=MIN_DEPTH_PCT,
+            atr_series=atr_series,
+        )
         if len(zz) < 2:
             continue
         labeled = _label_hhhl(zz)

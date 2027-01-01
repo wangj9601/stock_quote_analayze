@@ -131,7 +131,13 @@ class StockVsbTracePage {
      * POST 重算；仅在上一条 HTTP 404 时尝试下一路径。
      */
     async _postRecalculateOnce(url) {
-        const res = await fetch(url, { method: 'POST' });
+        const fetchFn = (typeof window.authFetch === 'function') ? window.authFetch : fetch;
+        const headers = {};
+        if (fetchFn === fetch) {
+            const token = localStorage.getItem('access_token') || localStorage.getItem('token') || localStorage.getItem('admin_token');
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+        }
+        const res = await fetchFn(url, { method: 'POST', headers });
         let json = {};
         try {
             json = await res.json();

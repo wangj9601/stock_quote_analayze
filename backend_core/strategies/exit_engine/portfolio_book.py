@@ -12,6 +12,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence
 
+from .types import DEFAULT_SURVIVORSHIP_BIAS_DISCLOSURE
+
 
 def simulate_mtm_portfolio(
     trades: Sequence[Dict[str, Any]],
@@ -19,6 +21,9 @@ def simulate_mtm_portfolio(
     price_series_by_code: Optional[Dict[str, Dict[str, float]]] = None,
     max_positions: int = 5,
     position_fraction: Optional[float] = None,
+    industry_map: Optional[Dict[str, str]] = None,
+    max_industry_weight: Optional[float] = None,
+    survivorship_disclosure: Optional[str] = DEFAULT_SURVIVORSHIP_BIAS_DISCLOSURE,
     entry_date_key: str = "entry_date",
     exit_date_key: str = "exit_date",
     entry_price_key: str = "entry_price",
@@ -96,8 +101,11 @@ def simulate_mtm_portfolio(
             "avg_utilization": 0.0,
             "taken": 0,
             "skipped": 0,
+            "skipped_by_industry_cap": 0,
             "max_positions": max_n,
             "position_fraction": round(frac, 6),
+            "max_industry_weight": max_industry_weight,
+            "survivorship_bias_disclosure": survivorship_disclosure,
             "equity_curve": [],
             "utilization_curve": [],
         }
@@ -112,6 +120,7 @@ def simulate_mtm_portfolio(
     open_pos: List[Dict[str, Any]] = []
     taken = 0
     skipped = 0
+    skipped_by_industry_cap = 0
     equity_curve: List[Dict[str, Any]] = []
     util_curve: List[Dict[str, Any]] = []
 
@@ -158,10 +167,24 @@ def simulate_mtm_portfolio(
                     skipped += 1
                     row["raw"]["book_accepted"] = False
                     continue
+                # 组合风控（回测/建议口径）：单行业集中度上限约束
+                if industry_map and max_industry_weight is not None and float(max_industry_weight) > 0:
+                    ind = industry_map.get(row["code"]) or row["raw"].get("industry")
+                    if ind:
+                        ind_val = sum(
+                            _pos_value(p, d) for p in open_pos if p.get("industry") == ind
+                        )
+                        if (ind_val + alloc) / eq_now > float(max_industry_weight) + 1e-9:
+                            skipped += 1
+                            skipped_by_industry_cap += 1
+                            row["raw"]["book_accepted"] = False
+                            row["raw"]["book_skip_reason"] = "industry_cap"
+                            continue
                 cash -= alloc
                 open_pos.append(
                     {
                         "code": row["code"],
+                        "industry": (industry_map.get(row["code"]) if industry_map else None) or row["raw"].get("industry"),
                         "exit_date": row["exit_date"],
                         "entry_price": row["entry_price"],
                         "last_close": row["entry_price"],
@@ -227,8 +250,11 @@ def simulate_mtm_portfolio(
         "avg_utilization": round(avg_util, 6),
         "taken": taken,
         "skipped": skipped,
+        "skipped_by_industry_cap": skipped_by_industry_cap,
         "max_positions": max_n,
         "position_fraction": round(frac, 6),
+        "max_industry_weight": max_industry_weight,
+        "survivorship_bias_disclosure": survivorship_disclosure,
         "equity_curve": equity_curve,
         "utilization_curve": util_curve,
     }

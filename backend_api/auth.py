@@ -8,6 +8,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 import hashlib
 import logging
@@ -22,23 +23,110 @@ from backend_api.config import JWT_CONFIG
 # 配置日志
 logger = logging.getLogger(__name__)
 
-# 进程内 JWT 吊销表（jti）；多 worker 时各进程独立，配合 status 复查与密钥轮换
+# 进程内 JWT 吊销缓存（jti）+ PostgreSQL auth_revoked_tokens 持久化表（支持多 Worker 跨进程同步）
 _revoked_jtis: Set[str] = set()
 _revoked_lock = Lock()
+_last_revoked_cleanup_ts: float = 0.0
 
 
-def revoke_token_jti(jti: Optional[str]) -> None:
+def _parse_exp_to_utc(exp_value) -> datetime:
+    """将 JWT exp（int/float/datetime）转换为 UTC naive datetime，默认回退当前时间 + ACCESS_TOKEN_EXPIRE_MINUTES。"""
+    if isinstance(exp_value, datetime):
+        return exp_value.replace(tzinfo=None)
+    if isinstance(exp_value, (int, float)):
+        try:
+            return datetime.utcfromtimestamp(float(exp_value))
+        except (ValueError, OSError, OverflowError):
+            pass
+    return datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+
+
+def revoke_token_jti(
+    jti: Optional[str],
+    expires_at: Optional[Union[datetime, int, float]] = None,
+    db: Optional[Session] = None,
+) -> None:
+    """吊销 JWT jti：先写入本进程缓存，再持久化到 PostgreSQL auth_revoked_tokens 以同步所有 Worker。"""
     if not jti:
         return
     with _revoked_lock:
         _revoked_jtis.add(jti)
 
+    exp_dt = _parse_exp_to_utc(expires_at)
+    now_utc = datetime.utcnow()
+    own_session = db is None
+    sess = db if db is not None else SessionLocal()
+    try:
+        sess.execute(
+            sa_text(
+                "INSERT INTO auth_revoked_tokens (jti, revoked_at, expires_at) "
+                "VALUES (:jti, :now_utc, :exp) "
+                "ON CONFLICT (jti) DO NOTHING"
+            ),
+            {"jti": jti, "now_utc": now_utc, "exp": exp_dt},
+        )
+        # 每 10 分钟顺带清理一次已过期的吊销记录，避免表膨胀
+        global _last_revoked_cleanup_ts
+        import time as _time
 
-def is_jti_revoked(jti: Optional[str]) -> bool:
+        now_ts = _time.monotonic()
+        if now_ts - _last_revoked_cleanup_ts > 600:
+            sess.execute(
+                sa_text("DELETE FROM auth_revoked_tokens WHERE expires_at < :now_utc"),
+                {"now_utc": now_utc},
+            )
+            _last_revoked_cleanup_ts = now_ts
+        sess.commit()
+    except Exception as e:
+        logger.warning("写入 auth_revoked_tokens 失败（已回退进程内吊销缓存）: %s", e)
+        try:
+            sess.rollback()
+        except Exception:
+            pass
+    finally:
+        if own_session:
+            try:
+                sess.close()
+            except Exception:
+                pass
+
+
+def is_jti_revoked(jti: Optional[str], db: Optional[Session] = None) -> bool:
+    """检查 JWT jti 是否已吊销：先查进程内缓存，未命中再查 PostgreSQL（复用来访 Session，零额外连接）。"""
     if not jti:
         return False
     with _revoked_lock:
-        return jti in _revoked_jtis
+        if jti in _revoked_jtis:
+            return True
+
+    own_session = db is None
+    sess = db if db is not None else SessionLocal()
+    try:
+        row = sess.execute(
+            sa_text(
+                "SELECT 1 FROM auth_revoked_tokens "
+                "WHERE jti = :jti AND expires_at >= :now_utc LIMIT 1"
+            ),
+            {"jti": jti, "now_utc": datetime.utcnow()},
+        ).first()
+        if row is not None:
+            with _revoked_lock:
+                _revoked_jtis.add(jti)
+            return True
+        return False
+    except Exception as e:
+        logger.debug("查询 auth_revoked_tokens 失败（降级仅用进程内缓存）: %s", e)
+        try:
+            sess.rollback()
+        except Exception:
+            pass
+        return False
+    finally:
+        if own_session:
+            try:
+                sess.close()
+            except Exception:
+                pass
 
 # 密码加密上下文
 pwd_context = CryptContext(
@@ -169,7 +257,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = De
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception
-        if is_jti_revoked(payload.get("jti")):
+        if is_jti_revoked(payload.get("jti"), db=db):
             raise credentials_exception
         token_data = TokenData(username=username)
     except JWTError:
@@ -211,7 +299,7 @@ async def get_current_admin(token: str = Depends(oauth2_scheme), db: Session = D
         is_admin: bool = payload.get("is_admin", False)
         if username is None or not is_admin:
             raise credentials_exception
-        if is_jti_revoked(payload.get("jti")):
+        if is_jti_revoked(payload.get("jti"), db=db):
             raise credentials_exception
         token_data = TokenData(username=username, is_admin=True)
     except JWTError:
@@ -241,7 +329,7 @@ async def get_current_user_or_admin(
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception
-        if is_jti_revoked(payload.get("jti")):
+        if is_jti_revoked(payload.get("jti"), db=db):
             raise credentials_exception
         is_admin: bool = payload.get("is_admin", False)
     except JWTError:
@@ -332,6 +420,8 @@ async def get_current_admin_user(token: str = Depends(oauth2_scheme), db: Sessio
         is_admin: bool = payload.get("is_admin", False)
         
         if username is None or not is_admin:
+            raise credentials_exception
+        if is_jti_revoked(payload.get("jti"), db=db):
             raise credentials_exception
             
         token_data = TokenData(username=username, is_admin=True)

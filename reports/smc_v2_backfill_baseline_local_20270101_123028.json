@@ -1,0 +1,307 @@
+{
+  "range": {
+    "start_date": "2024-12-24",
+    "end_date": "2026-12-24"
+  },
+  "captured_at": "2027-01-01T12:30:28",
+  "by_scope": {
+    "CN_IDX:daily": {
+      "total": 405,
+      "by_event_key": {
+        "bos_bearish": 133,
+        "bos_bullish": 23,
+        "choch_bearish": 49,
+        "choch_bullish": 117,
+        "structure_shift_unconfirmed": 83
+      }
+    },
+    "CN_IDX:weekly": {
+      "total": 141,
+      "by_event_key": {
+        "bos_bearish": 62,
+        "bos_bullish": 8,
+        "choch_bearish": 29,
+        "choch_bullish": 31,
+        "structure_shift_unconfirmed": 11
+      }
+    },
+    "CN_IDX:monthly": {
+      "total": 12,
+      "by_event_key": {
+        "bos_bullish": 1,
+        "choch_bearish": 9,
+        "structure_shift_unconfirmed": 2
+      }
+    },
+    "CN_IND:daily": {
+      "total": 10,
+      "by_event_key": {
+        "bos_bearish": 4,
+        "bos_bullish": 1,
+        "choch_bullish": 5
+      }
+    },
+    "CN_IND:weekly": {
+      "total": 55,
+      "by_event_key": {
+        "bos_bearish": 19,
+        "bos_bullish": 1,
+        "choch_bearish": 29,
+        "choch_bullish": 1,
+        "structure_shift_unconfirmed": 5
+      }
+    },
+    "CN_IND:monthly": {
+      "total": 6,
+      "by_event_key": {
+        "choch_bearish": 1,
+        "structure_shift_unconfirmed": 5
+      }
+    },
+    "CN_CON:daily": {
+      "total": 263,
+      "by_event_key": {
+        "bos_bearish": 106,
+        "choch_bearish": 1,
+        "choch_bullish": 117,
+        "structure_shift_unconfirmed": 39
+      }
+    },
+    "CN_CON:weekly": {
+      "total": 63,
+      "by_event_key": {
+        "bos_bearish": 13,
+        "choch_bearish": 44,
+        "structure_shift_unconfirmed": 6
+      }
+    },
+    "CN_CON:monthly": {
+      "total": 1,
+      "by_event_key": {
+        "structure_shift_unconfirmed": 1
+      }
+    }
+  },
+  "sweeps_total": {
+    "CN_IDX": 152,
+    "CN_IND": 7,
+    "CN_CON": 23
+  },
+  "benchmark_688291": [
+    {
+      "trade_date": "2026-12-24",
+      "event_key": "choch_bullish",
+      "trend": "downtrend",
+      "level": 31.31,
+      "close": 32.51
+    },
+    {
+      "trade_date": "2026-11-30",
+      "event_key": "choch_bullish",
+      "trend": "downtrend",
+      "level": 27.36,
+      "close": 30.55
+    },
+    {
+      "trade_date": "2026-11-19",
+      "event_key": "structure_shift_unconfirmed",
+      "trend": "transition",
+      "level": 27.66,
+      "close": 26.77
+    }
+  ],
+  "benchmark_indices": {
+    "000001.SH": [
+      {
+        "trade_date": "2026-11-20",
+        "event_key": "bos_bearish",
+        "trend": "transition",
+        "level": 3580.38,
+        "close": 3533.79
+      },
+      {
+        "trade_date": "2026-10-14",
+        "event_key": "choch_bearish",
+        "trend": "transition",
+        "level": 3806.67,
+        "close": 3767.23
+      },
+      {
+        "trade_date": "2026-08-18",
+        "event_key": "choch_bullish",
+        "trend": "transition",
+        "level": 3967.59,
+        "close": 3990.3
+      },
+      {
+        "trade_date": "2026-08-07",
+        "event_key": "structure_shift_unconfirmed",
+        "trend": "range",
+        "level": 3884.43,
+        "close": 3940.04
+      },
+      {
+        "trade_date": "2026-07-08",
+        "event_key": "choch_bearish",
+        "trend": "uptrend",
+        "level": 3992.55,
+        "close": 3970.88
+      },
+      {
+        "trade_date": "2026-06-08",
+        "event_key": "bos_bearish",
+        "trend": "transition",
+        "level": 4032.58,
+        "close": 3959.34
+      },
+      {
+        "trade_date": "2026-05-11",
+        "event_key": "bos_bullish",
+        "trend": "uptrend",
+        "level": 4197.23,
+        "close": 4225.02
+      },
+      {
+        "trade_date": "2026-05-06",
+        "event_key": "bos_bullish",
+        "trend": "transition",
+        "level": 4114.84,
+        "close": 4160.17
+      },
+      {
+        "trade_date": "2026-04-08",
+        "event_key": "bos_bullish",
+        "trend": "transition",
+        "level": 3955.94,
+        "close": 3995.0
+      },
+      {
+        "trade_date": "2026-03-19",
+        "event_key": "choch_bearish",
+        "trend": "uptrend",
+        "level": 4052.55,
+        "close": 4006.55
+      }
+    ],
+    "000300.SH": [
+      {
+        "trade_date": "2026-12-23",
+        "event_key": "bos_bearish",
+        "trend": "transition",
+        "level": 3952.37,
+        "close": 3929.45
+      }
+    ],
+    "399006.SZ": [
+      {
+        "trade_date": "2026-12-23",
+        "event_key": "bos_bearish",
+        "trend": "downtrend",
+        "level": 2262.48,
+        "close": 2227.33
+      }
+    ],
+    "000688.SH": [
+      {
+        "trade_date": "2026-12-22",
+        "event_key": "choch_bearish",
+        "trend": "uptrend",
+        "level": 1316.9,
+        "close": 1280.35
+      },
+      {
+        "trade_date": "2026-11-30",
+        "event_key": "choch_bullish",
+        "trend": "range",
+        "level": 1364.88,
+        "close": 1422.0
+      },
+      {
+        "trade_date": "2026-11-27",
+        "event_key": "structure_shift_unconfirmed",
+        "trend": "range",
+        "level": 1279.44,
+        "close": 1346.25
+      },
+      {
+        "trade_date": "2026-10-08",
+        "event_key": "structure_shift_unconfirmed",
+        "trend": "range",
+        "level": 1516.2,
+        "close": 1456.32
+      }
+    ]
+  },
+  "benchmark_industry_sample": [
+    {
+      "code": "884091",
+      "name": "半导体材料",
+      "trade_date": "2026-12-23",
+      "event_key": "bos_bearish",
+      "trend": "transition"
+    },
+    {
+      "code": "881137",
+      "name": "造纸",
+      "trade_date": "2026-12-03",
+      "event_key": "choch_bullish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881264",
+      "name": "化学纤维",
+      "trade_date": "2026-12-03",
+      "event_key": "choch_bullish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881132",
+      "name": "黑色家电",
+      "trade_date": "2026-12-02",
+      "event_key": "choch_bullish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881126",
+      "name": "汽车零部件",
+      "trade_date": "2026-11-30",
+      "event_key": "bos_bullish",
+      "trend": "transition"
+    },
+    {
+      "code": "881263",
+      "name": "农化制品",
+      "trade_date": "2026-11-30",
+      "event_key": "choch_bullish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881157",
+      "name": "证券",
+      "trade_date": "2026-11-24",
+      "event_key": "bos_bearish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881126",
+      "name": "汽车零部件",
+      "trade_date": "2026-11-19",
+      "event_key": "bos_bearish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881263",
+      "name": "农化制品",
+      "trade_date": "2026-11-18",
+      "event_key": "bos_bearish",
+      "trend": "downtrend"
+    },
+    {
+      "code": "881155",
+      "name": "银行",
+      "trade_date": "2026-11-16",
+      "event_key": "choch_bullish",
+      "trend": "transition"
+    }
+  ]
+}

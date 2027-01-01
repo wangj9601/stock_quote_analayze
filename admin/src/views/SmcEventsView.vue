@@ -158,6 +158,16 @@
           </el-checkbox>
         </el-form-item>
 
+        <el-form-item v-if="(filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') && filters.period === 'daily'" label="旁路窗口">
+          <el-select v-model="contextLookbackDays" style="width: 112px" @change="loadContextForCurrentItems">
+            <el-option label="近5交易日" :value="5" />
+            <el-option label="仅当日" :value="0" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="(filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') && filters.period === 'daily'">
+          <el-checkbox v-model="contextIncludeConcepts" @change="loadContextForCurrentItems">含概念旁路</el-checkbox>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" @click="handleSearch">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
@@ -191,6 +201,34 @@
         <span class="stat-val">{{ summary.by_event_key[cfg.key] || 0 }}</span>
         <span class="stat-sub">{{ cfg.sub }}</span>
       </div>
+    </div>
+
+    <!-- 宽基旁路状态条（仅 CN/自选 日线展示，4 条宽基独立呈现） -->
+    <div
+      v-if="showContextBar && contextIndexEvents.length"
+      class="context-index-strip"
+    >
+      <span class="context-strip-title muted small-txt">
+        宽基旁路（{{ contextLookbackDays === 0 ? '当日' : `近${contextLookbackDays}交易日` }}）：
+      </span>
+      <span
+        v-for="idxEv in contextIndexEvents"
+        :key="idxEv.code"
+        class="context-chip small-txt"
+        :title="`${idxEv.name}(${idxEv.code}) ${idxEv.trade_date || ''} ${idxEv.event_key_label} ${idxEv.smc_summary || ''}`"
+      >
+        <strong>{{ idxEv.name || idxEv.code }}</strong>
+        <el-tag
+          size="small"
+          :type="idxEv.event_key === 'structure_shift_unconfirmed' ? 'info' : (idxEv.direction === 'bullish' ? 'danger' : 'success')"
+          effect="plain"
+        >
+          {{ (idxEv.event_type || '').toUpperCase() }}·{{ idxEv.direction === 'bullish' ? '多' : '空' }}
+        </el-tag>
+        <span v-if="idxEv.is_internal === true" class="muted">内</span>
+        <span v-else-if="idxEv.is_internal === false" class="muted">主</span>
+        <span class="muted">{{ idxEv.days_ago === 0 ? '当日' : `${idxEv.days_ago}日前` }}</span>
+      </span>
     </div>
 
     <!-- 结果表格 -->
@@ -248,13 +286,99 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="趋势 / 偏向" width="135">
+        <el-table-column label="趋势 / 偏向" width="188">
           <template #default="{ row }">
             <div class="trend-cell">
-              <el-tag size="small" :type="trendTagType(row.trend)" effect="plain">
-                {{ row.trend_label || row.trend || '--' }}
-              </el-tag>
-              <span class="muted">偏向：{{ row.structure_bias_label || row.structure_bias || '--' }}</span>
+              <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                <el-tag size="small" :type="trendTagType(row.trend)" effect="plain">
+                  {{ row.trend_label || row.trend || '--' }}
+                </el-tag>
+                <el-tag
+                  v-if="row.is_internal === true"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  内部
+                </el-tag>
+                <el-tag
+                  v-else-if="row.is_internal === false"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                >
+                  主结构
+                </el-tag>
+              </div>
+              <span class="muted small-txt">
+                展示偏向：{{ row.structure_bias_label || row.structure_bias || '--' }}
+                <template v-if="row.break_context_bias_label && row.break_context_bias !== row.structure_bias">
+                  ｜语境：{{ row.break_context_bias_label }}
+                </template>
+              </span>
+              <span
+                v-if="row.trend_reason_label || row.confirmed_structure_chain"
+                class="muted small-txt mono"
+                :title="`原因：${row.trend_reason_label || row.trend_reason || '--'}；已确认结构链：${row.confirmed_structure_chain || '--'}`"
+              >
+                <template v-if="row.trend_reason_label">{{ row.trend_reason_label }}</template>
+                <template v-if="row.trend_reason_label && row.confirmed_structure_chain"> · </template>
+                <template v-if="row.confirmed_structure_chain">{{ row.confirmed_structure_chain }}</template>
+              </span>
+              <span
+                v-if="row.sample_bars != null && row.design_window != null && row.sample_bars < row.design_window"
+                class="muted small-txt"
+                :title="`当前有效K线 ${row.sample_bars} 根，短于该周期设计窗口 ${row.design_window} 根`"
+              >
+                样本 {{ row.sample_bars }}/{{ row.design_window }}
+              </span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column v-if="showContextBar" label="板块旁路(同花顺)" min-width="195">
+          <template #default="{ row }">
+            <div class="context-col">
+              <template v-if="getRowIndustries(row.code).length">
+                <span
+                  v-for="ind in getRowIndustries(row.code)"
+                  :key="`ind-${ind.code}`"
+                  class="context-chip small-txt"
+                  :title="`${ind.name}(${ind.code}) ${ind.trade_date || ''} ${ind.event_key_label}`"
+                >
+                  <span>{{ ind.name || ind.code }}</span>
+                  <el-tag
+                    size="small"
+                    :type="ind.event_key === 'structure_shift_unconfirmed' ? 'info' : (ind.direction === 'bullish' ? 'danger' : 'success')"
+                    effect="plain"
+                  >
+                    {{ (ind.event_type || '').toUpperCase() }}·{{ ind.direction === 'bullish' ? '多' : '空' }}
+                  </el-tag>
+                  <span v-if="ind.is_internal === true" class="muted">内</span>
+                  <span class="muted">{{ ind.days_ago === 0 ? '当日' : `${ind.days_ago}日` }}</span>
+                </span>
+              </template>
+              <template v-if="contextIncludeConcepts && getRowConcepts(row.code).length">
+                <span
+                  v-for="con in getRowConcepts(row.code).slice(0, 3)"
+                  :key="`con-${con.code}`"
+                  class="context-chip context-chip--concept small-txt"
+                  :title="`概念 ${con.name}(${con.code}) ${con.trade_date || ''} ${con.event_key_label}`"
+                >
+                  <span>[概]{{ con.name || con.code }}</span>
+                  <span :class="zoneDirClass(con.direction)">
+                    {{ (con.event_type || '').toUpperCase() }}·{{ con.direction === 'bullish' ? '多' : '空' }}
+                  </span>
+                  <span class="muted">{{ con.days_ago === 0 ? '当日' : `${con.days_ago}日` }}</span>
+                </span>
+                <span v-if="getRowConcepts(row.code).length > 3" class="muted small-txt">
+                  +{{ getRowConcepts(row.code).length - 3 }}概念
+                </span>
+              </template>
+              <span
+                v-if="!getRowIndustries(row.code).length && !(contextIncludeConcepts && getRowConcepts(row.code).length)"
+                class="muted small-txt"
+              >--</span>
             </div>
           </template>
         </el-table-column>
@@ -390,9 +514,35 @@
             </el-descriptions-item>
             <el-descriptions-item label="日线趋势">
               {{ detailItem.trend_label || detailItem.trend || '--' }}
+              <span v-if="detailItem.trend_reason_label" class="muted">
+                （{{ detailItem.trend_reason_label }}）
+              </span>
             </el-descriptions-item>
-            <el-descriptions-item label="结构偏向">
+            <el-descriptions-item label="展示偏向 / 破位语境">
               {{ detailItem.structure_bias_label || detailItem.structure_bias || '--' }}
+              /
+              {{ detailItem.break_context_bias_label || detailItem.break_context_bias || '--' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detailItem.confirmed_structure_chain || detailItem.is_internal != null" label="已确认结构链" :span="2">
+              <span class="mono">{{ detailItem.confirmed_structure_chain || '--' }}</span>
+              <el-tag
+                v-if="detailItem.is_internal === true"
+                size="small"
+                type="info"
+                effect="plain"
+                style="margin-left: 8px;"
+              >
+                内部结构
+              </el-tag>
+              <el-tag
+                v-else-if="detailItem.is_internal === false"
+                size="small"
+                type="success"
+                effect="plain"
+                style="margin-left: 8px;"
+              >
+                主结构受保护位
+              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="破位价位">
               {{ fmtNum(detailItem.level) }}（{{ detailItem.level_date || '--' }}）
@@ -632,10 +782,12 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import {
   smcEventsService,
+  type SmcContextEventBrief,
   type SmcEventDateStat,
   type SmcEventItem,
   type SmcEventQueryParams,
   type SmcEventSummary,
+  type SmcStockContextEntry,
   type SmcZonePreview,
 } from '@/services/smcEvents.service'
 
@@ -716,6 +868,59 @@ const items = ref<SmcEventItem[]>([])
 const availableDates = ref<SmcEventDateStat[]>([])
 const effectiveStart = ref<string | null>(null)
 const effectiveEnd = ref<string | null>(null)
+
+// 宽基 / 同花顺行业 / 概念旁路上下文（默认宽基+行业开，概念关，遵循 Q8/Q11）
+const contextLookbackDays = ref<number>(5)
+const contextIncludeConcepts = ref<boolean>(false)
+const contextIndexEvents = ref<SmcContextEventBrief[]>([])
+const contextByStock = ref<Record<string, SmcStockContextEntry>>({})
+
+const showContextBar = computed(
+  () =>
+    (filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') &&
+    filters.period === 'daily'
+)
+
+function getRowIndustries(code: string): SmcContextEventBrief[] {
+  const entry = contextByStock.value[code]
+  if (!entry) return []
+  if (entry.industries && entry.industries.length) return entry.industries
+  return entry.industry ? [entry.industry] : []
+}
+
+function getRowConcepts(code: string): SmcContextEventBrief[] {
+  return contextByStock.value[code]?.concepts || []
+}
+
+async function loadContextForCurrentItems() {
+  if (!showContextBar.value || !items.value.length) {
+    contextIndexEvents.value = []
+    contextByStock.value = {}
+    return
+  }
+  const td =
+    (dateMode.value === 'single' ? filters.trade_date : '') ||
+    effectiveEnd.value ||
+    items.value[0]?.trade_date ||
+    ''
+  if (!td) return
+  const codes = Array.from(new Set(items.value.map((it) => it.code).filter(Boolean)))
+  if (!codes.length) return
+  try {
+    const res = await smcEventsService.context({
+      trade_date: td,
+      stock_codes: codes,
+      include_index: true,
+      include_industry: true,
+      include_concepts: contextIncludeConcepts.value,
+      lookback_days: contextLookbackDays.value,
+    })
+    contextIndexEvents.value = res?.data?.index_events || []
+    contextByStock.value = res?.data?.by_stock || {}
+  } catch (e) {
+    console.warn('加载 SMC 宽基/板块旁路失败', e)
+  }
+}
 
 const summary = reactive<SmcEventSummary>({
   total: 0,
@@ -865,6 +1070,7 @@ async function loadList() {
       bos_bearish: s?.by_event_key?.bos_bearish || 0,
       structure_shift_unconfirmed: s?.by_event_key?.structure_shift_unconfirmed || 0,
     }
+    void loadContextForCurrentItems()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || e?.message || '查询 SMC 结构事件失败')
   } finally {
@@ -1409,5 +1615,33 @@ onMounted(() => {
   margin: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+.context-index-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+}
+.context-strip-title {
+  font-weight: 500;
+}
+.context-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.context-chip--concept {
+  opacity: 0.88;
 }
 </style>

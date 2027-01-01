@@ -20,6 +20,7 @@ import os
 import argparse
 import logging
 import signal
+from contextlib import contextmanager
 from pathlib import Path
 
 # 添加项目根目录到Python路径
@@ -127,8 +128,41 @@ def setup_logging(log_level: str):
     )
 
 
+@contextmanager
+def push_service_scope():
+    """短生命周期推送服务上下文：每次定时刷新/推送独立创建 Session，退出时自动 rollback + close。"""
+    db = SessionLocal()
+    try:
+        smtp_config = _get_smtp_config(db)
+        email_service = EmailService(smtp_config)
+        wechat_service = WeChatService()
+        config_service = ConfigService(db)
+        report_service = ReportService(db, report_dir=PUSH_CONFIG.get("report_dir", "./reports"))
+        record_repository = RecordRepository(db)
+        push_service = PushService(
+            wechat_service=wechat_service,
+            email_service=email_service,
+            report_service=report_service,
+            config_service=config_service,
+            record_repository=record_repository,
+        )
+        yield push_service
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        db.close()
+
+
 def create_push_service():
-    """创建推送服务实例（使用与 API 一致的 DB 会话与发件配置）"""
+    """兼容旧调用：返回带独立 DB 会话的 PushService（新代码请优先使用 push_service_scope）。"""
     db = SessionLocal()
     smtp_config = _get_smtp_config(db)
     email_service = EmailService(smtp_config)
@@ -136,14 +170,13 @@ def create_push_service():
     config_service = ConfigService(db)
     report_service = ReportService(db, report_dir=PUSH_CONFIG.get("report_dir", "./reports"))
     record_repository = RecordRepository(db)
-    push_service = PushService(
+    return PushService(
         wechat_service=wechat_service,
         email_service=email_service,
         report_service=report_service,
         config_service=config_service,
         record_repository=record_repository,
     )
-    return push_service
 
 
 def write_pid_file(pid_file: str):
@@ -207,17 +240,18 @@ def main():
         os.setsid()
         os.umask(0)
     
+    # 双云单点推送防重开关（默认开启以保持向后兼容；备机可设 ENABLE_PUSH_SCHEDULER=false）
+    if not _env_bool("ENABLE_PUSH_SCHEDULER", True):
+        logger.info("ENABLE_PUSH_SCHEDULER=false，当前环境跳过启动推送调度器（双云防重模式）")
+        return
+
     # 写入PID文件
     write_pid_file(args.pid_file)
     logger.info(f"PID文件已写入: {args.pid_file}")
     
     try:
-        # 创建推送服务
-        logger.info("正在初始化推送服务...")
-        push_service = create_push_service()
-        
-        # 创建调度器（default_push_times 会在 start() 时自动添加）
-        logger.info("正在创建调度器...")
+        # 使用短生命周期推送服务工厂，避免常驻长 Session 占用连接或事务陈旧
+        logger.info("正在初始化推送调度器（按次短会话模式）...")
         # 周末推送开关（默认关闭）：ENABLE_WEEKEND_PUSH=true 可启用周六/周日推送
         enable_weekend_push = _env_bool("ENABLE_WEEKEND_PUSH", False)
         logger.info("周末推送开关 ENABLE_WEEKEND_PUSH=%s", enable_weekend_push)
@@ -227,10 +261,11 @@ def main():
             refresh_interval_minutes,
         )
         scheduler = PushScheduler(
-            push_service=push_service,
+            push_service=None,
             default_push_times=push_times,
             enable_weekend_push=enable_weekend_push,
             refresh_interval_minutes=refresh_interval_minutes,
+            push_service_factory=push_service_scope,
         )
         
         # 注册信号处理器

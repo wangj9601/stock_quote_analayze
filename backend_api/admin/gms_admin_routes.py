@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import String as SAString, bindparam, func, text
 
+from backend_api.auth import get_current_admin
 from backend_api.database import get_db
 from backend_api.models import (
     Watchlist,
@@ -46,7 +47,11 @@ from backend_core.strategies.gms.config import GMSConfigManager
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/gms", tags=["GMS回测管理"])
+router = APIRouter(
+    prefix="/api/admin/gms",
+    tags=["GMS回测管理"],
+    dependencies=[Depends(get_current_admin)],
+)
 
 
 @router.get("/health/stock-code-orm-check")

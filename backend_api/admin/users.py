@@ -166,7 +166,7 @@ async def get_user_stats(
 
 
 @router.get("/test")
-async def test_users_api():
+async def test_users_api(current_user=Depends(get_current_admin)):
     """测试用户API是否正常工作"""
     return {
         "message": "Users API is working",

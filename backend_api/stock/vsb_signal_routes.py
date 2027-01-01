@@ -4,13 +4,43 @@
 """
 
 import asyncio
-from typing import Optional
+import threading
+import time
+from collections import deque
+from typing import Deque, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from backend_api.auth import AuthUserOrAdmin, get_current_user_or_admin
 from backend_api.database import get_db
+
+_VSB_RATE_LOCK = threading.Lock()
+_VSB_SINGLE_HITS: Dict[str, Deque[float]] = {}
+_VSB_REPLAY_HITS: Dict[str, Deque[float]] = {}
+_VSB_RATE_WINDOW_SEC = 60.0
+_VSB_SINGLE_MAX_PER_MIN = 6
+_VSB_REPLAY_MAX_PER_MIN = 1
+
+
+def check_vsb_recalculate_rate_limit(actor_key: str, *, replay_range: bool = False) -> None:
+    """轻量进程内频控：防止 VSB 重算 / 逐日回放接口被高频触发耗尽计算资源。"""
+    now = time.monotonic()
+    bucket_map = _VSB_REPLAY_HITS if replay_range else _VSB_SINGLE_HITS
+    limit = _VSB_REPLAY_MAX_PER_MIN if replay_range else _VSB_SINGLE_MAX_PER_MIN
+    with _VSB_RATE_LOCK:
+        dq = bucket_map.setdefault(actor_key, deque())
+        cutoff = now - _VSB_RATE_WINDOW_SEC
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            kind = "逐日回放" if replay_range else "单股重算"
+            raise HTTPException(
+                status_code=429,
+                detail=f"VSB {kind}请求过于频繁（每分钟上限 {limit} 次），请稍后再试",
+            )
+        dq.append(now)
 from backend_api.services.vsb_signals_service import (
     query_vsb_signals_by_code,
     query_vsb_signals_by_signal_date,
@@ -85,8 +115,13 @@ async def post_vsb_signals_recalculate(
     boom_lookback_min: Optional[int] = Query(None, ge=1, le=250),
     boom_lookback_max: Optional[int] = Query(None, ge=1, le=250),
     db: Session = Depends(get_db),
+    current_actor: AuthUserOrAdmin = Depends(get_current_user_or_admin),
 ):
     """单股重算 VSB 并落库（与 POST /api/vsb/signals/recalculate 同源）。"""
+    check_vsb_recalculate_rate_limit(
+        f"{'admin' if current_actor.is_admin else 'user'}:{current_actor.username}",
+        replay_range=replay_range,
+    )
     try:
         from backend_core.strategies.volume_shrink_breakout import VolumeShrinkBreakoutFrontendInterface
     except ImportError:

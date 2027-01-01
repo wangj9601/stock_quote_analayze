@@ -671,7 +671,9 @@ const BoardWorkspace = {
     if (this._sortedCatalogCache[kind]) return this._sortedCatalogCache[kind];
     const helper = this.strongHelper();
     const raw = this.catalog();
-    const sorted = helper ? helper.sortCatalogForPicker(raw) : raw.slice();
+    const sorted = helper && typeof helper.sortByStrongThenSlope === 'function'
+      ? helper.sortByStrongThenSlope(raw)
+      : raw.slice();
     this._sortedCatalogCache[kind] = sorted;
     return sorted;
   },
@@ -681,7 +683,7 @@ const BoardWorkspace = {
     const helper = this.strongHelper();
     const opts = this.selectOpts();
     return this.sortedCatalogForPicker().filter((b) => {
-      if (this._pickerStrongOnly && helper && !helper.isSelectable(b, opts)) return false;
+      if (this._pickerStrongOnly && helper && typeof helper.isSelectableBoard === 'function' && !helper.isSelectableBoard(b, opts)) return false;
       if (!kw) return true;
       const name = String(b.board_name || '').toLowerCase();
       const code = String(b.board_code || '').toLowerCase();
@@ -733,16 +735,29 @@ const BoardWorkspace = {
     }
     host.innerHTML = list
       .map((b) => {
-        const code = String(b.board_code || '');
-        const name = String(b.board_name || code);
+        const code = String(b.board_code || '').trim();
+        const name = String(b.board_name || code).trim();
+        const n = b.stock_count != null ? b.stock_count : b.member_count;
+        const countTxt = n != null ? `${Number(n)}只` : '';
         const checked = this._pickerDraft.has(code) ? ' checked' : '';
-        const env = helper ? helper.envChipHtml(b) : '';
-        const cnt = b.stock_count != null ? `<span class="lm-board-picker-cnt">${Number(b.stock_count)}股</span>` : '';
-        return `<label class="lm-board-picker-item">
+        const envLabel = helper ? helper.formatEnvLabel(b) : '--';
+        const envClass = helper ? helper.envChipClass(b) : 'unknown';
+        const slopeTxt = helper ? helper.formatSlope(b) : '--';
+        const title = countTxt
+          ? `${name} · ${countTxt} · ${code} · ${envLabel} · 斜率${slopeTxt}`
+          : `${name} · ${code} · ${envLabel} · 斜率${slopeTxt}`;
+        return `<label class="lm-board-picker-item" title="${this.escAttr(title)}">
           <input type="checkbox" class="ba-picker-cb" value="${this.escAttr(code)}"${checked}>
-          <span class="lm-board-picker-name">${this.esc(name)}</span>
-          <span class="lm-board-picker-code">${this.esc(code)}</span>
-          ${env}${cnt}
+          <span class="lm-board-picker-item-text">
+            <span class="lm-board-picker-name-row">
+              <span class="lm-board-picker-name">${this.esc(name)}</span>
+              <span class="ba-env-chip ${this.escAttr(envClass)}">${this.esc(envLabel)}</span>
+            </span>
+            <span class="lm-board-picker-meta">
+              <span class="lm-board-picker-code">${this.esc(code)}${countTxt ? ` · ${this.esc(countTxt)}` : ''}</span>
+              <span class="lm-board-picker-slope">斜率 ${this.esc(slopeTxt)}</span>
+            </span>
+          </span>
         </label>`;
       })
       .join('');
@@ -950,7 +965,7 @@ const BoardWorkspace = {
       const opts = this.selectOpts();
       const list = this.filteredCatalogForPicker(kw);
       for (const b of list) {
-        if (helper && !helper.isSelectable(b, opts)) continue;
+        if (helper && typeof helper.isSelectableBoard === 'function' && !helper.isSelectableBoard(b, opts)) continue;
         if (this._pickerDraft.size >= this.MAX_BOARDS) break;
         this._pickerDraft.add(String(b.board_code || ''));
       }

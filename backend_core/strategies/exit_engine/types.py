@@ -8,19 +8,48 @@ from typing import Any, Dict, List, Literal, Optional
 
 StopTrigger = Literal["close", "intraday"]
 
+DEFAULT_SURVIVORSHIP_BIAS_DISCLOSURE = (
+    "回测股票池仅含当前在市样本，尚未完整纳入历史退市股，回测绩效存在一定幸存者偏差，仅供投研参考。"
+)
+
 
 @dataclass(frozen=True)
 class CostConfig:
-    """三费模型配置：研究默认 5 bps 佣金(双边) + 5 bps 滑点(双边) + 5 bps 印花税(A股卖出单边)。"""
+    """A 股交易成本模型配置：
+    - commission_bps: 双边佣金（默认 5 bps = 万分之五）
+    - slippage_bps: 双边滑点（默认 5 bps）
+    - stamp_duty_bps: A 股卖出单边印花税（默认 5 bps，ETF 免征）
+    - transfer_fee_bps: A 股双边过户费（默认 0.1 bps = 十万分之一，ETF 免征）
+    - min_commission_cny: A 股单笔最低佣金（默认 5.0 元；仅在传入 trade_notional > 0 时生效）
+    """
 
     commission_bps: float = 5.0
     slippage_bps: float = 5.0
     stamp_duty_bps: float = 5.0
+    transfer_fee_bps: float = 0.0
+    min_commission_cny: float = 0.0
+
+    @classmethod
+    def a_share_standard(cls) -> "CostConfig":
+        """中国 A 股完整四费标准口径（双边佣金 5bps + 最低 5 元 + 双边过户费 0.1bps + 双边滑点 5bps + 卖出印花税 5bps）。"""
+        return cls(
+            commission_bps=5.0,
+            slippage_bps=5.0,
+            stamp_duty_bps=5.0,
+            transfer_fee_bps=0.1,
+            min_commission_cny=5.0,
+        )
 
     @classmethod
     def zero(cls) -> "CostConfig":
         """零费用口径（兼容旧基线对比）。"""
-        return cls(commission_bps=0.0, slippage_bps=0.0, stamp_duty_bps=0.0)
+        return cls(
+            commission_bps=0.0,
+            slippage_bps=0.0,
+            stamp_duty_bps=0.0,
+            transfer_fee_bps=0.0,
+            min_commission_cny=0.0,
+        )
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]], *, default_zero: bool = False) -> "CostConfig":
@@ -33,6 +62,8 @@ class CostConfig:
             commission_bps=max(0.0, float(raw.get("commission_bps", def_comm) or 0.0)),
             slippage_bps=max(0.0, float(raw.get("slippage_bps", def_slip) or 0.0)),
             stamp_duty_bps=max(0.0, float(raw.get("stamp_duty_bps", def_stamp) or 0.0)),
+            transfer_fee_bps=max(0.0, float(raw.get("transfer_fee_bps", 0.0) or 0.0)),
+            min_commission_cny=max(0.0, float(raw.get("min_commission_cny", 0.0) or 0.0)),
         )
 
 

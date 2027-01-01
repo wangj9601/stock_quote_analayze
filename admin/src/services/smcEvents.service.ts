@@ -31,8 +31,16 @@ export interface SmcEventItem {
   atr: number | null
   trend: string | null
   trend_label: string
+  trend_reason?: string | null
+  trend_reason_label?: string
+  confirmed_structure_chain?: string
   structure_bias: string | null
   structure_bias_label: string
+  break_context_bias?: string | null
+  break_context_bias_label?: string
+  is_internal?: boolean | null
+  sample_bars?: number | null
+  design_window?: number | null
   price_adjust: 'qfq' | 'none' | string
   active_ob_count: number
   open_fvg_count: number
@@ -146,6 +154,45 @@ export interface SmcEventQueryParams {
   page_size?: number
 }
 
+export interface SmcContextEventBrief {
+  id: number | null
+  code: string
+  name: string
+  market_type: string
+  trade_date: string | null
+  days_ago: number
+  event_type: string
+  direction: string
+  event_key: string
+  event_key_label: string
+  smc_summary: string
+  trend?: string | null
+  trend_label?: string
+  trend_reason?: string | null
+  trend_reason_label?: string
+  level?: number | null
+  excess_pct?: number | null
+  is_internal?: boolean | null
+  major_resonance_eligible?: boolean
+}
+
+export interface SmcStockContextEntry {
+  industry?: SmcContextEventBrief | null
+  industries?: SmcContextEventBrief[]
+  industry_board_code?: string | null
+  industry_board_codes?: string[]
+  concepts?: SmcContextEventBrief[]
+  concept_board_codes?: string[]
+}
+
+export interface SmcStockContextData {
+  trade_date: string
+  lookback_days: number
+  industry_standard: string
+  index_events: SmcContextEventBrief[]
+  by_stock: Record<string, SmcStockContextEntry>
+}
+
 export interface SmcRecomputePayload {
   trade_date?: string
   start_date?: string
@@ -193,6 +240,27 @@ export const smcEventsService = {
     ) as Promise<{
       success: boolean
       data: { items: SmcEventDateStat[] }
+    }>
+  },
+
+  context(params: {
+    trade_date: string
+    stock_codes: string[]
+    include_index?: boolean
+    include_industry?: boolean
+    include_concepts?: boolean
+    lookback_days?: number
+  }) {
+    const q = new URLSearchParams()
+    q.set('trade_date', params.trade_date)
+    q.set('stock_codes', params.stock_codes.join(','))
+    if (params.include_index !== undefined) q.set('include_index', String(params.include_index))
+    if (params.include_industry !== undefined) q.set('include_industry', String(params.include_industry))
+    if (params.include_concepts !== undefined) q.set('include_concepts', String(params.include_concepts))
+    if (params.lookback_days !== undefined) q.set('lookback_days', String(params.lookback_days))
+    return apiService.get(`${PREFIX}/context?${q.toString()}`) as Promise<{
+      success: boolean
+      data: SmcStockContextData
     }>
   },
 

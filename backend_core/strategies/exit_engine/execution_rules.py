@@ -23,6 +23,7 @@ __all__ = [
     "cap_signals_by_board",
     "gap_up_exceeds",
     "is_st_stock",
+    "is_suspended_bar",
     "resolve_limit_ratio",
     "unfillable_limit_up",
     "unfillable_limit_down",
@@ -38,6 +39,20 @@ def is_st_stock(name: Optional[str]) -> bool:
         return False
     upper = str(name).upper().replace(" ", "")
     return ("ST" in upper) or ("退" in str(name))
+
+
+def is_suspended_bar(bar: Optional[Dict[str, Any]]) -> bool:
+    """判断当日是否为停牌 bar（按显式停牌标记或成交量<=0判定，避免仅凭 OHLC 相等误判）。"""
+    if not bar:
+        return True
+    if bar.get("is_suspended") is True:
+        return True
+    if "volume" in bar and bar.get("volume") is not None:
+        try:
+            return float(bar["volume"]) <= 0.0
+        except (TypeError, ValueError):
+            return False
+    return False
 
 
 def resolve_limit_ratio(code: str, name: Optional[str] = None) -> float:

@@ -351,7 +351,18 @@ function initOpsOverlayBar() {
         Object.entries(STRATEGY_TAB_MAP).map(([code, key]) => [key, code])
     );
 
-    const chips = () => [...bar.querySelectorAll('.ops-overlay-chip')];
+    const chips = () => [...bar.querySelectorAll('.ops-overlay-chip[data-strategy]')];
+    const multiToggleBtn = document.getElementById('opsOverlayMultiToggle');
+    let multiMode = false;
+
+    if (multiToggleBtn) {
+        multiToggleBtn.addEventListener('click', () => {
+            multiMode = !multiMode;
+            multiToggleBtn.classList.toggle('is-on', multiMode);
+            multiToggleBtn.setAttribute('aria-pressed', multiMode ? 'true' : 'false');
+            bar.dataset.multiMode = multiMode ? '1' : '0';
+        });
+    }
 
     /** 叠层单选：只高亮当前芯片，其余一律熄灭 */
     const selectExclusive = (activeChip) => {
@@ -361,6 +372,20 @@ function initOpsOverlayBar() {
             c.setAttribute('aria-checked', on ? 'true' : 'false');
             c.classList.toggle('is-on', on);
         });
+        applyBodyFlags();
+    };
+
+    /** 叠层多选共振：切换当前芯片状态，至少保留 1 个激活 */
+    const toggleMulti = (targetChip) => {
+        const currentlyOn = targetChip.classList.contains('is-on');
+        const activeCount = chips().filter((c) => c.classList.contains('is-on')).length;
+        if (currentlyOn && activeCount <= 1) {
+            return;
+        }
+        const nextOn = !currentlyOn;
+        targetChip.setAttribute('aria-pressed', nextOn ? 'true' : 'false');
+        targetChip.setAttribute('aria-checked', nextOn ? 'true' : 'false');
+        targetChip.classList.toggle('is-on', nextOn);
         applyBodyFlags();
     };
 
@@ -405,11 +430,17 @@ function initOpsOverlayBar() {
         if (chip) selectExclusive(chip);
     };
 
-    bar.querySelectorAll('.ops-overlay-chip').forEach((chip) => {
-        chip.addEventListener('click', () => {
+    bar.querySelectorAll('.ops-overlay-chip[data-strategy]').forEach((chip) => {
+        chip.addEventListener('click', (e) => {
             const code = chip.dataset.strategy;
             const key = STRATEGY_TAB_MAP[code];
             const channel = document.body.dataset.channel || '';
+
+            // 共振多选模式或按住 Ctrl/Shift 点击：叠加高亮多策略芯片
+            if (multiMode || (e && (e.ctrlKey || e.shiftKey || e.metaKey))) {
+                toggleMulti(chip);
+                return;
+            }
 
             // 单选高亮
             selectExclusive(chip);
@@ -1195,6 +1226,34 @@ function navigateToStock(code, name) {
 // 导出搜索相关函数
 window.openStockSearchModal = openStockSearchModal;
 window.closeStockSearchModal = closeStockSearchModal;
+
+// 全局交易员快捷键：
+// 1) 非输入焦点下按 `/` 快速唤起全站股票搜索弹窗
+// 2) 个股详情页存在 .period-btn[data-period] 时，按 1/2/3/4 快速切换 日K/周K/月K/季K
+if (!window.__opsGlobalSearchHotkeyBound) {
+    window.__opsGlobalSearchHotkeyBound = true;
+    const PERIOD_KEY_MAP = { '1': '1d', '2': '1w', '3': '1M', '4': '1Q' };
+    document.addEventListener('keydown', function (e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+            return;
+        }
+        if (e.key === '/') {
+            e.preventDefault();
+            openStockSearchModal();
+            return;
+        }
+        const periodCode = PERIOD_KEY_MAP[e.key];
+        if (periodCode) {
+            const btn = document.querySelector(`.period-btn[data-period="${periodCode}"]`);
+            if (btn && typeof btn.click === 'function') {
+                e.preventDefault();
+                btn.click();
+            }
+        }
+    });
+}
 window.initStockSearch = initStockSearch;
 
 async function initBuiltinAgent() {

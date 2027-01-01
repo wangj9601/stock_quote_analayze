@@ -194,10 +194,19 @@ def zigzag_from_fractals(
     pivots: Sequence[Dict[str, Any]],
     *,
     depth: float,
+    min_depth_pct: Optional[float] = None,
+    atr_series: Optional[Sequence[Optional[float]]] = None,
+    atr_depth_mult: float = ATR_DEPTH_MULT,
 ) -> List[Dict[str, Any]]:
-    """在分形点上交替确认峰/谷，幅度不足则忽略。"""
+    """在分形点上交替确认峰/谷，幅度不足则忽略。
+
+    默认使用绝对价差 ``depth``（兼容既有 Fib / KDE / VCP / 形态调用方）；
+    当显式传入 ``min_depth_pct`` 时，改用相对前一确认摆动点的比例过滤，
+    并叠加候选点 ``p`` 当日滚动 ATR（严格防前视）。
+    """
     if not pivots:
         return []
+    use_rel = min_depth_pct is not None
     zz: List[Dict[str, Any]] = []
     # 取第一个分形为起点
     first = dict(pivots[0])
@@ -215,8 +224,28 @@ def zigzag_from_fractals(
                 zz[-1]["confirmed"] = True
             continue
         move = abs(float(p["price"]) - float(last["price"]))
-        if move < float(depth):
-            continue
+        if use_rel:
+            last_px = abs(float(last["price"]))
+            if last_px > 0:
+                pct_thr = float(min_depth_pct)
+                if atr_series is not None:
+                    p_idx = p.get("index")
+                    if p_idx is not None:
+                        idx_i = int(p_idx)
+                        if 0 <= idx_i < len(atr_series):
+                            a_val = atr_series[idx_i]
+                            if a_val is not None and float(a_val) > 0:
+                                pct_thr = max(
+                                    pct_thr,
+                                    float(atr_depth_mult) * float(a_val) / last_px,
+                                )
+                if move / last_px < pct_thr:
+                    continue
+            elif move < float(depth):
+                continue
+        else:
+            if move < float(depth):
+                continue
         np_ = dict(p)
         np_["confirmed"] = True
         zz.append(np_)
