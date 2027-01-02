@@ -10,6 +10,25 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 _CACHE: Dict[int, Dict] = {}
+_TABLES_ENSURED = False
+
+
+def _ensure_tables(bind) -> None:
+    """确保 BVF 相关表存在（幂等建表，避免生产漏跑 migrations/add_bvf_tables.py 时 500）。"""
+    global _TABLES_ENSURED
+    if _TABLES_ENSURED or bind is None:
+        return
+    try:
+        from backend_api.models import Base, BvfSignalTrace, BvfStrategyConfig
+
+        Base.metadata.create_all(
+            bind=bind,
+            tables=[BvfStrategyConfig.__table__, BvfSignalTrace.__table__],
+            checkfirst=True,
+        )
+        _TABLES_ENSURED = True
+    except Exception as exc:
+        logger.warning("BVF 自动建表跳过/失败: %s", exc)
 
 
 def get_default_bvf_config() -> Dict[str, Any]:
@@ -59,6 +78,8 @@ class BvfConfigManager:
     def _ensure_default_row_exists(self, db) -> int:
         from backend_api.models import BvfStrategyConfig
 
+        _ensure_tables(db.get_bind())
+
         row = (
             db.query(BvfStrategyConfig)
             .filter(BvfStrategyConfig.is_default.is_(True))
@@ -67,6 +88,19 @@ class BvfConfigManager:
         )
         if row:
             return int(row.id)
+
+        existing = (
+            db.query(BvfStrategyConfig)
+            .filter(BvfStrategyConfig.name == "default")
+            .first()
+            or db.query(BvfStrategyConfig).order_by(BvfStrategyConfig.id.asc()).first()
+        )
+        if existing:
+            existing.is_default = True
+            existing.is_active = True
+            db.commit()
+            db.refresh(existing)
+            return int(existing.id)
 
         row = BvfStrategyConfig(
             name="default",

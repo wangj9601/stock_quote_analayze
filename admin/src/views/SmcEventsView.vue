@@ -158,13 +158,17 @@
           </el-checkbox>
         </el-form-item>
 
-        <el-form-item v-if="(filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') && filters.period === 'daily'" label="旁路窗口">
+        <el-form-item v-if="showContextBar" label="旁路窗口">
           <el-select v-model="contextLookbackDays" style="width: 112px" @change="loadContextForCurrentItems">
-            <el-option label="近5交易日" :value="5" />
-            <el-option label="仅当日" :value="0" />
+            <el-option
+              v-for="opt in contextLookbackOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="(filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') && filters.period === 'daily'">
+        <el-form-item v-if="showContextBar">
           <el-checkbox v-model="contextIncludeConcepts" @change="loadContextForCurrentItems">含概念旁路</el-checkbox>
         </el-form-item>
 
@@ -203,13 +207,13 @@
       </div>
     </div>
 
-    <!-- 宽基旁路状态条（仅 CN/自选 日线展示，4 条宽基独立呈现） -->
+    <!-- 宽基旁路状态条（CN/自选 日/周/月线展示，4 条宽基独立呈现） -->
     <div
       v-if="showContextBar && contextIndexEvents.length"
       class="context-index-strip"
     >
       <span class="context-strip-title muted small-txt">
-        宽基旁路（{{ contextLookbackDays === 0 ? '当日' : `近${contextLookbackDays}交易日` }}）：
+        宽基旁路（{{ contextWindowStripLabel }}）：
       </span>
       <span
         v-for="idxEv in contextIndexEvents"
@@ -227,7 +231,7 @@
         </el-tag>
         <span v-if="idxEv.is_internal === true" class="muted">内</span>
         <span v-else-if="idxEv.is_internal === false" class="muted">主</span>
-        <span class="muted">{{ idxEv.days_ago === 0 ? '当日' : `${idxEv.days_ago}日前` }}</span>
+        <span class="muted">{{ formatContextAgo(idxEv.days_ago, true) }}</span>
       </span>
     </div>
 
@@ -355,7 +359,7 @@
                     {{ (ind.event_type || '').toUpperCase() }}·{{ ind.direction === 'bullish' ? '多' : '空' }}
                   </el-tag>
                   <span v-if="ind.is_internal === true" class="muted">内</span>
-                  <span class="muted">{{ ind.days_ago === 0 ? '当日' : `${ind.days_ago}日` }}</span>
+                  <span class="muted">{{ formatContextAgo(ind.days_ago, false) }}</span>
                 </span>
               </template>
               <template v-if="contextIncludeConcepts && getRowConcepts(row.code).length">
@@ -369,7 +373,7 @@
                   <span :class="zoneDirClass(con.direction)">
                     {{ (con.event_type || '').toUpperCase() }}·{{ con.direction === 'bullish' ? '多' : '空' }}
                   </span>
-                  <span class="muted">{{ con.days_ago === 0 ? '当日' : `${con.days_ago}日` }}</span>
+                  <span class="muted">{{ formatContextAgo(con.days_ago, false) }}</span>
                 </span>
                 <span v-if="getRowConcepts(row.code).length > 3" class="muted small-txt">
                   +{{ getRowConcepts(row.code).length - 3 }}概念
@@ -876,10 +880,54 @@ const contextIndexEvents = ref<SmcContextEventBrief[]>([])
 const contextByStock = ref<Record<string, SmcStockContextEntry>>({})
 
 const showContextBar = computed(
-  () =>
-    (filters.market_type === 'CN' || filters.market_type === 'WATCHLIST') &&
-    filters.period === 'daily'
+  () => filters.market_type === 'CN' || filters.market_type === 'WATCHLIST'
 )
+
+function defaultContextLookback(period: string): number {
+  if (period === 'weekly') return 2
+  if (period === 'monthly') return 1
+  return 5
+}
+
+const contextLookbackOptions = computed(() => {
+  if (filters.period === 'weekly') {
+    return [
+      { label: '近4周', value: 4 },
+      { label: '近2周', value: 2 },
+      { label: '仅当周', value: 0 },
+    ]
+  }
+  if (filters.period === 'monthly') {
+    return [
+      { label: '近3月', value: 3 },
+      { label: '近1月', value: 1 },
+      { label: '仅当月', value: 0 },
+    ]
+  }
+  return [
+    { label: '近5交易日', value: 5 },
+    { label: '仅当日', value: 0 },
+  ]
+})
+
+const contextWindowStripLabel = computed(() => {
+  const n = contextLookbackDays.value
+  if (filters.period === 'weekly') return n === 0 ? '当周' : `近${n}周`
+  if (filters.period === 'monthly') return n === 0 ? '当月' : `近${n}月`
+  return n === 0 ? '当日' : `近${n}交易日`
+})
+
+function formatContextAgo(daysAgo?: number, withSuffix = false): string {
+  const n = Number(daysAgo || 0)
+  const suffix = withSuffix ? '前' : ''
+  if (filters.period === 'weekly') {
+    return n === 0 ? '当周' : `${n}周${suffix}`
+  }
+  if (filters.period === 'monthly') {
+    return n === 0 ? '当月' : `${n}月${suffix}`
+  }
+  return n === 0 ? '当日' : `${n}日${suffix}`
+}
 
 function getRowIndustries(code: string): SmcContextEventBrief[] {
   const entry = contextByStock.value[code]
@@ -910,6 +958,7 @@ async function loadContextForCurrentItems() {
     const res = await smcEventsService.context({
       trade_date: td,
       stock_codes: codes,
+      period: filters.period,
       include_index: true,
       include_industry: true,
       include_concepts: contextIncludeConcepts.value,
@@ -1031,6 +1080,7 @@ async function loadDates() {
 async function onPeriodChange() {
   page.value = 1
   filters.trade_date = ''
+  contextLookbackDays.value = defaultContextLookback(filters.period)
   await refreshAll()
 }
 
@@ -1114,6 +1164,8 @@ function handleReset() {
   filters.sort_order = 'desc'
   filters.market_type = 'CN'
   filters.period = 'daily'
+  contextLookbackDays.value = defaultContextLookback('daily')
+  contextIncludeConcepts.value = false
   page.value = 1
   refreshAll()
 }

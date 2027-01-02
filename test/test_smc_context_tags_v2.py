@@ -156,3 +156,60 @@ def test_storage_extract_sample_bars_and_design_window():
     )
     assert ctx["sample_bars"] == 52
     assert ctx["design_window"] == 180
+
+
+def test_context_tags_weekly_and_monthly_periods():
+    db = _make_memory_db()
+    db.execute(text("INSERT INTO industry_board_historical_quotes VALUES ('881121', '2026-12-31', 1500.0)"))
+    db.execute(text("INSERT INTO industry_board_constituents VALUES ('600519', '881121')"))
+    db.execute(
+        text(
+            """
+            INSERT INTO smc_structure_events
+            (code, name, market_type, period, trade_date, event_type, direction, event_key, event_key_label, smc_summary, trend, trend_label, level, excess_pct, detail)
+            VALUES
+            ('600519', '贵州茅台', 'CN', 'weekly', '2027-01-01', 'choch', 'bullish', 'choch_bullish', '看涨性质转换', '周线突破', 'transition', '趋势转换', 1600, 2.0, :d1),
+            ('000001.SH', '上证指数', 'CN_IDX', 'weekly', '2026-12-25', 'bos', 'bearish', 'bos_bearish', '看跌结构延续', '周线破位', 'downtrend', '下降趋势', 3200, -1.2, :d2),
+            ('881121', '白酒(同花顺)', 'CN_IND', 'weekly', '2026-12-18', 'choch', 'bullish', 'choch_bullish', '看涨性质转换', '行业周线转多', 'transition', '趋势转换', 1480, 1.5, :d1),
+            ('600519', '贵州茅台', 'CN', 'monthly', '2026-12-31', 'bos', 'bullish', 'bos_bullish', '看涨结构延续', '月线延续', 'uptrend', '上升趋势', 1550, 3.0, :d1),
+            ('881121', '白酒(同花顺)', 'CN_IND', 'monthly', '2026-11-30', 'choch', 'bullish', 'choch_bullish', '看涨性质转换', '行业月线转多', 'transition', '趋势转换', 1450, 2.2, :d1)
+            """
+        ),
+        {
+            "d1": json.dumps({"trend_meta": {"reason": "bull_pair_after_bear"}, "last_event": {"is_internal": False}}),
+            "d2": json.dumps({"trend_meta": {"reason": "lh_ll"}, "last_event": {"is_internal": False}}),
+        },
+    )
+    db.commit()
+
+    # 周线：基准日 2027-01-01，lookback_days=2（近2周）应覆盖 2027-01-01(0)、2026-12-25(1)、2026-12-18(2)
+    res_w = build_stock_smc_context(
+        db,
+        trade_date="2027-01-01",
+        stock_codes=["600519"],
+        period="weekly",
+        lookback_days=2,
+    )
+    assert res_w["period"] == "weekly"
+    assert len(res_w["index_events"]) == 1
+    assert res_w["index_events"][0]["code"] == "000001.SH"
+    assert res_w["index_events"][0]["days_ago"] == 1
+    ind_w = res_w["by_stock"]["600519"]["industry"]
+    assert ind_w is not None
+    assert ind_w["code"] == "881121"
+    assert ind_w["days_ago"] == 2
+
+    # 月线：基准日 2026-12-31，lookback_days=1（近1月）应命中 2026-11-30(1)
+    res_m = build_stock_smc_context(
+        db,
+        trade_date="2026-12-31",
+        stock_codes=["600519"],
+        period="monthly",
+        lookback_days=1,
+    )
+    assert res_m["period"] == "monthly"
+    ind_m = res_m["by_stock"]["600519"]["industry"]
+    assert ind_m is not None
+    assert ind_m["code"] == "881121"
+    assert ind_m["days_ago"] == 1
+    db.close()

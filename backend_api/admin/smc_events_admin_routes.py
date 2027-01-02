@@ -140,10 +140,11 @@ async def list_smc_events(
 async def get_smc_stock_context(
     trade_date: str = Query(..., description="交易日 YYYY-MM-DD"),
     stock_codes: str = Query(..., description="逗号分隔个股代码"),
+    period: str = Query("daily", description="周期 daily|weekly|monthly"),
     include_index: bool = Query(True, description="是否返回默认宽基事件"),
     include_industry: bool = Query(True, description="是否返回所属同花顺(88)行业板块事件"),
     include_concepts: bool = Query(False, description="是否返回所属概念板块事件（默认关）"),
-    lookback_days: int = Query(5, ge=0, le=20, description="按交易日历回退的滚动窗口天数（0=仅当日，默认5）"),
+    lookback_days: int = Query(5, ge=0, le=20, description="按交易/周期日历回退的滚动窗口数（0=仅当期）"),
     db: Session = Depends(get_db),
     _admin: Admin = Depends(_require_admin),
 ) -> Dict[str, Any]:
@@ -156,6 +157,7 @@ async def get_smc_stock_context(
         include_industry=include_industry,
         include_concepts=include_concepts,
         lookback_days=lookback_days,
+        period=period,
     )
     return {"success": True, "data": data}
 

@@ -27,6 +27,10 @@ body.ops-map[data-channel="watchlist"] .group-tabs {
     padding-bottom: 12px !important;
 }
 
+body.ops-map[data-channel="watchlist"] .group-tabs:has(.tabs-nav:empty) {
+    display: none !important;
+}
+
 body.ops-map[data-channel="watchlist"] h1,
 body.ops-map[data-channel="watchlist"] .toolbar-left h1 {
     font-family: var(--font-mark);
@@ -86,6 +90,50 @@ body.ops-map[data-channel="watchlist"] .view-btn.active {
 body.ops-map[data-channel="watchlist"] .view-controls {
     border-color: var(--color-border) !important;
     border-radius: 2px !important;
+    display: inline-flex !important;
+    align-items: stretch !important;
+    height: 36px !important;
+    box-sizing: border-box !important;
+}
+
+body.ops-map[data-channel="watchlist"] .toolbar-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+body.ops-map[data-channel="watchlist"] .toolbar-right .export-dropdown {
+    display: inline-flex;
+    align-items: center;
+}
+
+body.ops-map[data-channel="watchlist"] .toolbar-right .btn,
+body.ops-map[data-channel="watchlist"] .toolbar-right .analyze-all-btn,
+body.ops-map[data-channel="watchlist"] .toolbar-right .add-stock-btn,
+body.ops-map[data-channel="watchlist"] .toolbar-right .import-btn,
+body.ops-map[data-channel="watchlist"] .toolbar-right .export-dropdown-btn {
+    height: 36px !important;
+    padding: 0 14px !important;
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 13px !important;
+    line-height: 1 !important;
+    white-space: nowrap !important;
+}
+
+body.ops-map[data-channel="watchlist"] .toolbar-right .view-btn {
+    height: 100% !important;
+    min-width: 36px !important;
+    padding: 0 10px !important;
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 15px !important;
+    line-height: 1 !important;
 }
 
 body.ops-map[data-channel="watchlist"] .export-menu {

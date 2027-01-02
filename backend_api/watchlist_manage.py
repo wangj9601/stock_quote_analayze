@@ -187,29 +187,48 @@ def parse_watchlist_upload(filename: str, content: bytes) -> list:
 
 
 def _latest_quotes_by_codes(db: Session, model, codes: list):
-    """按代码取各自最新一条行情（避免全局最新日缺票导致无数据）。"""
+    """按代码取各自最新一条行情：先命中全表最新交易日，仅对极少数缺票代码回退子查询。"""
     if not codes:
         return []
-    subq = (
-        db.query(
-            model.code.label("code"),
-            func.max(model.trade_date).label("max_date"),
+    unique_codes = list(dict.fromkeys(codes))
+    quote_map = {}
+
+    latest_td = db.query(func.max(model.trade_date)).scalar()
+    if latest_td is not None:
+        latest_rows = (
+            db.query(model)
+            .filter(model.trade_date == latest_td, model.code.in_(unique_codes))
+            .all()
         )
-        .filter(model.code.in_(codes))
-        .group_by(model.code)
-        .subquery()
-    )
-    return (
-        db.query(model)
-        .join(
-            subq,
-            and_(
-                model.code == subq.c.code,
-                model.trade_date == subq.c.max_date,
-            ),
+        for q in latest_rows:
+            quote_map[q.code] = q
+
+    missing = [c for c in unique_codes if c not in quote_map]
+    if missing:
+        subq = (
+            db.query(
+                model.code.label("code"),
+                func.max(model.trade_date).label("max_date"),
+            )
+            .filter(model.code.in_(missing))
+            .group_by(model.code)
+            .subquery()
         )
-        .all()
-    )
+        fallback_rows = (
+            db.query(model)
+            .join(
+                subq,
+                and_(
+                    model.code == subq.c.code,
+                    model.trade_date == subq.c.max_date,
+                ),
+            )
+            .all()
+        )
+        for q in fallback_rows:
+            quote_map.setdefault(q.code, q)
+
+    return list(quote_map.values())
 
 
 @router.get("", response_model=None)
@@ -255,31 +274,23 @@ async def get_watchlist(
             except (ValueError, TypeError):
                 return None
 
-        today = datetime.now().strftime('%Y-%m-%d')
-        today_pattern = f"{today}%"
+        # 按市场分流代码，避免拿大量 A 股代码扫港股表；并优先走全表最新交易日单次命中
+        from backend_api.utils.equity_code import infer_market_type, normalize_equity_code
 
-        # 1. 优先取当日；缺票再按代码回退到各自最新交易日
-        quotes_today_a = db.query(StockRealtimeQuote).filter(
-            StockRealtimeQuote.code.in_(unique_codes),
-            StockRealtimeQuote.trade_date.like(today_pattern)
-        ).all()
-        quote_map_a = {q.code: q for q in quotes_today_a}
-        missing_a = [c for c in unique_codes if c not in quote_map_a]
-        if missing_a:
-            for q in _latest_quotes_by_codes(db, StockRealtimeQuote, missing_a):
-                quote_map_a.setdefault(q.code, q)
-        logger.debug("[watchlist] A股行情数量: 当日=%s 合计=%s", len(quotes_today_a), len(quote_map_a))
+        a_codes: List[str] = []
+        hk_codes: List[str] = []
+        for c in unique_codes:
+            norm = normalize_equity_code(c) or c
+            if infer_market_type(norm) == "HK":
+                hk_codes.append(c)
+            else:
+                a_codes.append(c)
 
-        quotes_today_hk = db.query(StockRealtimeQuoteHK).filter(
-            StockRealtimeQuoteHK.code.in_(unique_codes),
-            StockRealtimeQuoteHK.trade_date.like(today_pattern)
-        ).all()
-        quote_map_hk = {q.code: q for q in quotes_today_hk}
-        missing_hk = [c for c in unique_codes if c not in quote_map_hk]
-        if missing_hk:
-            for q in _latest_quotes_by_codes(db, StockRealtimeQuoteHK, missing_hk):
-                quote_map_hk.setdefault(q.code, q)
-        logger.debug("[watchlist] 港股行情数量: 当日=%s 合计=%s", len(quotes_today_hk), len(quote_map_hk))
+        quote_map_a = {q.code: q for q in _latest_quotes_by_codes(db, StockRealtimeQuote, a_codes)}
+        # 若有极少数未识别代码不在 A 股表，再补查港股表
+        unresolved_for_hk = hk_codes + [c for c in a_codes if c not in quote_map_a and len(str(c).strip()) <= 5]
+        quote_map_hk = {q.code: q for q in _latest_quotes_by_codes(db, StockRealtimeQuoteHK, unresolved_for_hk)}
+        logger.debug("[watchlist] 行情命中: A股=%s/%s 港股=%s/%s", len(quote_map_a), len(a_codes), len(quote_map_hk), len(unresolved_for_hk))
 
         for row in watchlist_rows:
             code = row.stock_code
@@ -372,50 +383,79 @@ def _watchlist_card_codes(db: Session, user_id: int) -> List[str]:
 
 
 def _latest_rs_for_codes(db: Session, codes: List[str], *, hk: bool) -> dict:
-    """按代码取最新一条 RS 评级。缺表或缺数据时返回空字典。"""
+    """按代码取最新一条 RS 评级：先命中全表最新日期，仅对缺票代码回退子查询。"""
     from sqlalchemy import bindparam, text
 
     from backend_core.indicators.rs_rating.config import strength_label
 
     if not codes:
         return {}
+    unique_codes = list(dict.fromkeys(codes))
     table = "rs_ratings_hk" if hk else "rs_ratings"
-    market_clause = "" if hk else "AND r.market_type = 'CN'"
-    stmt = text(
-        f"""
-        SELECT r.code, r.date, r.rs_rating
-        FROM {table} r
-        INNER JOIN (
-            SELECT code, MAX(date) AS date
-            FROM {table}
-            WHERE code IN :codes
-            {"AND market_type = 'CN'" if not hk else ""}
-            GROUP BY code
-        ) latest ON latest.code = r.code AND latest.date = r.date
-        WHERE r.code IN :codes
-        {market_clause}
-        """
-    ).bindparams(bindparam("codes", expanding=True))
+    market_filter = "" if hk else "WHERE market_type = 'CN'"
+    market_and = "" if hk else "AND market_type = 'CN'"
+    market_r_and = "" if hk else "AND r.market_type = 'CN'"
+    out = {}
+
     try:
-        rows = db.execute(stmt, {"codes": list(codes)}).fetchall()
+        latest_dt = db.execute(text(f"SELECT MAX(date) FROM {table} {market_filter}")).scalar()
+        if latest_dt is not None:
+            fast_stmt = text(
+                f"""
+                SELECT code, date, rs_rating
+                FROM {table}
+                WHERE date = :dt
+                  AND code IN :codes
+                  {market_and}
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            for code, dt, rating in db.execute(
+                fast_stmt, {"dt": latest_dt, "codes": unique_codes}
+            ).fetchall():
+                key = str(code or "").strip()
+                if not key:
+                    continue
+                rating_i = int(rating) if rating is not None else None
+                out[key] = {
+                    "rs_rating": rating_i,
+                    "rs_date": str(dt)[:10] if dt is not None else None,
+                    "strength_label": strength_label(rating_i),
+                }
+
+        missing = [c for c in unique_codes if c not in out]
+        if missing:
+            fallback_stmt = text(
+                f"""
+                SELECT r.code, r.date, r.rs_rating
+                FROM {table} r
+                INNER JOIN (
+                    SELECT code, MAX(date) AS date
+                    FROM {table}
+                    WHERE code IN :codes
+                    {market_and}
+                    GROUP BY code
+                ) latest ON latest.code = r.code AND latest.date = r.date
+                WHERE r.code IN :codes
+                {market_r_and}
+                """
+            ).bindparams(bindparam("codes", expanding=True))
+            for code, dt, rating in db.execute(fallback_stmt, {"codes": missing}).fetchall():
+                key = str(code or "").strip()
+                if not key or key in out:
+                    continue
+                rating_i = int(rating) if rating is not None else None
+                out[key] = {
+                    "rs_rating": rating_i,
+                    "rs_date": str(dt)[:10] if dt is not None else None,
+                    "strength_label": strength_label(rating_i),
+                }
     except Exception as exc:
         logger.debug("[watchlist] 读取 RS 评级失败: %s", exc)
         try:
             db.rollback()
         except Exception:
             pass
-        return {}
-    out = {}
-    for code, dt, rating in rows:
-        key = str(code or "").strip()
-        if not key:
-            continue
-        rating_i = int(rating) if rating is not None else None
-        out[key] = {
-            "rs_rating": rating_i,
-            "rs_date": str(dt)[:10] if dt is not None else None,
-            "strength_label": strength_label(rating_i),
-        }
+        return out
     return out
 
 

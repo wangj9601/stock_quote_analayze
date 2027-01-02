@@ -140,7 +140,7 @@ async function loadTasks() {
   try {
     const params: Record<string, any> = { limit: 20 }
     if (statusFilter.value) params.status = statusFilter.value
-    const res: any = await apiService.get('/api/admin/async-tasks', { params })
+    const res: any = await apiService.get('/async-tasks', { params })
     tasks.value = Array.isArray(res?.data) ? res.data : []
   } catch (e: any) {
     ElMessage.warning(e?.response?.data?.detail || '获取异步任务队列失败')
@@ -151,7 +151,7 @@ async function loadTasks() {
 
 async function cancelTask(taskId: string) {
   try {
-    await apiService.post(`/api/admin/async-tasks/${encodeURIComponent(taskId)}/cancel`)
+    await apiService.post(`/async-tasks/${encodeURIComponent(taskId)}/cancel`)
     ElMessage.success('任务已取消')
     await loadTasks()
   } catch (e: any) {

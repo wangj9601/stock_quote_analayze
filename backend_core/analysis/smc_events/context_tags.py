@@ -80,41 +80,46 @@ def _resolve_trading_window(
     market_type: str,
     trade_date: str,
     lookback_days: int,
+    period: str = "daily",
 ) -> Tuple[List[str], Dict[str, int]]:
-    """按对应 market_type 的真实交易日历回退 N 个交易日。
+    """按对应 market_type 与 period 的真实交易/周期日历回退 N 个周期。
 
-    返回 (有效日期列表, {iso_date: days_ago})；days_ago=0 严格表示等于 trade_date。
+    返回 (有效日期列表, {iso_date: periods_ago})；0 严格表示等于 trade_date。
     """
     td = str(trade_date or "")[:10]
     lb = max(0, int(lookback_days or 0))
+    prd = str(period or "daily").strip().lower()
+    if prd not in ("daily", "weekly", "monthly"):
+        prd = "daily"
     if not td:
         return [], {}
     if lb == 0:
         return [td], {td: 0}
 
-    tbl_info = _MARKET_QUOTE_DATE_TABLE.get(market_type)
     dates_desc: List[str] = []
-    if tbl_info:
-        tbl, dcol = tbl_info
-        try:
-            rows = db.execute(
-                text(
-                    f"""
-                    SELECT DISTINCT {dcol}
-                    FROM {tbl}
-                    WHERE {dcol} <= :td
-                    ORDER BY {dcol} DESC
-                    LIMIT :lim
-                    """
-                ),
-                {"td": td, "lim": lb + 1},
-            ).fetchall()
-            dates_desc = [str(r[0])[:10] for r in rows if r and r[0] is not None]
-        except Exception:
+    if prd == "daily":
+        tbl_info = _MARKET_QUOTE_DATE_TABLE.get(market_type)
+        if tbl_info:
+            tbl, dcol = tbl_info
             try:
-                db.rollback()
+                rows = db.execute(
+                    text(
+                        f"""
+                        SELECT DISTINCT {dcol}
+                        FROM {tbl}
+                        WHERE {dcol} <= :td
+                        ORDER BY {dcol} DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"td": td, "lim": lb + 1},
+                ).fetchall()
+                dates_desc = [str(r[0])[:10] for r in rows if r and r[0] is not None]
             except Exception:
-                pass
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
 
     if not dates_desc:
         try:
@@ -123,14 +128,41 @@ def _resolve_trading_window(
                     """
                     SELECT DISTINCT trade_date
                     FROM smc_structure_events
-                    WHERE market_type = :mkt AND period = 'daily' AND trade_date <= :td
+                    WHERE market_type = :mkt AND period = :prd AND trade_date <= :td
                     ORDER BY trade_date DESC
                     LIMIT :lim
                     """
                 ),
-                {"mkt": market_type, "td": td, "lim": lb + 1},
+                {"mkt": market_type, "prd": prd, "td": td, "lim": lb + 1},
             ).fetchall()
             dates_desc = [str(r[0])[:10] for r in rows if r and r[0] is not None]
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+    # 周/月线在特定市场类型事件稀疏时，回退用同周期全库事件日历对齐（确保至少覆盖近 N 周/月）
+    if prd in ("weekly", "monthly") and len(dates_desc) < lb + 1:
+        try:
+            rows = db.execute(
+                text(
+                    """
+                    SELECT DISTINCT trade_date
+                    FROM smc_structure_events
+                    WHERE period = :prd AND trade_date <= :td
+                    ORDER BY trade_date DESC
+                    LIMIT :lim
+                    """
+                ),
+                {"prd": prd, "td": td, "lim": lb + 1},
+            ).fetchall()
+            merged = sorted(
+                {d for d in dates_desc}
+                | {str(r[0])[:10] for r in rows if r and r[0] is not None},
+                reverse=True,
+            )
+            dates_desc = merged[: lb + 1]
         except Exception:
             try:
                 db.rollback()
@@ -140,7 +172,7 @@ def _resolve_trading_window(
     if not dates_desc:
         return [td], {td: 0}
 
-    # 若查询日本身在行情表里，索引即交易日间隔；若不在（该类型当日无行情），至少偏移 +1 避免误标为当日
+    # 若查询日本身在日历里，索引即周期间隔；若不在（该类型当期无行情/事件），至少偏移 +1 避免误标为当期
     offset = 0 if dates_desc[0] == td else 1
     rank_map: Dict[str, int] = {}
     for idx, d_s in enumerate(dates_desc):
@@ -211,12 +243,20 @@ def _fetch_events(
     market_type: str,
     codes: Sequence[str],
     lookback_days: int = 0,
+    period: str = "daily",
 ) -> Dict[str, Dict[str, Any]]:
     codes_list = [str(c).strip() for c in codes if str(c).strip()]
     if not codes_list:
         return {}
+    prd = str(period or "daily").strip().lower()
+    if prd not in ("daily", "weekly", "monthly"):
+        prd = "daily"
     valid_dates, rank_map = _resolve_trading_window(
-        db, market_type=market_type, trade_date=trade_date, lookback_days=lookback_days
+        db,
+        market_type=market_type,
+        trade_date=trade_date,
+        lookback_days=lookback_days,
+        period=prd,
     )
     if not valid_dates:
         return {}
@@ -228,7 +268,7 @@ def _fetch_events(
         FROM smc_structure_events
         WHERE trade_date IN :dates
           AND market_type = :mkt
-          AND period = 'daily'
+          AND period = :prd
           AND code IN :codes
         """
     ).bindparams(
@@ -236,7 +276,7 @@ def _fetch_events(
         bindparam("codes", expanding=True),
     )
     rows = db.execute(
-        stmt, {"dates": valid_dates, "mkt": market_type, "codes": codes_list}
+        stmt, {"dates": valid_dates, "mkt": market_type, "prd": prd, "codes": codes_list}
     ).fetchall()
     out: Dict[str, Dict[str, Any]] = {}
     for r in rows:
@@ -339,20 +379,25 @@ def build_stock_smc_context(
     include_industry: bool = True,
     include_concepts: bool = False,
     lookback_days: int = 5,
+    period: str = "daily",
 ) -> Dict[str, Any]:
-    """为个股列表构造旁路结构事件（默认宽基+同花顺行业开，概念关；支持交易日滚动窗口）。"""
+    """为个股列表构造旁路结构事件（默认宽基+同花顺行业开，概念关；支持日/周/月滚动窗口）。"""
     td = str(trade_date or "")[:10]
     codes = [str(c).strip() for c in stock_codes if str(c).strip()]
     lb = max(0, min(20, int(lookback_days or 0)))
+    prd = str(period or "daily").strip().lower()
+    if prd not in ("daily", "weekly", "monthly"):
+        prd = "daily"
     result: Dict[str, Any] = {
         "trade_date": td,
+        "period": prd,
         "lookback_days": lb,
         "industry_standard": "ths_88",
         "defaults": {
             "include_index": True,
             "include_industry": True,
             "include_concepts": False,
-            "lookback_days": 5,
+            "lookback_days": 5 if prd == "daily" else (2 if prd == "weekly" else 1),
         },
         "index_events": [],
         "by_stock": {},
@@ -368,6 +413,7 @@ def build_stock_smc_context(
             market_type="CN_IDX",
             codes=idx_codes,
             lookback_days=lb,
+            period=prd,
         )
         # 按默认宽基顺序独立展示，不硬合并为单一方向
         result["index_events"] = [idx_map[c] for c in idx_codes if c in idx_map]
@@ -380,14 +426,24 @@ def build_stock_smc_context(
 
     ind_events = (
         _fetch_events(
-            db, trade_date=td, market_type="CN_IND", codes=all_ind, lookback_days=lb
+            db,
+            trade_date=td,
+            market_type="CN_IND",
+            codes=all_ind,
+            lookback_days=lb,
+            period=prd,
         )
         if all_ind
         else {}
     )
     con_events = (
         _fetch_events(
-            db, trade_date=td, market_type="CN_CON", codes=all_con, lookback_days=lb
+            db,
+            trade_date=td,
+            market_type="CN_CON",
+            codes=all_con,
+            lookback_days=lb,
+            period=prd,
         )
         if all_con
         else {}

@@ -246,6 +246,7 @@ export const smcEventsService = {
   context(params: {
     trade_date: string
     stock_codes: string[]
+    period?: 'daily' | 'weekly' | 'monthly'
     include_index?: boolean
     include_industry?: boolean
     include_concepts?: boolean
@@ -254,6 +255,7 @@ export const smcEventsService = {
     const q = new URLSearchParams()
     q.set('trade_date', params.trade_date)
     q.set('stock_codes', params.stock_codes.join(','))
+    if (params.period) q.set('period', params.period)
     if (params.include_index !== undefined) q.set('include_index', String(params.include_index))
     if (params.include_industry !== undefined) q.set('include_industry', String(params.include_industry))
     if (params.include_concepts !== undefined) q.set('include_concepts', String(params.include_concepts))

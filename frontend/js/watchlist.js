@@ -43,10 +43,10 @@ const WatchlistPage = {
     searchResults: [],
     activeSuggestionIndex: -1,
 
-    // 修改 loadWatchlist 方法
-    async loadWatchlist() {
+    // 修改 loadWatchlist 方法：主行情先渲染，旁证并行异步补齐，避免首屏长时间白屏/阻塞
+    async loadWatchlist(knownUserId) {
         try {
-            const user_id = await this.getUserId();
+            const user_id = knownUserId || await this.getUserId();
             if (!user_id) {
                 console.log('未获取到用户ID，无法加载自选股');
                 return;
@@ -77,20 +77,31 @@ const WatchlistPage = {
                         stock.change = stock.price * stock.percent / 100 / (1 + stock.percent / 100);
                     }
                 });
-                console.log('stocksData:', this.stocksData);
-                await this.enrichMarginSignals();
-                await this.enrichCardContext();
+                // 先渲染主列表，让用户立即看到自选股与行情
+                this.updateStockCount();
+                this.renderStocks();
+                this.refreshNoticeBar();
+
+                // 并行拉取两融与 RS/SMC 旁证，完成后回填刷新
+                const snapshot = this.stocksData;
+                Promise.all([
+                    this.enrichMarginSignals(),
+                    this.enrichCardContext()
+                ]).then(() => {
+                    if (this.stocksData === snapshot) {
+                        this.renderStocks();
+                    }
+                }).catch(() => {});
+                return;
             } else {
                 this.stocksData = [];
             }
-            // 加在这里：数据加载后立即刷新页面
             this.updateStockCount();
             this.renderStocks();
             this.refreshNoticeBar();
         } catch (e) {
             console.error('加载自选股数据异常:', e);
             this.stocksData = [];
-            // 加在这里：数据加载后立即刷新页面
             this.updateStockCount();
             this.renderStocks();
             this.refreshNoticeBar();
@@ -224,7 +235,7 @@ const WatchlistPage = {
         return `<div class="wl-card-context">${this.rsHintHtml(stock)}${this.smcHintHtml(stock)}</div>`;
     },
 
-    // 修改初始化方法
+    // 修改初始化方法：并行加载分组与自选，复用 user_id 减少串行往返
     async init() {
         if (this.initialized) return;
         try {
@@ -234,11 +245,11 @@ const WatchlistPage = {
                 return;
             }
 
-            await this.loadGroups();
-            await this.loadWatchlist();
+            await Promise.all([
+                this.loadGroups(),
+                this.loadWatchlist(user_id)
+            ]);
             this.bindEvents();
-            this.updateStockCount();
-            this.renderStocks();
             this.startDataUpdate();
             this.initialized = true;
             console.log('自选股页面初始化完成');

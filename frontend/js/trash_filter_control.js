@@ -413,10 +413,10 @@
                 color: #64748b;
             }
             .trash-risk-wrap {
-                display: inline-flex;
-                align-items: center;
-                vertical-align: middle;
-                margin-left: 6px;
+                display: block;
+                margin-top: 4px;
+                margin-left: 0;
+                line-height: 1;
             }
             .trash-risk-badge {
                 display: inline-flex;
