@@ -1,5 +1,6 @@
 """内置 Agent（AI 助手）FastAPI 路由。"""
 
+from datetime import date, datetime
 import logging
 import time
 from collections import defaultdict, deque
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend_api.agent.config import get_agent_settings
 from backend_api.agent.models import AgentConversation, AgentMessage, AgentToolLog
-from backend_api.agent.orchestrator import run_chat_stream
+from backend_api.agent.orchestrator import run_chat_stream, with_sse_heartbeat
 from backend_api.agent.schemas import (
     ChatStreamRequest,
     ConversationSummary,
@@ -31,6 +32,9 @@ router = APIRouter(prefix="/api/agent", tags=["内置 Agent"])
 
 _rate_buckets: Dict[int, Deque[float]] = defaultdict(deque)
 _rate_lock = Lock()
+_active_streams: Dict[int, int] = defaultdict(int)
+_active_streams_lock = Lock()
+_MAX_CONCURRENT_STREAMS_PER_USER = 2
 _tables_ensured = False
 
 
@@ -109,6 +113,26 @@ def agent_status(
     }
 
 
+def _acquire_stream_slot(user_id: int, max_concurrent: int = _MAX_CONCURRENT_STREAMS_PER_USER) -> None:
+    with _active_streams_lock:
+        current = _active_streams[user_id]
+        if current >= max_concurrent:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"当前已有 {current} 个对话正在生成中，请等待完成或先停止后再发送",
+            )
+        _active_streams[user_id] = current + 1
+
+
+def _release_stream_slot(user_id: int) -> None:
+    with _active_streams_lock:
+        current = _active_streams.get(user_id, 0)
+        if current <= 1:
+            _active_streams.pop(user_id, None)
+        else:
+            _active_streams[user_id] = current - 1
+
+
 @router.post("/chat/stream")
 async def agent_chat_stream(
     body: ChatStreamRequest,
@@ -119,16 +143,28 @@ async def agent_chat_stream(
     _check_agent_permission(db, current_user)
     settings = get_agent_settings()
     _check_rate_limit(current_user.id, settings.rate_limit_per_minute)
+    _acquire_stream_slot(current_user.id)
 
-    generator = run_chat_stream(
-        db=db,
+    # 传入 db=None 让编排器按需使用短事务 Session，避免长 SSE 流占用数据库连接池
+    raw_stream = run_chat_stream(
+        db=None,
         user_id=current_user.id,
         user_message=body.message,
         conversation_id=body.conversation_id,
         page_context=body.page_context,
+        thinking_mode=body.thinking_mode,
     )
+    heartbeat_stream = with_sse_heartbeat(raw_stream)
+
+    async def _guarded_stream():
+        try:
+            async for chunk in heartbeat_stream:
+                yield chunk
+        finally:
+            _release_stream_slot(current_user.id)
+
     return StreamingResponse(
-        generator,
+        _guarded_stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -339,6 +375,114 @@ def confirm_agent_action(
             db.rollback()
 
         # 同步更新历史消息中的卡片状态
+        if conversation_id and card_id:
+            try:
+                msgs = (
+                    db.query(AgentMessage)
+                    .filter(
+                        AgentMessage.conversation_id == conversation_id,
+                        AgentMessage.role == "assistant",
+                        AgentMessage.cards_json.isnot(None),
+                    )
+                    .all()
+                )
+                for m in msgs:
+                    if not isinstance(m.cards_json, list):
+                        continue
+                    changed = False
+                    new_cards = []
+                    for c in m.cards_json:
+                        if isinstance(c, dict) and c.get("card_id") == card_id:
+                            nc = dict(c)
+                            nc["status"] = "confirmed"
+                            new_cards.append(nc)
+                            changed = True
+                        else:
+                            new_cards.append(c)
+                    if changed:
+                        m.cards_json = new_cards
+                        db.commit()
+            except Exception:
+                db.rollback()
+
+        return {"success": True, "already_exists": already, "message": msg_text}
+
+    if action_type == "propose_trade_plan":
+        trade_perm = (
+            db.query(FrontendPermission.id)
+            .filter(
+                FrontendPermission.code == "channel.trade",
+                FrontendPermission.is_active.is_(True),
+            )
+            .first()
+        )
+        if trade_perm:
+            codes = get_effective_permission_codes(db, current_user)
+            if "channel.trade" not in codes:
+                raise HTTPException(status_code=403, detail="暂无交易决策台（channel.trade）权限")
+
+        stock_code = str(payload.get("stock_code") or "").strip()
+        stock_name = str(payload.get("stock_name") or stock_code).strip()
+        if not stock_code:
+            raise HTTPException(status_code=400, detail="缺少 stock_code")
+
+        from backend_api.models import TradeObserveStock
+
+        plan_extra = {
+            "entry_zone": str(payload.get("entry_zone") or "").strip()[:64],
+            "stop_price": payload.get("stop_price"),
+            "target_price": payload.get("target_price"),
+            "logic": str(payload.get("logic") or "").strip()[:240],
+            "confirmed_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        exists = (
+            db.query(TradeObserveStock)
+            .filter(
+                TradeObserveStock.user_id == current_user.id,
+                TradeObserveStock.market == "CN",
+                TradeObserveStock.code == stock_code,
+                TradeObserveStock.source == "agent_plan",
+            )
+            .first()
+        )
+        if exists:
+            exists.name = stock_name or exists.name
+            exists.signal_date = date.today()
+            exists.extra_json = plan_extra
+            exists.updated_at = datetime.now()
+            db.commit()
+            msg_text = f"已更新 {stock_code} {stock_name} 的交易观察计划草稿"
+            already = True
+        else:
+            row = TradeObserveStock(
+                user_id=current_user.id,
+                market="CN",
+                code=stock_code,
+                name=stock_name,
+                source="agent_plan",
+                signal_date=date.today(),
+                extra_json=plan_extra,
+            )
+            db.add(row)
+            db.commit()
+            msg_text = f"已将 {stock_code} {stock_name} 的交易计划草稿记录至交易观察池（不含自动下单）"
+            already = False
+
+        try:
+            db.add(
+                AgentToolLog(
+                    conversation_id=conversation_id or "confirm_action",
+                    user_id=current_user.id,
+                    tool_name="confirm:propose_trade_plan",
+                    args_json={"stock_code": stock_code, "card_id": card_id, **plan_extra},
+                    status="ok",
+                    duration_ms=0,
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+
         if conversation_id and card_id:
             try:
                 msgs = (

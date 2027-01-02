@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from backend_api.agent.tools.registry import ToolDef
+from backend_api.agent.tools.registry import ToolDef, safe_int
 
 # 与系统前端追溯页一一对应
 _STRATEGY_TABLES = [
@@ -130,7 +130,7 @@ def _handle_query_strategy_signals(
     args: Dict[str, Any], db: Session, _user_id: int
 ) -> Dict[str, Any]:
     strategy = str(args.get("strategy") or "").strip().upper()
-    limit = max(1, min(30, int(args.get("limit") or 15)))
+    limit = safe_int(args.get("limit"), 15, 1, 30)
     mapping = {s: (t, p) for s, t, p in _STRATEGY_TABLES}
     if strategy not in mapping:
         return {

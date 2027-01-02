@@ -8,41 +8,59 @@ from typing import Any, Dict, List
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from backend_api.agent.tools.registry import ToolDef
+from backend_api.agent.tools.registry import ToolDef, safe_int
 
 
 def _handle_get_my_portfolio_and_observe(
     args: Dict[str, Any], db: Session, user_id: int
 ) -> Dict[str, Any]:
     """查询当前登录用户的正式持仓（formal_trades status='open'）与交易观察池（trade_observe_stocks）。"""
-    limit = max(1, min(50, int(args.get("limit") or 20)))
+    limit = safe_int(args.get("limit"), 20, 1, 50)
 
-    open_trades_rows = db.execute(
-        text(
-            """
-            SELECT id, market, code, name, source, entry_price, position_lots,
-                   signal_date, notes
-            FROM formal_trades
-            WHERE user_id = :uid AND status = 'open'
-            ORDER BY id DESC
-            LIMIT :lim
-            """
-        ),
-        {"uid": user_id, "lim": limit},
-    ).mappings().all()
+    open_trades_rows = []
+    observe_rows = []
+    warnings: List[str] = []
 
-    observe_rows = db.execute(
-        text(
-            """
-            SELECT id, market, code, name, source, signal_date
-            FROM trade_observe_stocks
-            WHERE user_id = :uid
-            ORDER BY updated_at DESC
-            LIMIT :lim
-            """
-        ),
-        {"uid": user_id, "lim": limit},
-    ).mappings().all()
+    try:
+        open_trades_rows = db.execute(
+            text(
+                """
+                SELECT id, market, code, name, source, entry_price, position_lots,
+                       signal_date, notes
+                FROM formal_trades
+                WHERE user_id = :uid AND status = 'open'
+                ORDER BY id DESC
+                LIMIT :lim
+                """
+            ),
+            {"uid": user_id, "lim": limit},
+        ).mappings().all()
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        warnings.append(f"正式持仓读取失败: {str(exc)[:80]}")
+
+    try:
+        observe_rows = db.execute(
+            text(
+                """
+                SELECT id, market, code, name, source, signal_date
+                FROM trade_observe_stocks
+                WHERE user_id = :uid
+                ORDER BY updated_at DESC
+                LIMIT :lim
+                """
+            ),
+            {"uid": user_id, "lim": limit},
+        ).mappings().all()
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        warnings.append(f"交易观察池读取失败: {str(exc)[:80]}")
 
     return {
         "open_positions_count": len(open_trades_rows),
@@ -72,6 +90,7 @@ def _handle_get_my_portfolio_and_observe(
             }
             for r in observe_rows
         ],
+        "warnings": warnings or None,
         "note": "以上数据为当前登录用户在交易决策台中的实时持仓与观察池快照（仅作分析参考，不自动下单）。",
     }
 

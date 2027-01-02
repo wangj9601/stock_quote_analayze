@@ -51,21 +51,26 @@ class AgentSettings:
     temperature: float
     max_tokens: int
     rate_limit_per_minute: int
+    thinking_mode: str = "auto"
 
 
 def get_agent_settings() -> AgentSettings:
     base_url = _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    thinking_mode = _env("AGENT_THINKING_MODE", "auto").lower()
+    if thinking_mode not in ("auto", "enabled", "disabled"):
+        thinking_mode = "auto"
     return AgentSettings(
         enabled=_env_bool("AGENT_ENABLED", True),
         api_key=_env("DEEPSEEK_API_KEY", ""),
         base_url=base_url,
         model=_env("DEEPSEEK_MODEL", "deepseek-flash"),
-        timeout_seconds=max(10, _env_int("AGENT_TIMEOUT_SECONDS", 60)),
+        timeout_seconds=max(10, _env_int("AGENT_TIMEOUT_SECONDS", 180)),
         max_tool_rounds=max(1, min(12, _env_int("AGENT_MAX_TOOL_ROUNDS", 6))),
-        tool_timeout_seconds=max(3, _env_int("AGENT_TOOL_TIMEOUT_SECONDS", 12)),
+        tool_timeout_seconds=max(3, _env_int("AGENT_TOOL_TIMEOUT_SECONDS", 30)),
         temperature=max(0.0, min(1.5, _env_float("AGENT_TEMPERATURE", 0.2))),
-        max_tokens=max(256, min(8192, _env_int("AGENT_MAX_TOKENS", 2048))),
+        max_tokens=max(256, min(32768, _env_int("AGENT_MAX_TOKENS", 16384))),
         rate_limit_per_minute=max(5, _env_int("AGENT_RATE_LIMIT_PER_MINUTE", 20)),
+        thinking_mode=thinking_mode,
     )
 
 

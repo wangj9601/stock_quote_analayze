@@ -60,24 +60,45 @@
         text = text
             .replace(/`([^`]+)`/g, '<code>$1</code>')
             .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-            .replace(/\[([^\]]+)\]\(((?:https?:\/\/|stock)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+            .replace(
+                /\[([^\]]+)\]\(((?:https?:\/\/|(?:stock|analysis|board_detail|screening|index_detail|indicator_details)[^)\s]*\.html)[^)\s]*)\)/g,
+                '<a href="$2" target="_blank" rel="noopener">$1</a>'
+            );
 
         const out = [];
         let inUl = false;
-        const closeUl = () => { if (inUl) { out.push('</ul>'); inUl = false; } };
+        let inOl = false;
+        const closeLists = () => {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (inOl) { out.push('</ol>'); inOl = false; }
+        };
         text.split('\n').forEach((line) => {
             const t = line.trim();
-            if (!t) { closeUl(); return; }
-            if (/^<table|<pre|\u0000CB/.test(t)) { closeUl(); out.push(t); return; }
-            if (/^-{3,}$/.test(t)) { closeUl(); out.push('<hr>'); return; }
+            if (!t) { closeLists(); return; }
+            if (/^<table|<pre|\u0000CB/.test(t)) { closeLists(); out.push(t); return; }
+            if (/^-{3,}$/.test(t)) { closeLists(); out.push('<hr>'); return; }
             const h = t.match(/^(#{1,4})\s+(.+)$/);
-            if (h) { closeUl(); out.push(`<h${Math.min(4, Math.max(2, h[1].length))}>${h[2]}</h${Math.min(4, Math.max(2, h[1].length))}>`); return; }
+            if (h) { closeLists(); out.push(`<h${Math.min(4, Math.max(2, h[1].length))}>${h[2]}</h${Math.min(4, Math.max(2, h[1].length))}>`); return; }
+            const bq = t.match(/^&gt;\s*(.*)$/);
+            if (bq) { closeLists(); out.push(`<blockquote>${bq[1]}</blockquote>`); return; }
             const li = t.match(/^[-*]\s+(.+)$/);
-            if (li) { if (!inUl) { out.push('<ul>'); inUl = true; } out.push(`<li>${li[1]}</li>`); return; }
-            closeUl();
+            if (li) {
+                if (inOl) { out.push('</ol>'); inOl = false; }
+                if (!inUl) { out.push('<ul>'); inUl = true; }
+                out.push(`<li>${li[1]}</li>`);
+                return;
+            }
+            const ol = t.match(/^\d+\.\s+(.+)$/);
+            if (ol) {
+                if (inUl) { out.push('</ul>'); inUl = false; }
+                if (!inOl) { out.push('<ol>'); inOl = true; }
+                out.push(`<li>${ol[1]}</li>`);
+                return;
+            }
+            closeLists();
             out.push(`<p>${t}</p>`);
         });
-        closeUl();
+        closeLists();
         let html = out.join('');
         codeBlocks.forEach((blk, idx) => { html = html.replace(`\u0000CB${idx}\u0000`, blk); });
         return html;
@@ -177,8 +198,15 @@
         }
     }
 
-    function scrollBottom() {
-        els.messages.scrollTop = els.messages.scrollHeight;
+    function isNearBottom() {
+        if (!els.messages) return true;
+        return els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight <= 72;
+    }
+
+    function scrollBottom(force) {
+        if (force || isNearBottom()) {
+            els.messages.scrollTop = els.messages.scrollHeight;
+        }
     }
 
     function appendUser(content) {
@@ -194,6 +222,7 @@
         el.className = 'agent-msg is-assistant';
         el.innerHTML = `
             <div class="agent-tool-trace"></div>
+            <details class="agent-reasoning" style="display:none;"><summary>思考中…</summary><div class="agent-reasoning-body"></div></details>
             <div class="agent-cards"></div>
             <div class="agent-bubble"><span style="color:#94a3b8;">思考中…</span></div>
             <div class="agent-msg-meta"><span class="agent-meta-info"></span></div>`;
@@ -317,15 +346,38 @@
         if (preset == null) els.input.value = '';
 
         appendUser(text);
+        scrollBottom(true);
         state.messages.push({ role: 'user', content: text });
         const msgEl = createAssistantEl();
         const traceEl = msgEl.querySelector('.agent-tool-trace');
+        const reasoningEl = msgEl.querySelector('.agent-reasoning');
+        const reasoningSummaryEl = reasoningEl ? reasoningEl.querySelector('summary') : null;
+        const reasoningBodyEl = reasoningEl ? reasoningEl.querySelector('.agent-reasoning-body') : null;
         const cardsEl = msgEl.querySelector('.agent-cards');
         const bubbleEl = msgEl.querySelector('.agent-bubble');
         const metaEl = msgEl.querySelector('.agent-meta-info');
 
         let rawContent = '';
+        let rawReasoning = '';
+        let gotTerminalEvent = false;
+        let renderRafId = null;
         const toolChips = {};
+        const flushRender = () => {
+            renderRafId = null;
+            if (rawContent) {
+                bubbleEl.innerHTML = renderMarkdown(rawContent);
+                scrollBottom(false);
+            }
+        };
+        const scheduleRender = () => {
+            if (renderRafId !== null) return;
+            renderRafId = window.requestAnimationFrame(flushRender);
+        };
+        let savedThinking = null;
+        try {
+            const v = localStorage.getItem('agent_thinking_mode');
+            if (v === 'enabled' || v === 'disabled') savedThinking = v;
+        } catch (_) {}
         const controller = new AbortController();
         state.abortController = controller;
         state.streaming = true;
@@ -344,6 +396,7 @@
                     message: text,
                     conversation_id: state.conversationId,
                     page_context: { page: 'agent.html', adj_type: 'qfq' },
+                    thinking_mode: savedThinking,
                 }),
                 signal: controller.signal,
             });
@@ -367,26 +420,53 @@
                 if (evName === 'meta') {
                     if (data.conversation_id) state.conversationId = data.conversation_id;
                     if (data.model) els.modelBadge.textContent = data.model;
+                } else if (evName === 'reasoning') {
+                    rawReasoning += data.content || '';
+                    if (reasoningEl && reasoningSummaryEl && reasoningBodyEl) {
+                        reasoningEl.style.display = 'block';
+                        if (!rawContent) reasoningEl.open = true;
+                        reasoningSummaryEl.textContent = `深度思考中（已生成 ${rawReasoning.length} 字）…`;
+                        reasoningBodyEl.textContent = rawReasoning;
+                        reasoningBodyEl.scrollTop = reasoningBodyEl.scrollHeight;
+                    }
+                    scrollBottom();
                 } else if (evName === 'tool_start') {
+                    const chipKey = data.call_id || `${data.tool}_${Object.keys(toolChips).length}`;
                     const chip = document.createElement('span');
                     chip.className = 'agent-tool-chip';
                     chip.textContent = `⏳ ${data.label || data.tool}`;
                     traceEl.appendChild(chip);
-                    toolChips[data.tool] = chip;
+                    toolChips[chipKey] = chip;
                 } else if (evName === 'tool_end') {
-                    const chip = toolChips[data.tool];
+                    const chipKey = data.call_id || data.tool;
+                    const chip = toolChips[chipKey];
                     if (chip) {
                         const ok = data.status === 'ok';
                         chip.classList.add(ok ? 'is-ok' : 'is-error');
                         chip.textContent = `${ok ? '✓' : '✕'} ${data.label || data.tool} (${data.duration_ms || 0}ms)`;
                     }
+                    if (!rawContent) {
+                        bubbleEl.innerHTML = '<span style="color:#94a3b8;">正在整理工具结果并生成回答…</span>';
+                    }
                 } else if (evName === 'card') {
                     renderCard(cardsEl, data);
                 } else if (evName === 'delta') {
+                    if (!rawContent && reasoningEl && reasoningSummaryEl && rawReasoning) {
+                        reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                        reasoningEl.open = false;
+                    }
                     rawContent += data.content || '';
-                    bubbleEl.innerHTML = renderMarkdown(rawContent);
-                    scrollBottom();
+                    scheduleRender();
                 } else if (evName === 'done') {
+                    gotTerminalEvent = true;
+                    if (renderRafId !== null) {
+                        window.cancelAnimationFrame(renderRafId);
+                        flushRender();
+                    }
+                    if (reasoningEl && reasoningSummaryEl && rawReasoning) {
+                        reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                        reasoningEl.open = false;
+                    }
                     state.messages.push({ role: 'assistant', content: rawContent });
                     const secs = data.latency_ms ? `${(data.latency_ms / 1000).toFixed(1)}s` : '';
                     const tok = data.prompt_tokens || data.completion_tokens
@@ -394,6 +474,11 @@
                     metaEl.textContent = `${secs}${tok}`;
                     loadConversations();
                 } else if (evName === 'error') {
+                    gotTerminalEvent = true;
+                    if (renderRafId !== null) {
+                        window.cancelAnimationFrame(renderRafId);
+                        flushRender();
+                    }
                     bubbleEl.innerHTML += `<p style="color:#dc2626;">${escapeHtml(data.message || '调用出错')}</p>`;
                 }
             };
@@ -409,6 +494,15 @@
                 }
             }
             if (buffer.trim()) handleBlock(buffer);
+            if (!gotTerminalEvent) {
+                if (reasoningEl && reasoningSummaryEl && rawReasoning) {
+                    reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                    reasoningEl.open = false;
+                }
+                const prefix = rawContent ? renderMarkdown(rawContent) : '';
+                bubbleEl.innerHTML =
+                    prefix + '<p style="color:#d97706;font-size:12px;">（连接意外中断，回答可能不完整，请重试）</p>';
+            }
         } catch (err) {
             if (err && err.name === 'AbortError') {
                 bubbleEl.innerHTML = renderMarkdown(rawContent) + '<p style="color:#64748b;font-size:12px;">（已停止生成）</p>';

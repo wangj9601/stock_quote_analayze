@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from backend_api.agent.tools.registry import ToolDef
+from backend_api.agent.tools.registry import ToolDef, safe_int
 
 
 def _norm_code(raw: str) -> str:
@@ -118,7 +118,7 @@ def _handle_get_key_levels(args: Dict[str, Any], db: Session, _user_id: int) -> 
 
 def _handle_get_smc_events(args: Dict[str, Any], db: Session, _user_id: int) -> Dict[str, Any]:
     code = _norm_code(str(args.get("code") or "")) or None
-    limit = max(1, min(30, int(args.get("limit") or 10)))
+    limit = safe_int(args.get("limit"), 10, 1, 30)
 
     from backend_core.analysis.smc_events.storage import query_smc_events
 

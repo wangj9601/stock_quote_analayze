@@ -20,6 +20,10 @@ class ChatStreamRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     conversation_id: Optional[str] = None
     page_context: Optional[PageContext] = None
+    thinking_mode: Optional[str] = Field(
+        default=None,
+        description="可选：auto | enabled | disabled，用于按需切换深度思考与极速响应",
+    )
 
 
 class FeedbackRequest(BaseModel):

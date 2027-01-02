@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import json
 import math
 import os
 import sys
@@ -34,6 +35,8 @@ for _p in (os.getcwd(), ROOT_DIR):
 
 from backend_api.database import engine
 from backend_core.wechat.wechat_service import WeChatService
+from backend_core.board_mainline import compute_and_save_daily_mainline, load_top_mainlines
+from backend_core.board_mainline.state_machine import STAGE_LABELS, ENTRY_PULLBACK_READY
 
 
 def is_tradable_mainboard(code: str, name: str) -> bool:
@@ -441,7 +444,15 @@ def check_open_formal_trades(conn, user_id: int, asof_date: str) -> List[dict]:
     return alerts
 
 
-def format_plan_message(asof_date: str, regime: dict, plans: List[dict], hold_alerts: List[dict], capital: float) -> str:
+def format_plan_message(
+    asof_date: str,
+    regime: dict,
+    plans: List[dict],
+    hold_alerts: List[dict],
+    capital: float,
+    mainline_data: Optional[dict] = None,
+    mainline_mode: str = "shadow",
+) -> str:
     lines = [
         f"📋【次日交易计划单】基准日 {asof_date}",
         f"——————————————",
@@ -452,10 +463,44 @@ def format_plan_message(asof_date: str, regime: dict, plans: List[dict], hold_al
         "",
     ]
 
+    # 主线雷达影子展示段（shadow 模式仅展示，不干预选股排序）
+    if mainline_mode != "off" and mainline_data:
+        ind_top = mainline_data.get("industry") or []
+        con_top = mainline_data.get("concept") or []
+        is_proxy = any(not x.get("is_final", True) for x in (ind_top + con_top))
+        proxy_tag = " [成分股合成临时值]" if is_proxy else ""
+        bear_note = "（大盘空仓期，仅供观察严禁开仓）" if regime["max_pos"] == 0 else "（影子观察，龙头/中军仅供参考）"
+        lines.append(f"二、今日主线板块雷达{proxy_tag}{bear_note}")
+        if not ind_top and not con_top:
+            lines.append("• 主线雷达数据未就绪，已降级跳过。")
+        else:
+            if ind_top:
+                lines.append("【行业 Top 3】")
+                for x in ind_top:
+                    st_lbl = STAGE_LABELS.get(x["stage"], x["stage"])
+                    pb_tag = " ·回踩买点" if x.get("entry_flag") == ENTRY_PULLBACK_READY else ""
+                    cr = f"{x['crowd_pct_120']:.0f}%" if x.get("crowd_pct_120") is not None else "-"
+                    lines.append(
+                        f"• #{x['rank']} {x['board_name']} {x['total_score']}分 | {st_lbl}{pb_tag} | 拥挤{cr} 宽度{x['breadth_ma20_pct']:.0f}% | 龙:{x['leader_name'] or '-'} 军:{x['mid_army_name'] or '-'} (可买{x['tradable_count']}只)"
+                    )
+            if con_top:
+                lines.append("【概念 Top 3】")
+                for x in con_top:
+                    st_lbl = STAGE_LABELS.get(x["stage"], x["stage"])
+                    pb_tag = " ·回踩买点" if x.get("entry_flag") == ENTRY_PULLBACK_READY else ""
+                    cr = f"{x['crowd_pct_120']:.0f}%" if x.get("crowd_pct_120") is not None else "-"
+                    lines.append(
+                        f"• #{x['rank']} {x['board_name']} {x['total_score']}分 | {st_lbl}{pb_tag} | 拥挤{cr} 宽度{x['breadth_ma20_pct']:.0f}% | 龙:{x['leader_name'] or '-'} 军:{x['mid_army_name'] or '-'} (可买{x['tradable_count']}只)"
+                    )
+        lines.append("")
+
+    sec_plan = "三" if (mainline_mode != "off" and mainline_data) else "二"
+    sec_hold = "四" if (mainline_mode != "off" and mainline_data) else "三"
+
     if regime["max_pos"] == 0:
-        lines.append("二、明日挂单候选（⚠️ 熊市空仓期，仅观察严禁下单！）")
+        lines.append(f"{sec_plan}、明日挂单候选（⚠️ 熊市空仓期，仅观察严禁下单！）")
     else:
-        lines.append(f"二、明日精准限价挂单（CSB+URT+SMC_IDM × OB/FVG，共 {len(plans)} 只）")
+        lines.append(f"{sec_plan}、明日精准限价挂单（CSB+URT+SMC_IDM × OB/FVG，共 {len(plans)} 只）")
 
     if not plans:
         lines.append("• 今日无同时满足主战策略 + 排雷 + 5~35元 + 防追高的标的，明日空仓/持币等待。")
@@ -479,7 +524,7 @@ def format_plan_message(asof_date: str, regime: dict, plans: List[dict], hold_al
 
     if hold_alerts:
         lines.append("")
-        lines.append("三、现有持仓盘后风控体检")
+        lines.append(f"{sec_hold}、现有持仓盘后风控体检")
         for h in hold_alerts:
             ma_s = f"MA20={h['ma20']}" if h["ma20"] else ""
             lines.append(f"• {h['code']} {h['name']} 成本{h['entry_px']}→现{h['last_px']}({h['ret_pct']:+.1f}%) {ma_s}")
@@ -488,6 +533,78 @@ def format_plan_message(asof_date: str, regime: dict, plans: List[dict], hold_al
     lines.append("")
     lines.append("📌 盘前铁律：高开>4%放弃追高；10日内止损过的票严禁买回；破MA20移动止盈。")
     return "\n".join(lines)
+
+
+def sync_plans_to_trade_observe(conn, user_id: int, asof_date: str, regime: dict, plans: List[dict]) -> int:
+    """
+    将精选《次日交易计划单》幂等写入 trade_observe_stocks（网页“观察列表 / 决策工作台”可见）。
+    使用 ON CONFLICT (user_id, market, code, source) DO UPDATE 避免重复插入。
+    """
+    if not plans:
+        return 0
+    if regime["max_pos"] == 0:
+        print("[观察列表同步跳过] 当前大盘处于熊市/冰点空仓期，不自动写入观察列表以防误买。")
+        return 0
+
+    src_map = {"CSB": "csb", "URT": "urt", "SMC_IDM": "smc"}
+    synced = 0
+    for p in plans:
+        source = src_map.get(p["primary_strategy"], "recommend")
+        snap = {
+            "signal_date": asof_date,
+            "close": p["close"],
+            "signal_price": p["close"],
+            "score": p["score"],
+            "rs_rating": p["rs"],
+            "strategies": p["strategies"],
+            "entry_kind": p["entry_kind"],
+            "zone_desc": p["zone_desc"],
+            "limit_buy_price": p["limit_px"],
+            "stop_loss_price": p["stop_px"],
+            "breakeven_price": p["be_px"],
+            "tp1_price": p["tp1_px"],
+            "suggested_shares": p["shares"],
+            "est_amount": p["est_amount"],
+            "max_loss": p["max_loss"],
+        }
+        note_text = (
+            f"[次日计划v1.3] {p['strategies']} | {p['entry_kind']}{p['zone_desc']} | "
+            f"限价{p['limit_px']:.2f} 止损{p['stop_px']:.2f}(-{p['stop_pct']}%) "
+            f"保本{p['be_px']:.2f} TP1:{p['tp1_px']:.2f} | 建议{p['shares']}股(约{p['est_amount']:.0f}元,最大亏{p['max_loss']:.0f}元)"
+        )
+        extra = {
+            "plan_tag": "next_day_plan_v1.3",
+            "regime": regime["label"],
+            "note": note_text,
+            "limit_buy_price": p["limit_px"],
+            "stop_loss_price": p["stop_px"],
+            "tp1_price": p["tp1_px"],
+            "suggested_shares": p["shares"],
+        }
+        conn.execute(text("""
+            INSERT INTO trade_observe_stocks
+                (user_id, market, code, name, source, signal_date, signal_snapshot_json, extra_json, created_at, updated_at)
+            VALUES
+                (:uid, 'CN', :code, :name, :src, :sdate, CAST(:snap AS jsonb), CAST(:extra AS jsonb), NOW(), NOW())
+            ON CONFLICT (user_id, market, code, source)
+            DO UPDATE SET
+                name = EXCLUDED.name,
+                signal_date = EXCLUDED.signal_date,
+                signal_snapshot_json = EXCLUDED.signal_snapshot_json,
+                extra_json = EXCLUDED.extra_json,
+                updated_at = NOW()
+        """), {
+            "uid": user_id,
+            "code": p["code"],
+            "name": p["name"],
+            "src": source,
+            "sdate": asof_date,
+            "snap": json.dumps(snap, ensure_ascii=False),
+            "extra": json.dumps(extra, ensure_ascii=False),
+        })
+        synced += 1
+    conn.commit()
+    return synced
 
 
 def send_wechat_chunked(user_ids: List[str], content: str, app_profile: Optional[str] = None) -> bool:
@@ -526,6 +643,8 @@ def main():
     parser.add_argument("--app-profile", default="", help="企微应用 profile（空为默认主体，B 为第二主体）")
     parser.add_argument("--dry-run", action="store_true", help="仅打印并归档，不发推送")
     parser.add_argument("--send", action="store_true", help="正式发送企业微信推送")
+    parser.add_argument("--sync-observe", action="store_true", help="同步写入网页「观察列表」(trade_observe_stocks)")
+    parser.add_argument("--mainline-mode", choices=("off", "shadow", "active"), default="shadow", help="主线雷达联动模式(默认shadow仅展示不改排序)")
     parser.add_argument("--force", action="store_true", help="非交易日/非当日也强制生成")
     args = parser.parse_args()
 
@@ -539,8 +658,30 @@ def main():
             return
 
         regime = compute_market_regime(conn, asof_date)
+
+        # 主线雷达（降级安全：任何异常不影响计划单正常生成）
+        mainline_data: Optional[dict] = None
+        if args.mainline_mode != "off":
+            try:
+                ind_top = load_top_mainlines(conn, asof_date, "industry", 3)
+                con_top = load_top_mainlines(conn, asof_date, "concept", 3)
+                if not ind_top and not con_top:
+                    compute_and_save_daily_mainline(conn, asof_date, save=True)
+                    ind_top = load_top_mainlines(conn, asof_date, "industry", 3)
+                    con_top = load_top_mainlines(conn, asof_date, "concept", 3)
+                mainline_data = {"industry": ind_top, "concept": con_top}
+            except Exception as exc:
+                conn.rollback()
+                print(f"[主线雷达降级警告] {exc}")
+                mainline_data = {"industry": [], "concept": []}
+
         plans = collect_candidates(conn, asof_date, args.capital, args.risk_pct, args.top_n)
         hold_alerts = check_open_formal_trades(conn, args.user_id, asof_date)
+
+        # 可选：同步写入网页「观察列表」
+        if args.sync_observe:
+            n_sync = sync_plans_to_trade_observe(conn, args.user_id, asof_date, regime, plans)
+            print(f"[观察列表同步] user_id={args.user_id} 已写入/更新 {n_sync} 只计划标的到 trade_observe_stocks")
 
         # 解析企微接收人
         wechat_uid = args.wechat_user.strip()
@@ -548,7 +689,7 @@ def main():
             r_u = conn.execute(text("SELECT wechat_userid FROM users WHERE id = :uid"), {"uid": args.user_id}).fetchone()
             wechat_uid = (r_u[0] or "").strip() if r_u else ""
 
-    msg = format_plan_message(asof_date, regime, plans, hold_alerts, args.capital)
+    msg = format_plan_message(asof_date, regime, plans, hold_alerts, args.capital, mainline_data=mainline_data, mainline_mode=args.mainline_mode)
     print(msg)
 
     # 归档保存

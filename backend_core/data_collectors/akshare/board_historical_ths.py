@@ -123,6 +123,18 @@ def _ths_cookie_v() -> str:
     return str(js_code.call("v"))
 
 
+def _ths_reset_session() -> None:
+    """触发 403 限流后重置 HTTP Session 与 MiniRacer cookie 生成器。"""
+    global _THS_HTTP_SESSION, _THS_MINI_RACER
+    if _THS_HTTP_SESSION is not None:
+        try:
+            _THS_HTTP_SESSION.close()
+        except Exception:
+            pass
+        _THS_HTTP_SESSION = None
+    _THS_MINI_RACER = None
+
+
 def _ths_get_session() -> requests.Session:
     global _THS_HTTP_SESSION
     if _THS_HTTP_SESSION is None:
@@ -488,6 +500,50 @@ class BoardHistoricalThsCollector:
             )
             return {"board_code": board_code, "ok": False, "rows": 0, "error": str(exc)}
 
+    def _is_trade_date_amount_suspect(self, session, trade_date_dash: str) -> bool:
+        """
+        检查指定交易日行业板块总成交额是否异常偏低（< 0.80 × 全市场个股总成交额）。
+        若偏低说明当日可能写入了同花顺尚未结算完成的盘中半成品，daily 模式不得跳过，应强制覆盖重采。
+        """
+        try:
+            ind_row = session.execute(
+                text(
+                    """
+                    SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS amt
+                    FROM industry_board_historical_quotes
+                    WHERE trade_date = CAST(:d AS DATE)
+                    """
+                ),
+                {"d": trade_date_dash},
+            ).fetchone()
+            mkt_row = session.execute(
+                text(
+                    """
+                    SELECT COALESCE(SUM(amount), 0) AS amt
+                    FROM historical_quotes
+                    WHERE date = :d
+                    """
+                ),
+                {"d": trade_date_dash},
+            ).fetchone()
+            ind_cnt = int(ind_row.cnt or 0) if ind_row else 0
+            ind_amt = float(ind_row.amt or 0.0) if ind_row else 0.0
+            mkt_amt = float(mkt_row.amt or 0.0) if mkt_row else 0.0
+            if ind_cnt >= 80 and mkt_amt > 1e11:
+                ratio = ind_amt / mkt_amt
+                if ratio < 0.80:
+                    self.logger.warning(
+                        "THS 板块历史检测到 %s 行业总成交额异常偏低 (%.1f亿 / 全市场%.1f亿 = %.2f < 0.80)，强制禁用跳过以覆盖修复",
+                        trade_date_dash,
+                        ind_amt / 1e8,
+                        mkt_amt / 1e8,
+                        ratio,
+                    )
+                    return True
+        except Exception as exc:
+            self.logger.debug("成交额合理性校验跳过: %s", exc)
+        return False
+
     def _existing_complete_codes(self, board_kind: str, trade_date_dash: str) -> Set[str]:
         """查询指定交易日已写入完整 OHLC 的板块代码，daily 补拉时跳过以减少请求量。"""
         table = TABLE_BY_KIND.get(board_kind)
@@ -495,6 +551,8 @@ class BoardHistoricalThsCollector:
             return set()
         session = SessionLocal()
         try:
+            if self._is_trade_date_amount_suspect(session, trade_date_dash):
+                return set()
             rows = session.execute(
                 text(
                     f"""
@@ -561,6 +619,8 @@ class BoardHistoricalThsCollector:
                 mode,
                 self.request_interval,
             )
+            consecutive_403 = 0
+            aborted_403 = False
             for board_code, board_name in boards:
                 if board_code in existing_codes:
                     skipped_count += 1
@@ -572,6 +632,31 @@ class BoardHistoricalThsCollector:
                     start_date,
                     end_date,
                 )
+                err_msg = str(result.get("error") or "")
+                if not result.get("ok") and "403" in err_msg:
+                    consecutive_403 += 1
+                    _ths_reset_session()
+                    if consecutive_403 <= 2:
+                        backoff = 15 * consecutive_403
+                        self.logger.warning(
+                            "THS 连续 %d 次 403 限流，冷却 %ds 并重置 Session 后重试...",
+                            consecutive_403,
+                            backoff,
+                        )
+                        time.sleep(backoff)
+                    else:
+                        self.logger.error(
+                            "THS 连续 %d 次 403 限流，触发熔断提前终止 kind=%s（避免加重 IP 封禁）",
+                            consecutive_403,
+                            kind,
+                        )
+                        details.append({**result, "kind": kind, "board_name": board_name})
+                        fail_count += 1
+                        aborted_403 = True
+                        break
+                else:
+                    consecutive_403 = 0
+
                 details.append({**result, "kind": kind, "board_name": board_name})
                 total_rows += int(result.get("rows") or 0)
                 if result.get("ok"):
@@ -580,6 +665,8 @@ class BoardHistoricalThsCollector:
                     fail_count += 1
                 if self.request_interval > 0:
                     time.sleep(self.request_interval)
+            if aborted_403:
+                break
 
         return {
             "success": ok_count > 0 or skipped_count > 0,

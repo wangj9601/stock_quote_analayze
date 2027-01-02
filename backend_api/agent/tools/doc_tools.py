@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Tuple
 from sqlalchemy.orm import Session
 
 from backend_api.agent.config import get_project_root
-from backend_api.agent.tools.registry import ToolDef
+from backend_api.agent.tools.registry import ToolDef, safe_int
 
 _SEARCH_DIRS = ("docs/strategies", "docs/features", "docs/indicators", "docs/specs")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}")
@@ -36,7 +36,7 @@ def _handle_search_internal_docs(
     args: Dict[str, Any], _db: Session, _user_id: int
 ) -> Dict[str, Any]:
     query = str(args.get("query") or "").strip()
-    top_k = max(1, min(8, int(args.get("top_k") or 4)))
+    top_k = safe_int(args.get("top_k"), 4, 1, 8)
     if not query:
         return {"error": "请提供检索关键词"}
 

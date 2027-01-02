@@ -30,6 +30,7 @@ def _handle_get_leader_mid_hits(
         board_code_source="tonghuashun",
         board_name=str(board_name).strip() if board_name else None,
         strategies=strategies,
+        include_levels=False,
     )
     if isinstance(data, dict):
         # 裁剪大列表避免上下文溢出

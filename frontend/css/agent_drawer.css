@@ -285,6 +285,16 @@
     margin: 10px 0;
 }
 
+.agent-bubble blockquote {
+    margin: 6px 0;
+    padding: 6px 10px;
+    border-left: 3px solid #94a3b8;
+    background: #f1f5f9;
+    color: #334155;
+    border-radius: 0 6px 6px 0;
+    font-size: 12.5px;
+}
+
 .agent-bubble code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12px;
@@ -791,4 +801,98 @@
     font-size: 12px;
     font-weight: 600;
     color: #059669;
+}
+
+.agent-reasoning {
+    margin: 4px 0 6px 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 12px;
+    color: #475569;
+}
+
+.agent-reasoning summary {
+    padding: 6px 10px;
+    cursor: pointer;
+    user-select: none;
+    color: #64748b;
+    font-weight: 500;
+    list-style: none;
+}
+
+.agent-reasoning summary::-webkit-details-marker {
+    display: none;
+}
+
+.agent-reasoning summary::before {
+    content: '▸ ';
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+
+.agent-reasoning[open] summary::before {
+    content: '▾ ';
+}
+
+.agent-reasoning-body {
+    padding: 0 10px 8px 10px;
+    max-height: 180px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+    color: #64748b;
+    border-top: 1px dashed #e2e8f0;
+    padding-top: 6px;
+}
+
+.agent-mode-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.agent-mode-toggle:hover {
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+.agent-mode-toggle.is-fast {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+
+.agent-mode-toggle.is-think {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+.agent-mini-btn {
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #475569;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+    margin-left: 6px;
+}
+
+.agent-mini-btn:hover {
+    border-color: #93c5fd;
+    color: #1d4ed8;
+    background: #f8fafc;
 }

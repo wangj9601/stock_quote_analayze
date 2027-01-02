@@ -4,17 +4,38 @@
 
     if (window.BuiltinAgent) return;
 
+    const CONV_STORAGE_KEY = 'agent_active_conv_id';
+    const THINKING_STORAGE_KEY = 'agent_thinking_mode';
+
+    function loadThinkingPref() {
+        try {
+            const v = localStorage.getItem(THINKING_STORAGE_KEY);
+            if (v === 'disabled' || v === 'enabled') return v;
+        } catch (_) {}
+        return 'enabled';
+    }
+
     const state = {
         initialized: false,
         open: false,
         streaming: false,
         conversationId: null,
+        restoredFromSession: false,
         model: 'deepseek-flash',
+        thinkingMode: loadThinkingPref(),
         ignoreContext: false,
         historyOpen: false,
         abortController: null,
         els: {},
     };
+
+    function persistConversationId(convId) {
+        state.conversationId = convId || null;
+        try {
+            if (convId) sessionStorage.setItem(CONV_STORAGE_KEY, convId);
+            else sessionStorage.removeItem(CONV_STORAGE_KEY);
+        } catch (_) {}
+    }
 
     function getApiBase() {
         if (typeof window.API_BASE_URL !== 'undefined' && window.API_BASE_URL) {
@@ -79,48 +100,66 @@
             }
         );
 
-        // 行内格式
+        // 行内格式（放宽站内安全相对链接白名单）
         text = text
             .replace(/`([^`]+)`/g, '<code>$1</code>')
             .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-            .replace(/\[([^\]]+)\]\(((?:https?:\/\/|stock)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+            .replace(
+                /\[([^\]]+)\]\(((?:https?:\/\/|(?:stock|analysis|board_detail|screening|index_detail|indicator_details)[^)\s]*\.html)[^)\s]*)\)/g,
+                '<a href="$2" target="_blank" rel="noopener">$1</a>'
+            );
 
-        // 逐行处理标题与列表
+        // 逐行处理标题、引用与列表
         const lines = text.split('\n');
         const out = [];
         let inUl = false;
-        const closeUl = () => {
+        let inOl = false;
+        const closeLists = () => {
             if (inUl) {
                 out.push('</ul>');
                 inUl = false;
+            }
+            if (inOl) {
+                out.push('</ol>');
+                inOl = false;
             }
         };
 
         for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) {
-                closeUl();
+                closeLists();
                 continue;
             }
             if (/^<table|<pre|\u0000CB/.test(trimmed)) {
-                closeUl();
+                closeLists();
                 out.push(trimmed);
                 continue;
             }
             if (/^-{3,}$/.test(trimmed)) {
-                closeUl();
+                closeLists();
                 out.push('<hr>');
                 continue;
             }
             const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
             if (hMatch) {
-                closeUl();
+                closeLists();
                 const lvl = Math.min(4, Math.max(2, hMatch[1].length));
                 out.push(`<h${lvl}>${hMatch[2]}</h${lvl}>`);
                 continue;
             }
+            const bqMatch = trimmed.match(/^&gt;\s*(.*)$/);
+            if (bqMatch) {
+                closeLists();
+                out.push(`<blockquote>${bqMatch[1]}</blockquote>`);
+                continue;
+            }
             const liMatch = trimmed.match(/^[-*]\s+(.+)$/);
             if (liMatch) {
+                if (inOl) {
+                    out.push('</ol>');
+                    inOl = false;
+                }
                 if (!inUl) {
                     out.push('<ul>');
                     inUl = true;
@@ -128,10 +167,23 @@
                 out.push(`<li>${liMatch[1]}</li>`);
                 continue;
             }
-            closeUl();
+            const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+            if (olMatch) {
+                if (inUl) {
+                    out.push('</ul>');
+                    inUl = false;
+                }
+                if (!inOl) {
+                    out.push('<ol>');
+                    inOl = true;
+                }
+                out.push(`<li>${olMatch[1]}</li>`);
+                continue;
+            }
+            closeLists();
             out.push(`<p>${trimmed}</p>`);
         }
-        closeUl();
+        closeLists();
 
         let html = out.join('');
         codeBlocks.forEach((blk, idx) => {
@@ -256,7 +308,10 @@
                 <div class="agent-input-wrap">
                     <textarea id="agentInput" class="agent-textarea" rows="3" placeholder="输入问题，例如：诊断 000001 多策略信号、生成今日复盘观点草稿…"></textarea>
                     <div class="agent-input-bar">
-                        <span class="agent-input-hint">Enter 发送 · Shift+Enter 换行</span>
+                        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                            <button type="button" id="agentModeToggle" class="agent-mode-toggle is-think" title="点击切换深度思考 / 极速响应模式">深度思考</button>
+                            <span class="agent-input-hint">Enter 发送 · Shift+Enter 换行</span>
+                        </div>
                         <button type="button" id="agentSendBtn" class="agent-send-btn">发送</button>
                     </div>
                 </div>
@@ -280,8 +335,27 @@
             ctxBar: drawer.querySelector('#agentCtxBar'),
             quickPrompts: drawer.querySelector('#agentQuickPrompts'),
             input: drawer.querySelector('#agentInput'),
+            modeToggle: drawer.querySelector('#agentModeToggle'),
             sendBtn: drawer.querySelector('#agentSendBtn'),
         };
+
+        const syncModeToggleUi = () => {
+            if (!state.els.modeToggle) return;
+            const fast = state.thinkingMode === 'disabled';
+            state.els.modeToggle.textContent = fast ? '⚡ 极速模式' : '🧠 深度思考';
+            state.els.modeToggle.classList.toggle('is-fast', fast);
+            state.els.modeToggle.classList.toggle('is-think', !fast);
+        };
+        syncModeToggleUi();
+        if (state.els.modeToggle) {
+            state.els.modeToggle.addEventListener('click', () => {
+                state.thinkingMode = state.thinkingMode === 'disabled' ? 'enabled' : 'disabled';
+                try {
+                    localStorage.setItem(THINKING_STORAGE_KEY, state.thinkingMode);
+                } catch (_) {}
+                syncModeToggleUi();
+            });
+        }
 
         backdrop.addEventListener('click', closeDrawer);
         state.els.fullscreenBtn.addEventListener('click', () => {
@@ -368,6 +442,7 @@
             .join('');
         state.els.quickPrompts.querySelectorAll('.agent-qp-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
+                if (state.streaming) return;
                 state.els.input.value = btn.textContent || '';
                 sendMessage();
             });
@@ -388,6 +463,7 @@
         if (messageId) el.dataset.messageId = String(messageId);
         el.innerHTML = `
             <div class="agent-tool-trace"></div>
+            <details class="agent-reasoning" style="display:none;"><summary>思考中…</summary><div class="agent-reasoning-body"></div></details>
             <div class="agent-cards"></div>
             <div class="agent-bubble"><span style="color:#94a3b8;">思考中…</span></div>
             <div class="agent-msg-meta">
@@ -540,8 +616,55 @@
         });
     }
 
-    function scrollToBottom() {
-        state.els.messages.scrollTop = state.els.messages.scrollHeight;
+    function isNearBottom() {
+        const el = state.els.messages;
+        if (!el) return true;
+        return el.scrollHeight - el.scrollTop - el.clientHeight <= 72;
+    }
+
+    function scrollToBottom(force) {
+        if (force || isNearBottom()) {
+            state.els.messages.scrollTop = state.els.messages.scrollHeight;
+        }
+    }
+
+    function attachCopyButton(metaEl, getText) {
+        if (!metaEl || metaEl.querySelector('.agent-copy-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'agent-mini-btn agent-copy-btn';
+        btn.textContent = '复制';
+        btn.addEventListener('click', async () => {
+            const text = getText();
+            if (!text) return;
+            try {
+                await navigator.clipboard.writeText(text);
+                btn.textContent = '已复制';
+                setTimeout(() => {
+                    btn.textContent = '复制';
+                }, 1500);
+            } catch (_) {
+                btn.textContent = '复制失败';
+                setTimeout(() => {
+                    btn.textContent = '复制';
+                }, 1500);
+            }
+        });
+        metaEl.appendChild(btn);
+    }
+
+    function attachRetryButton(bubbleEl, retryText) {
+        if (!bubbleEl || !retryText || bubbleEl.querySelector('.agent-retry-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'agent-mini-btn agent-retry-btn';
+        btn.textContent = '↻ 重试';
+        btn.addEventListener('click', () => {
+            if (state.streaming) return;
+            state.els.input.value = retryText;
+            sendMessage();
+        });
+        bubbleEl.appendChild(btn);
     }
 
     function setStreaming(flag) {
@@ -643,13 +766,14 @@
     async function loadConversationMessages(convId) {
         const token = getToken();
         if (!token || !convId) return;
+        if (state.streaming) stopStreaming();
         try {
             const resp = await fetch(`${getApiBase()}/api/agent/conversations/${convId}/messages`, {
                 headers: { Authorization: `Bearer ${token}` },
             });
             if (!resp.ok) return;
             const msgs = await resp.json();
-            state.conversationId = convId;
+            persistConversationId(convId);
             state.els.messages.innerHTML = '';
             if (!msgs.length) {
                 renderWelcome();
@@ -672,7 +796,7 @@
                     bindFeedback(el, m.id, m.feedback);
                 }
             });
-            scrollToBottom();
+            scrollToBottom(true);
         } catch (_) {
             // 忽略
         }
@@ -680,13 +804,14 @@
 
     function startNewConversation() {
         stopStreaming();
-        state.conversationId = null;
+        persistConversationId(null);
         state.ignoreContext = false;
         refreshContextUi();
         renderWelcome();
     }
 
     async function sendMessage() {
+        if (state.streaming) return;
         const text = (state.els.input.value || '').trim();
         if (!text) return;
 
@@ -704,16 +829,35 @@
         state.els.input.value = '';
         state.els.input.style.height = 'auto';
         appendUserMessage(text);
+        scrollToBottom(true);
 
         const msgEl = createAssistantMessageEl(null);
         const traceEl = msgEl.querySelector('.agent-tool-trace');
+        const reasoningEl = msgEl.querySelector('.agent-reasoning');
+        const reasoningSummaryEl = reasoningEl ? reasoningEl.querySelector('summary') : null;
+        const reasoningBodyEl = reasoningEl ? reasoningEl.querySelector('.agent-reasoning-body') : null;
         const cardsEl = msgEl.querySelector('.agent-cards');
         const bubbleEl = msgEl.querySelector('.agent-bubble');
         const metaEl = msgEl.querySelector('.agent-meta-info');
 
         let rawContent = '';
+        let rawReasoning = '';
         let activeMessageId = null;
+        let gotTerminalEvent = false;
+        let renderRafId = null;
         const toolChips = {};
+
+        const flushBubbleRender = () => {
+            renderRafId = null;
+            if (rawContent) {
+                bubbleEl.innerHTML = renderMarkdown(rawContent);
+                scrollToBottom(false);
+            }
+        };
+        const scheduleBubbleRender = () => {
+            if (renderRafId !== null) return;
+            renderRafId = window.requestAnimationFrame(flushBubbleRender);
+        };
 
         const controller = new AbortController();
         state.abortController = controller;
@@ -724,6 +868,7 @@
                 message: text,
                 conversation_id: state.conversationId,
                 page_context: state.ignoreContext ? null : detectPageContext(),
+                thinking_mode: state.thinkingMode,
             };
             const resp = await fetch(`${getApiBase()}/api/agent/chat/stream`, {
                 method: 'POST',
@@ -739,6 +884,7 @@
             if (!resp.ok) {
                 const errText = await resp.text();
                 bubbleEl.innerHTML = `<p style="color:#dc2626;">请求失败（HTTP ${resp.status}）：${escapeHtml(errText.slice(0, 240))}</p>`;
+                attachRetryButton(bubbleEl, text);
                 return;
             }
 
@@ -762,30 +908,57 @@
                 }
 
                 if (evName === 'meta') {
-                    if (data.conversation_id) state.conversationId = data.conversation_id;
+                    if (data.conversation_id) persistConversationId(data.conversation_id);
                     if (data.message_id) activeMessageId = data.message_id;
                     if (data.model) state.els.modelBadge.textContent = data.model;
+                } else if (evName === 'reasoning') {
+                    rawReasoning += data.content || '';
+                    if (reasoningEl && reasoningSummaryEl && reasoningBodyEl) {
+                        reasoningEl.style.display = 'block';
+                        if (!rawContent) reasoningEl.open = true;
+                        reasoningSummaryEl.textContent = `深度思考中（已生成 ${rawReasoning.length} 字）…`;
+                        reasoningBodyEl.textContent = rawReasoning;
+                        reasoningBodyEl.scrollTop = reasoningBodyEl.scrollHeight;
+                    }
+                    scrollToBottom(false);
                 } else if (evName === 'tool_start') {
+                    const chipKey = data.call_id || `${data.tool}_${Object.keys(toolChips).length}`;
                     const chip = document.createElement('span');
                     chip.className = 'agent-tool-chip';
                     chip.textContent = `⏳ ${data.label || data.tool}`;
                     traceEl.appendChild(chip);
-                    toolChips[data.tool] = chip;
-                    scrollToBottom();
+                    toolChips[chipKey] = chip;
+                    scrollToBottom(false);
                 } else if (evName === 'tool_end') {
-                    const chip = toolChips[data.tool];
+                    const chipKey = data.call_id || data.tool;
+                    const chip = toolChips[chipKey];
                     if (chip) {
                         const ok = data.status === 'ok';
                         chip.classList.add(ok ? 'is-ok' : 'is-error');
                         chip.textContent = `${ok ? '✓' : '✕'} ${data.label || data.tool} (${data.duration_ms || 0}ms)`;
                     }
+                    if (!rawContent) {
+                        bubbleEl.innerHTML = '<span style="color:#94a3b8;">正在整理工具结果并生成回答…</span>';
+                    }
                 } else if (evName === 'card') {
                     renderCard(cardsEl, data);
                 } else if (evName === 'delta') {
+                    if (!rawContent && reasoningEl && reasoningSummaryEl && rawReasoning) {
+                        reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                        reasoningEl.open = false;
+                    }
                     rawContent += data.content || '';
-                    bubbleEl.innerHTML = renderMarkdown(rawContent);
-                    scrollToBottom();
+                    scheduleBubbleRender();
                 } else if (evName === 'done') {
+                    gotTerminalEvent = true;
+                    if (renderRafId !== null) {
+                        window.cancelAnimationFrame(renderRafId);
+                        flushBubbleRender();
+                    }
+                    if (reasoningEl && reasoningSummaryEl && rawReasoning) {
+                        reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                        reasoningEl.open = false;
+                    }
                     if (!rawContent) {
                         bubbleEl.innerHTML = '<p style="color:#64748b;">已完成。</p>';
                     }
@@ -795,9 +968,16 @@
                             ? ` · ${data.prompt_tokens || 0}+${data.completion_tokens || 0} tokens`
                             : '';
                     metaEl.textContent = `${secs}${tok}`;
+                    if (rawContent) attachCopyButton(metaEl, () => rawContent);
                     bindFeedback(msgEl, activeMessageId || data.message_id, null);
                 } else if (evName === 'error') {
+                    gotTerminalEvent = true;
+                    if (renderRafId !== null) {
+                        window.cancelAnimationFrame(renderRafId);
+                        flushBubbleRender();
+                    }
                     bubbleEl.innerHTML += `<p style="color:#dc2626;">${escapeHtml(data.message || '调用出错')}</p>`;
+                    attachRetryButton(bubbleEl, text);
                 }
             };
 
@@ -813,11 +993,30 @@
                 }
             }
             if (buffer.trim()) handleBlock(buffer);
+            if (!gotTerminalEvent) {
+                if (renderRafId !== null) {
+                    window.cancelAnimationFrame(renderRafId);
+                    renderRafId = null;
+                }
+                if (reasoningEl && reasoningSummaryEl && rawReasoning) {
+                    reasoningSummaryEl.textContent = `查看思考过程（${rawReasoning.length} 字）`;
+                    reasoningEl.open = false;
+                }
+                const prefix = rawContent ? renderMarkdown(rawContent) : '';
+                bubbleEl.innerHTML =
+                    prefix + '<p style="color:#d97706;font-size:12px;">（连接意外中断，回答可能不完整，请重试）</p>';
+                attachRetryButton(bubbleEl, text);
+            }
         } catch (err) {
+            if (renderRafId !== null) {
+                window.cancelAnimationFrame(renderRafId);
+                renderRafId = null;
+            }
             if (err && err.name === 'AbortError') {
                 bubbleEl.innerHTML = renderMarkdown(rawContent) + '<p style="color:#64748b;font-size:12px;">（已停止生成）</p>';
             } else {
                 bubbleEl.innerHTML = `<p style="color:#dc2626;">连接异常：${escapeHtml(err && err.message ? err.message : String(err))}</p>`;
+                attachRetryButton(bubbleEl, text);
             }
         } finally {
             state.abortController = null;
@@ -829,6 +1028,15 @@
         if (!state.initialized) init();
         state.open = true;
         refreshContextUi();
+        if (!state.restoredFromSession && !state.conversationId) {
+            state.restoredFromSession = true;
+            try {
+                const savedId = sessionStorage.getItem(CONV_STORAGE_KEY);
+                if (savedId && getToken()) {
+                    loadConversationMessages(savedId);
+                }
+            } catch (_) {}
+        }
         state.els.backdrop.classList.add('is-open');
         state.els.drawer.classList.add('is-open');
         setTimeout(() => state.els.input.focus(), 180);
